@@ -146,6 +146,24 @@ jobs:
           Add-Content -Path $env:GITHUB_STEP_SUMMARY -Encoding utf8 `
             -Value ("单文件体积：{0:N2} MB" -f ($f.Length / 1MB))
 
+      # 插件是和程序配套发布的一部分：没有它，用户拿到的程序只能手动粘贴链接。
+      # 直接把源目录拷进 publish，随 artifact / Release zip 一起走，解压后
+      # 「加载已解压的扩展程序」指向 M3U8DL 目录下 browser-extension 即可。
+      - name: 附带浏览器扩展
+        if: github.event_name != 'pull_request'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Test-Path 'browser-extension/manifest.json')) { throw '缺少 browser-extension/manifest.json' }
+          New-Item -ItemType Directory -Path 'publish' -Force | Out-Null
+          Copy-Item -LiteralPath 'browser-extension' -Destination 'publish/browser-extension' -Recurse -Force
+          # 本地调试留下的临时目录（_* 前缀）不进发布包
+          Get-ChildItem -LiteralPath 'publish/browser-extension' -Directory -Filter '_*' -ErrorAction SilentlyContinue |
+            Remove-Item -Recurse -Force
+          $n = (Get-ChildItem -LiteralPath 'publish/browser-extension' -Recurse -File).Count
+          Write-Host "扩展文件数：$n"
+          if ($n -lt 10) { throw "扩展文件数异常：$n" }
+
       - name: 上传构建产物
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
@@ -201,8 +219,9 @@ jobs:
 
           New-Item -ItemType Directory out -Force | Out-Null
           Copy-Item README.md, LICENSE -Destination dist -Force
-          # 四样东西一起压：GUI、随包工具目录、README、LICENSE
-          Compress-Archive -Path dist/M3U8DL.exe, dist/tools, dist/README.md, dist/LICENSE `
+          if (-not (Test-Path 'dist/browser-extension/manifest.json')) { throw '构建产物里没有浏览器扩展' }
+          # 五样东西一起压：GUI、随包工具目录、浏览器扩展、README、LICENSE
+          Compress-Archive -Path dist/M3U8DL.exe, dist/tools, dist/browser-extension, dist/README.md, dist/LICENSE `
             -DestinationPath "out/$zip" -CompressionLevel Fastest
 
           $files = @('dist/M3U8DL.exe') +
@@ -247,9 +266,16 @@ jobs:
 
           | 文件 | 说明 |
           | --- | --- |
-          | ``M3U8DL.exe`` | 单文件自包含 GUI（**不含**第三方引擎，需自备 tools 或 PATH） |
-          | ``M3U8DL-$ver-win-x64.zip`` | **推荐**：GUI + tools\（RE / yt-dlp / ffmpeg）+ README + LICENSE，解压即用 |
+          | ``M3U8DL.exe`` | 单文件自包含 GUI（**不含**第三方引擎与插件，需自备 tools 或 PATH） |
+          | ``M3U8DL-$ver-win-x64.zip`` | **推荐**：GUI + tools\（RE / yt-dlp / ffmpeg）+ browser-extension\（浏览器插件）+ README + LICENSE，解压即用 |
           | ``SHA256SUMS.txt`` | 校验和，可用 ``certutil -hashfile 文件名 SHA256`` 核对 |
+
+          ### 浏览器插件（zip 内 browser-extension\）
+
+          1. 浏览器地址栏打开 ``chrome://extensions``（Edge 为 ``edge://extensions``）
+          2. 右上角打开「开发者模式」
+          3. 点「加载已解压的扩展程序」，选中解压目录下的 ``browser-extension`` 文件夹
+          4. 保持 ``M3U8DL.exe`` 运行，插件会自动连上本机程序（默认端口 18923，占用则顺延）
 
           ### 随包第三方工具（zip 内 tools\，无需另装）
 
