@@ -174,6 +174,21 @@ jobs:
           name: m3u8dl-win-x64
           path: dist
 
+      # 发布包必须「下载即可用」：把 RE / yt-dlp / ffmpeg 放进 tools\，由 M3U8DL.exe 同级目录自动识别。
+      # 版本固定在本脚本参数里，SHA256 由脚本记录进 tools.lock.json，随包与 SHA256SUMS 一起发布。
+      # RE 用 -ReSource main：官方 Release 停在 2026-06，master 上还有 HTTP/1.1 默认、超时语义、
+      # 重试次数等下载修复没发版。runner 自带 VS + Windows SDK，AOT 编译约 2~3 分钟；
+      # 万一编译环境缺失，脚本会自动回退到 -ReTag 的官方 Release。
+      - name: 准备随包第三方工具
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          pwsh -NoProfile -File tools/fetch-tools.ps1 -Dest dist/tools -ReSource main
+          if (-not (Test-Path 'dist/tools/N_m3u8DL-RE.exe')) { throw '缺少 N_m3u8DL-RE.exe' }
+          if (-not (Test-Path 'dist/tools/yt-dlp.exe')) { throw '缺少 yt-dlp.exe' }
+          if (-not (Test-Path 'dist/tools/ffmpeg.exe')) { throw '缺少 ffmpeg.exe' }
+
       - name: 打包与校验和
         shell: pwsh
         env:
@@ -186,11 +201,14 @@ jobs:
 
           New-Item -ItemType Directory out -Force | Out-Null
           Copy-Item README.md, LICENSE -Destination dist -Force
-          # 只压这三个文件，避免把正在写入的 zip 自己卷进去
-          Compress-Archive -Path dist/M3U8DL.exe, dist/README.md, dist/LICENSE `
+          # 四样东西一起压：GUI、随包工具目录、README、LICENSE
+          Compress-Archive -Path dist/M3U8DL.exe, dist/tools, dist/README.md, dist/LICENSE `
             -DestinationPath "out/$zip" -CompressionLevel Fastest
 
-          Get-FileHash dist/M3U8DL.exe, "out/$zip" -Algorithm SHA256 |
+          $files = @('dist/M3U8DL.exe') +
+                   (Get-ChildItem dist/tools -File | Select-Object -ExpandProperty FullName) +
+                   @("out/$zip")
+          Get-FileHash $files -Algorithm SHA256 |
             ForEach-Object { '{0}  {1}' -f $_.Hash.ToLower(), (Split-Path $_.Path -Leaf) } |
             Set-Content -Path out/SHA256SUMS.txt -Encoding utf8
 
@@ -212,6 +230,12 @@ jobs:
           $subject = (git log -1 --pretty=format:'%s')
           $when = (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm')
 
+          # 随包工具清单直接从 tools.lock.json 读，版本/哈希都跟本次产物一致
+          $lock = Get-Content -LiteralPath dist/tools/tools.lock.json -Raw -Encoding UTF8 | ConvertFrom-Json
+          $toolRows = ($lock.tools | ForEach-Object {
+            '| ``{0}`` | ``{1}`` | ``{2}`` |' -f $_.name, $_.version, $_.sha256.Substring(0, 12)
+          }) -join "`n"
+
           $body = @"
           ## M3U8DL GUI v$ver
 
@@ -223,19 +247,18 @@ jobs:
 
           | 文件 | 说明 |
           | --- | --- |
-          | ``M3U8DL.exe`` | 单文件自包含版本，双击即用，**不需要**预先安装 .NET 运行时 |
-          | ``M3U8DL-$ver-win-x64.zip`` | 同上，附带 README 与 LICENSE |
+          | ``M3U8DL.exe`` | 单文件自包含 GUI（**不含**第三方引擎，需自备 tools 或 PATH） |
+          | ``M3U8DL-$ver-win-x64.zip`` | **推荐**：GUI + tools\（RE / yt-dlp / ffmpeg）+ README + LICENSE，解压即用 |
           | ``SHA256SUMS.txt`` | 校验和，可用 ``certutil -hashfile 文件名 SHA256`` 核对 |
 
-          ### 还需要自备的组件
+          ### 随包第三方工具（zip 内 tools\，无需另装）
 
-          本程序只是图形外壳，不打包第三方二进制：
+          | 工具 | 版本 | SHA256 前 12 位 |
+          | --- | --- | --- |
+          $toolRows
 
-          - ``N_m3u8DL-RE.exe`` —— 必需
-          - ``yt-dlp.exe`` —— 可选，使用 yt-dlp 引擎时需要
-          - ``ffmpeg.exe`` —— 可选，合并音视频轨或转封装时需要
-
-          把它们放进 PATH 或程序所在目录，也可以在设置页手动指定路径。
+          M3U8DL.exe 启动时按「PATH → 程序目录 → tools\ → bin\」自动识别这些工具；
+          想换版本，把自己的 exe 放进 PATH 或在设置页手动指定 RE 路径即可。
 
           ### 系统要求
 
