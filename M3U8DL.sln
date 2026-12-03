@@ -9,10 +9,6 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "M3U8DL.Tests", "M3U8DL.Test
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Fake", "Fake\Fake.csproj", "{A9CDFA3D-20DA-490E-8487-AF08A1E48009}"
 EndProject
-Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "_screenshot", "_screenshot", "{D70519B9-80D1-E71A-4A04-6934D8ED092F}"
-EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Shot", "_screenshot\Shot.csproj", "{A7A41393-8B32-4F81-86F1-D03E4BF9ACAE}"
-EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -59,23 +55,8 @@ Global
 		{A9CDFA3D-20DA-490E-8487-AF08A1E48009}.Release|x64.Build.0 = Release|Any CPU
 		{A9CDFA3D-20DA-490E-8487-AF08A1E48009}.Release|x86.ActiveCfg = Release|Any CPU
 		{A9CDFA3D-20DA-490E-8487-AF08A1E48009}.Release|x86.Build.0 = Release|Any CPU
-		{A7A41393-8B32-4F81-86F1-D03E4BF9ACAE}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
-		{A7A41393-8B32-4F81-86F1-D03E4BF9ACAE}.Debug|Any CPU.Build.0 = Debug|Any CPU
-		{A7A41393-8B32-4F81-86F1-D03E4BF9ACAE}.Debug|x64.ActiveCfg = Debug|Any CPU
-		{A7A41393-8B32-4F81-86F1-D03E4BF9ACAE}.Debug|x64.Build.0 = Debug|Any CPU
-		{A7A41393-8B32-4F81-86F1-D03E4BF9ACAE}.Debug|x86.ActiveCfg = Debug|Any CPU
-		{A7A41393-8B32-4F81-86F1-D03E4BF9ACAE}.Debug|x86.Build.0 = Debug|Any CPU
-		{A7A41393-8B32-4F81-86F1-D03E4BF9ACAE}.Release|Any CPU.ActiveCfg = Release|Any CPU
-		{A7A41393-8B32-4F81-86F1-D03E4BF9ACAE}.Release|Any CPU.Build.0 = Release|Any CPU
-		{A7A41393-8B32-4F81-86F1-D03E4BF9ACAE}.Release|x64.ActiveCfg = Release|Any CPU
-		{A7A41393-8B32-4F81-86F1-D03E4BF9ACAE}.Release|x64.Build.0 = Release|Any CPU
-		{A7A41393-8B32-4F81-86F1-D03E4BF9ACAE}.Release|x86.ActiveCfg = Release|Any CPU
-		{A7A41393-8B32-4F81-86F1-D03E4BF9ACAE}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
-	EndGlobalSection
-	GlobalSection(NestedProjects) = preSolution
-		{A7A41393-8B32-4F81-86F1-D03E4BF9ACAE} = {D70519B9-80D1-E71A-4A04-6934D8ED092F}
 	EndGlobalSection
 EndGlobal

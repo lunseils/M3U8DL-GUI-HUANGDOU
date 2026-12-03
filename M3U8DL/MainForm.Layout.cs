@@ -5,10 +5,8 @@ namespace M3U8DL;
 
 /// <summary>
 /// MainForm 的纯 UI 构建部分（PRD §2 控件树 + §3 视觉规格）。
-/// 关键：compatHost 常驻且构造期完成布局，内部严格满足 Tests.LayoutTests 的父子树断言：
-///   txtCookieFile.Parent.Parent == optGroup(GroupBox)；
-///   optGroup.DisplayRectangle 完整包含两个 Cookie 控件；
-///   perfGroup(② 性能设置) 位于左栏且紧跟在 ① 下载选项之后。
+/// 设置浮层按作用域分三组（通用 / RE / yt-dlp），组内布局由 BuildSettingsOverlay 显式给尺寸：
+/// 隐藏容器里的 Dock 不会自动拉伸，GroupBox 必须自带 Size/Location。
 /// 反射契约字段仍声明在主文件 MainForm.cs（partial 编译后同属一个类型）。
 /// </summary>
 internal sealed partial class MainForm : Form
@@ -23,11 +21,11 @@ internal sealed partial class MainForm : Form
     readonly CardPanel settingsCard = new() { CornerRadius = 14 };
     readonly Panel compatHost = new() { BackColor = Color.Transparent };
 
-    // 这两个 GroupBox 必须是 compatHost 的直接子控件（布局断言 C）。
+    // 这两组现在都在设置浮层里，是 compatHost 的直接子控件（布局断言 C）。
     // CardGroupBox 继承 GroupBox：as GroupBox / OfType<GroupBox> / Text 断言全部成立，外观为现代圆角卡片。
-    readonly CardGroupBox optGroup = new() { Text = "基础选项" };
-    // 序号圈与左栏「① 下载选项」用同一套字符（①、② 本身就是圈号字形），两张卡片并排时视觉一致
-    readonly CardGroupBox perfGroup = new() { Text = "② 性能设置" };
+    readonly CardGroupBox optGroup = new() { Text = "通用设置" };
+    // 「下载选项」从主界面左栏整体搬进设置浮层（本轮需求），Text 与浮层里其余分组统一样式
+    readonly CardGroupBox perfGroup = new() { Text = "性能设置" };
 
     readonly Label lblStatus = new()
     {
@@ -120,113 +118,19 @@ internal sealed partial class MainForm : Form
         // ---------- Body ----------
         var bodyHost = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Canvas, Padding = new Padding(20, 16, 20, 12) };
 
-        // ---- 左栏（固定 300）：① 下载选项 + ② 性能设置，两张卡片都按内容定高 ----
-        // 需求变更：原「① 添加任务」卡片整体取消 —— 粘贴按钮移入右栏工具栏，
-        // 选文件 / 手动输入收进队列右键菜单，拖放改为直接拖到队列表格上；
-        // 「性能设置」从设置浮层移到这里常驻，最常改的参数不再需要「齿轮 → 滚动 → 找」。
-        // 高度策略（本轮）：两张卡片都不再吃满剩余高度，卡片高度 = 行数 × 固定行高 + 标题区，
-        // 剩余高度全部交给第 3 行空白。此前的 Percent 行会把 6 行开关均分到整张卡片上，
-        // 窗口一拉高行距就被拉开到 60px+，开关之间空得能塞下一行字。行高定死后才紧凑。
-        // 注意：leftRows 必须 Dock=Fill 且 AutoSize=false —— AutoSize 的 TLP 会把 Percent 行压成内容高度。
+        // ---- 左栏（固定 300）：只剩「剧集队列」一张卡片，吃满整列高度 ----
+        // 需求变更（本轮）：
+        //   · ① 下载选项（除 yt-dlp 引擎开关）整体移入右上角齿轮的设置浮层；
+        //   · ② 性能设置同样移入设置浮层；
+        //   · 「使用 yt-dlp 引擎」提到工具栏「开始下载」左侧并排 —— 切换引擎是「开跑前」的动作，
+        //     贴着主按钮比埋在左栏更容易看见，也和「开始下载」形成一条因果链；
+        //   · 空出来的整列高度全部给剧集队列：原来它在最小窗口下只剩表头 + 半行，
+        //     现在一屏能看十几部剧，20~30 集的短剧想整部撤掉也不用滚。
         var leftCol = new Panel { Dock = DockStyle.Left, Width = 300, BackColor = Theme.Canvas, Padding = new Padding(0, 0, 8, 0) };
-        var leftRows = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, AutoSize = false,
-            Padding = new Padding(0), Margin = new Padding(0),
-        };
-        // 行顺序即视觉顺序（TLP 按 row 索引从上到下，与 z-order 无关）。
-        // 前两行高度在卡片构造完、量出内容高度后回填（见下方 RowStyles[n] = ...），
-        // 这样 DPI 变化时不必再维护一组魔法常量。
-        leftRows.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));  // ① 下载选项
-        leftRows.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));  // ② 性能设置
-        leftRows.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); // 剩余空间：卡片永远贴顶
-
-        float dpi = DeviceDpi / 96f;
-        // 开关行高 34（逻辑像素）：开关本体高 22，上下各留 6 的呼吸，比 36 更紧凑，
-        // 又不会让「仅解析不下载」这种两行文字的描述贴到相邻条目上。
-        var toggleRowH = (int)Math.Round(34 * dpi);
-        var perfRowH = (int)Math.Round(30 * dpi);
-
-        // ① 下载选项（5 个高频开关）：固定行高 + 行间 1px 分隔线 = 系统设置式的条目列表。
-        optsGroup.Dock = DockStyle.Fill;
-        optsGroup.Margin = new Padding(0, 0, 0, 10);
-        optsGroup.Padding = new Padding(12, 6, 12, 8);
-        // 两列布局：第 0 列只放 ToggleSwitch（控件矩形=开关本体），第 1 列放独立 Label。
-        // 文字位置由列宽决定而非硬编码坐标，任何 DPI 缩放下开关都不会遮挡文字。
-        var toggleHost = new TableLayoutPanel
-        {
-            Dock = DockStyle.Top,
-            ColumnCount = 2, RowCount = 9,
-            BackColor = Theme.Surface, Margin = Padding.Empty, Padding = Padding.Empty,
-        };
-        toggleHost.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, (int)Math.Round(48 * dpi)));
-        toggleHost.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-        for (var r = 0; r < 9; r++)
-        {
-            if (r % 2 == 1)
-            {
-                toggleHost.RowStyles.Add(new RowStyle(SizeType.Absolute, 1));
-                var line = new Panel { Dock = DockStyle.Fill, BackColor = Theme.FieldLine, Margin = Padding.Empty };
-                toggleHost.Controls.Add(line, 0, r);
-                toggleHost.SetColumnSpan(line, 2);
-            }
-            else toggleHost.RowStyles.Add(new RowStyle(SizeType.Absolute, toggleRowH));
-        }
-        AddToggle(toggleHost, "useYtDlp", "使用 yt-dlp 引擎", true, 0);
-        AddToggle(toggleHost, "skipExisting", "跳过已下载成品", true, 2);
-        AddToggle(toggleHost, "concurrentDownload", "并发下载音视频", true, 4);
-        AddToggle(toggleHost, "onlyParseM3u8", "仅解析不下载", false, 6);
-        // 批次结束后自动把「失败」任务重置并按轮数重跑；轮数就在下方「② 性能设置」最后一格（0 = 关闭）
-        AddToggle(toggleHost, "autoRetryFailed", "失败自动重试", true, 8);
-        // Dock=Top 的控件高度不会自己收缩到内容高度，显式给出行高之和，卡片高度才能算准
-        toggleHost.Height = 5 * toggleRowH + 4;
-        optsGroup.Controls.Add(toggleHost);
-        // 卡片高度 = 标题占位（DisplayRectangle.Top，由字体高度决定）+ 内容高度 + 底部内边距
-        optsGroup.Height = optsGroup.DisplayRectangle.Top + toggleHost.Height + optsGroup.Padding.Bottom;
-        leftRows.RowStyles[0] = new RowStyle(SizeType.Absolute, optsGroup.Height + optsGroup.Margin.Bottom);
-        leftRows.Controls.Add(optsGroup, 0, 0);
-
-        // ② 性能设置：单列 6 行（标签 + 数字框）。
-        // 标签列定宽 + AutoSize=false：原来标签是 AutoSize，最后一格「自动重试轮数：」比列宽大出几像素，
-        // 表格为了容纳它把这一行整体往下挤，结果 6 个输入框有一段错位、标签跑到输入框下方。
-        perfGroup.Dock = DockStyle.Fill;
-        perfGroup.Margin = new Padding(0);
-        perfGroup.Padding = new Padding(12, 6, 12, 8);
-        var perfLayout = new TableLayoutPanel
-        {
-            ColumnCount = 2, RowCount = 6, Dock = DockStyle.Top,
-            Height = 6 * perfRowH, Margin = Padding.Empty, Padding = Padding.Empty,
-        };
-        perfLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, (int)Math.Round(108 * dpi)));
-        perfLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-        for (var i = 0; i < 6; i++) perfLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, perfRowH));
-        void AddPerfRow(int row, string label, NumericUpDown nud)
-        {
-            var lbl = MakeLabel(label);
-            // 标签撑满自己的单元格并左对齐：文字宽度不再影响列宽，6 行的输入框左边缘严格成一条竖线
-            lbl.AutoSize = false;
-            lbl.Dock = DockStyle.Fill;
-            lbl.TextAlign = ContentAlignment.MiddleLeft;
-            lbl.Margin = new Padding(2, 0, 6, 0);
-            perfLayout.Controls.Add(lbl, 0, row);
-            // Anchor 只留 Left|Right：宽度跟随单元格，垂直方向由 TLP 居中。
-            // 用 Dock=Fill 不行 —— UpDownBase 会把自己的高度强行改回 PreferredHeight(22)，
-            // 高度一变它就贴到行顶部，与居中后的标签差 4px（截图上看着就是"标签偏上、框偏下"）。
-            nud.Dock = DockStyle.None;
-            nud.Anchor = AnchorStyles.Left | AnchorStyles.Right;
-            nud.Margin = new Padding(0);
-            perfLayout.Controls.Add(nud, 1, row);
-        }
-        AddPerfRow(0, "同时下载数：", nudConc);
-        AddPerfRow(1, "下载线程数：", nudThreads);
-        AddPerfRow(2, "重试次数：", nudRetry);
-        AddPerfRow(3, "HTTP超时(s)：", nudTimeout);
-        AddPerfRow(4, "限速(kb/s)：", nudSpeed);
-        AddPerfRow(5, "自动重试轮数：", nudAutoRetry);
-        perfGroup.Controls.Add(perfLayout);
-        perfGroup.Height = perfGroup.DisplayRectangle.Top + perfLayout.Height + perfGroup.Padding.Bottom;
-        leftRows.RowStyles[1] = new RowStyle(SizeType.Absolute, perfGroup.Height);
-        leftRows.Controls.Add(perfGroup, 0, 1);
+        var seriesCard = NewCard("剧集队列", 0, out var seriesBody, headerRight: seriesCount);
+        seriesCard.Margin = new Padding(0);
+        BuildSeriesPanel(seriesBody);
+        leftCol.Controls.Add(seriesCard);
 
         // 主色双态按钮（开始 / 停止）—— 已移到「③ 下载队列」工具栏最右（见下方 toolBar）：
         // 主操作跟着它作用的对象（队列）走，不再孤立地压在左栏底部。这里只做外观初始化。
@@ -239,9 +143,6 @@ internal sealed partial class MainForm : Form
         btnStart.Font = new Font("Microsoft YaHei UI", 10F, FontStyle.Bold);
         btnStart.Click += (_, _) => { if (batchRunning) StopBatch(); else StartBatch(); };
 
-        // 「清空全部任务」已并入右侧工具栏按钮流（见 toolBar），左栏不再挂文字链接。
-
-        leftCol.Controls.Add(leftRows);
         // 注意：leftCol 的挂载必须放在 rightCol(Fill) 之后，见 bodyHost.Controls.Add 处注释。
 
         // ---- 右栏（弹性）：用 TableLayoutPanel 分三行（头+工具栏 / 队列flex / 日志）----
@@ -279,31 +180,84 @@ internal sealed partial class MainForm : Form
         btnClearAll.Margin = new Padding(12, 0, 6, 0);
         btnClearAll.FlatAppearance.MouseOverBackColor = Theme.DangerSoft;
         var clearAllTip = new ToolTip();
-        clearAllTip.SetToolTip(btnClearAll, "清空队列中的所有任务（下载进行中会先确认，并中止正在下载的任务）");
+        clearAllTip.SetToolTip(btnClearAll, "清空队列中的所有任务，并删除它们的临时文件 / 临时目录与 yt-dlp 缓存（下载进行中会先确认并中止）");
         toolFlow.Controls.Add(btnClearAll);
-        // 六个按钮宽度统一到最大者：「清空全部任务」6 个字，AutoSize 会比其余宽 17px，
-        // 一行里长短不齐看起来像没对齐。统一成栅格后间距均匀（右侧还留有 ~60px 余量，
-        // 最小窗口 1136 宽下也不会挤到「开始下载」）。
-        var cellW = toolFlow.Controls.Cast<Button>().Max(b => b.PreferredSize.Width);
+        // 「清除缓存」紧并排在「清空全部任务」后面（本轮需求变更：从左侧「设置区下方」搬过来）。
+        // 两个都是清理动作，放一起才好对照 —— 左边那个连队列一起清、靠任务名找文件；
+        // 这个只看现场、不看任务名，队列空着或任务早删了也能清残留。
+        // 间距用 6 而不是 12：它们同属「危险清理」一组，12px 会把它推成孤立块。
+        btnPurgeCache = MakeGhostButton("清除缓存", () => PurgeCache());
+        btnPurgeCache.ForeColor = Theme.Danger;
+        btnPurgeCache.FlatAppearance.MouseOverBackColor = Theme.DangerSoft;
+        btnPurgeCache.Margin = new Padding(0, 0, 6, 0);
+        tips.SetToolTip(btnPurgeCache,
+            "删除保存目录里未完成的临时文件（.mp4.part、.mp4.part-Frag42.part、.mp4.ytdl 等）\n" +
+            "以及 .nm3u8dl-tmp 临时目录和 yt-dlp 缓存；已下载完成的成品不会被删除。\n" +
+            "与「清空全部任务」的区别：这个不看任务名，队列空着也能清。");
+        toolFlow.Controls.Add(btnPurgeCache);
+        // 高度统一、宽度按文字实测宽度走（8.5F）。
+        // 不能用 b.PreferredSize.Width：Button 的 AutoSize 有 75px 下限（ButtonBase 的默认尺寸），
+        // 「粘贴」两个字也占 75px，8 个按钮就把这一行吃满了 —— 本轮还要在右侧并排塞进
+        // 「yt-dlp 引擎」开关，必须把这块压回来。改为量文字宽度 + 12px 内边距，
+        // 1180 宽时 8 个按钮约 586px、与右侧 232px 的「引擎 + 开始」组合仍留 20px 余量。
+        foreach (Button b in toolFlow.Controls) b.Font = new Font("Microsoft YaHei UI", 8.5F);
         var cellH = toolFlow.Controls.Cast<Button>().Max(b => b.PreferredSize.Height);
+        var dpi = DeviceDpi / 96f;
         foreach (Button b in toolFlow.Controls)
         {
-            // AutoSize=false 后 Height 会掉回 Button 默认的 23，必须显式补回 29，
-            // 否则整行比「开始下载」矮 6px、中心线也差 3px。
+            // AutoSize=false 后 Height 会掉回 Button 默认的 23，必须显式补回，
+            // 否则整行比「开始下载」矮一截、中心线也对不上。
             b.AutoSize = false;
-            b.Width = cellW;
+            b.Width = Math.Max((int)Math.Round(40 * dpi),
+                               TextRenderer.MeasureText(b.Text, b.Font).Width + (int)Math.Round(12 * dpi));
             b.Height = cellH;
+            // 「清空全部任务」左侧留 8px，把浏览类动作与清理类动作隔开
+            b.Margin = b == btnClearAll ? new Padding(8, 0, 4, 0) : new Padding(0, 0, 4, 0);
         }
         toolBar.Controls.Add(toolFlow);
 
-        // 开始/停止：停在工具栏最右，主色实心，与队列区同屏
+        // 开始/停止：停在工具栏最右，主色实心，与队列区同屏。
+        // 右侧固定区现在是「[ yt-dlp 引擎 开关 ] [ 开始下载 ]」并排（本轮需求）：
+        // 切换引擎是「开跑前」的决策，贴着主按钮才看得见；左栏那 5 个开关已经全部进了设置浮层。
+        // 宽度 232 = 6 左内边距 + 40 开关 + 82 文字 + 104 按钮。
         var startHost = new Panel
         {
-            Dock = DockStyle.Right, Width = 140,
-            Padding = new Padding(8, 3, 0, 7), BackColor = Color.Transparent,
-            Margin = new Padding(0, 6, 0, 0),
+            Dock = DockStyle.Right, Width = 232,
+            Padding = new Padding(6, 4, 0, 8), BackColor = Color.Transparent,
         };
-        startHost.Controls.Add(btnStart);
+        var runRow = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1,
+            Margin = Padding.Empty, Padding = Padding.Empty, BackColor = Color.Transparent,
+        };
+        runRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 40));
+        runRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        runRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 104));
+        // 必须显式给行高：RowCount=1 但没有 RowStyles 时，TLP 会退化成 100px 高的默认行，
+        // 塞在 32px 的 startHost 里被裁掉 —— 表现就是「一个没有文字的蓝色方块」
+        // （控件本身 100 高，文字垂直居中在 y=50，落在可视区之外）。
+        runRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+        // Anchor 只留 Left → TableLayoutPanel 垂直居中；与右侧文字基线对齐（同左栏旧开关的做法）
+        var ytSwitch = new ToggleSwitch { Checked = true, Anchor = AnchorStyles.Left, Margin = Padding.Empty };
+        // 仍以原 key 登记：C("useYtDlp")、settings.json 的 UseYtDlp / Toggles 双写恢复全部照旧
+        chk["useYtDlp"] = ytSwitch;
+        var ytText = new Label
+        {
+            Text = "yt-dlp 引擎", AutoSize = false, Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleLeft, ForeColor = Theme.TextSecondary,
+            Font = new Font("Microsoft YaHei UI", 8.5F), UseCompatibleTextRendering = true,
+            Cursor = Cursors.Hand, BackColor = Color.Transparent, Margin = Padding.Empty,
+        };
+        ytText.Click += (_, _) => ytSwitch.Checked = !ytSwitch.Checked;
+        const string ytTip = "开启：用 yt-dlp 下载（直链 / 需要 TLS 指纹的站点）\n关闭：用 N_m3u8DL-RE 下载";
+        tips.SetToolTip(ytSwitch, ytTip);
+        tips.SetToolTip(ytText, ytTip);
+        btnStart.Margin = Padding.Empty;
+        btnStart.Dock = DockStyle.Fill;
+        runRow.Controls.Add(ytSwitch, 0, 0);
+        runRow.Controls.Add(ytText, 1, 0);
+        runRow.Controls.Add(btnStart, 2, 0);
+        startHost.Controls.Add(runRow);
         toolBar.Controls.Add(startHost); // 后加 → 先停靠，独占最右
         var sectionHeader = new Panel { Dock = DockStyle.Top, Height = 40 };
         var badge3 = new BadgeLabel { Diameter = 26, Text = "③", Location = new Point(0, 6) };
@@ -334,7 +288,18 @@ internal sealed partial class MainForm : Form
         // 且它挤掉了日志可视高度。现在链接语义合并到底边那个标签上（点它开 RE 发布页），
         // 这里只留卡片本身，日志区多出一行可读空间。
         var bottomHost = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0) };
-        var logCard = NewCard("运行日志", 136, out var logBody);
+        // 日志卡只显示「人话」；命令行与引擎原始输出在详细日志里，点右上角链接直接打开。
+        var btnDetail = new LinkLabel
+        {
+            Text = "详细日志", AutoSize = true, Font = Theme.Fonts.Caption,
+            LinkColor = Theme.TextMuted, ActiveLinkColor = Theme.Primary,
+            VisitedLinkColor = Theme.TextMuted, LinkBehavior = LinkBehavior.HoverUnderline,
+            Margin = new Padding(0, 4, 2, 0), Cursor = Cursors.Hand,
+        };
+        btnDetail.LinkClicked += (_, _) => OpenDetailLog();
+        var detailTip = new ToolTip();
+        detailTip.SetToolTip(btnDetail, "打开本次运行的详细日志（命令行、引擎原始输出），路径：" + RunLog.Dir);
+        var logCard = NewCard("运行日志", 136, out var logBody, headerRight: btnDetail);
         logCard.Dock = DockStyle.Fill;
         logCard.Margin = new Padding(0);
         txtLog.BorderStyle = BorderStyle.None;
@@ -483,7 +448,8 @@ internal sealed partial class MainForm : Form
     /// height&gt;0 → Dock=Top 固定高度；height<=0 → Dock=Fill（队列区）。
     /// 注意：card 内先加 body(Fill) 再加 title(Top)，后加的 Dock=Top 才排在最上方。
     /// </summary>
-    ShadowHost NewCard(string title, int height, out Panel body, bool showHeader = true)
+    ShadowHost NewCard(string title, int height, out Panel body, bool showHeader = true,
+                       Control? headerRight = null)
     {
         var host = new ShadowHost { CornerRadius = 14 };
         if (height > 0) { host.Dock = DockStyle.Top; host.Height = height; }
@@ -493,12 +459,23 @@ internal sealed partial class MainForm : Form
         body = new Panel { Dock = DockStyle.Fill };
         card.Controls.Add(body);
         if (showHeader)
-            card.Controls.Add(new Label
+        {
+            // 标题行用一个 Panel 承载：左边标题、右边可选操作（日志卡的「详细日志」链接）。
+            // 仍然先挂 body(Fill) 再挂标题(Top)，否则标题会被 Fill 盖住。
+            var head = new Panel { Dock = DockStyle.Top, Height = 24, Margin = Padding.Empty };
+            head.Controls.Add(new Label
             {
-                Text = title, AutoSize = true, Dock = DockStyle.Top,
+                Text = title, AutoSize = true, Dock = DockStyle.Left,
                 Font = Theme.Fonts.Subtitle, ForeColor = Theme.TextPrimary,
                 Margin = new Padding(0, 0, 0, 6),
             });
+            if (headerRight is not null)
+            {
+                headerRight.Dock = DockStyle.Right;
+                head.Controls.Add(headerRight);
+            }
+            card.Controls.Add(head);
+        }
         host.Controls.Add(card);
         return host;
     }
@@ -537,7 +514,18 @@ internal sealed partial class MainForm : Form
                 }
                 else if (ext == ".m3u8")
                 {
-                    if (AddTask(Path.GetFileNameWithoutExtension(f), new Uri(f).AbsoluteUri, "待下载", [])) added++;
+                    // new Uri(本地路径).AbsoluteUri 得到的是 file:///...，下载引擎只接受
+                    // http/https 播放地址，原来这条路径导入的任务必然下载失败。
+                    // 改为读取清单里的第一条有效 http(s) 地址复用统一解析器。
+                    var text = File.ReadAllText(f);
+                    var urlLine = text.Replace("\r\n", "\n").Split('\n')
+                                      .Select(x => x.Trim())
+                                      .FirstOrDefault(x => !x.StartsWith('#') &&
+                                          (x.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                                           x.StartsWith("https://", StringComparison.OrdinalIgnoreCase)));
+                    if (urlLine is null)
+                        AppendLog($"⚠ 导入 {Path.GetFileName(f)} 失败：文件内没有 http/https 播放地址");
+                    else if (AddTask(Path.GetFileNameWithoutExtension(f), urlLine, "待下载", [])) added++;
                 }
             }
             catch (Exception e) { AppendLog($"⚠ 导入 {Path.GetFileName(f)} 失败：{e.Message}"); }
@@ -561,7 +549,8 @@ internal sealed partial class MainForm : Form
         {
             Dock = DockStyle.Top, Height = 46, Padding = new Padding(14, 10, 14, 0),
             ForeColor = Theme.TextSecondary, Font = Theme.Fonts.Body,
-            Text = "每行一条：name|url|referer|ua|cookie|origin|x-cdn-auth（后面的字段可省略）",
+            Text = "每行一条：name#url#完整请求（第三段可贴请求头块 / Copy as cURL / JSON，也可留空）\n" +
+                   "Cookie 只从这里提供 —— 程序不读取浏览器、也不需要 cookies.txt。",
         };
         var box = new TextBox
         {
@@ -616,21 +605,28 @@ internal sealed partial class MainForm : Form
     /// <summary>
     /// 覆盖式设置浮层：遮罩 + 居中圆角面板；compatHost 从构造起永久是浮层的子控件，
     /// 打开/关闭只切 SettingsOverlay.Visible，绝不 reparent（Controls.Add/Remove、Parent= 均不在开关路径）。
-    /// 4 个分组绝对定位、纵向排列、组间距 6px、统一宽 700，总高 480：
-    ///   1 基础选项 138 / 2 路径与依赖 112 / 3 通用 88 / 4 RE 引擎专用 124（常显，不再折叠）。
-    /// 「性能设置」已移到主界面左栏常驻（需求：性能设置栏移到原下载选项的位置），此处不再重复。
-    /// 所有分组 Padding 上边距 6：GroupBox 的 DisplayRectangle 已自动扣除标题高度。
-    /// 隐藏容器里 Dock 不自动拉伸，故所有 GroupBox 显式 Size/Location。
+    /// <para>
+    /// 分组按「作用域」划分，不再把引擎专用项混进通用项：
+    ///   1 通用设置（路径 + 全局行为） / 2 下载选项 / 3 性能设置 / 4 RE 引擎设置 / 5 yt-dlp 引擎设置。
+    /// 五组绝对定位、统一宽 700：第 2、3 组并排（各 340 宽）省下一屏高度，
+    /// 默认 800 高窗口不用滚动就能看全；拉到最小 720 时卡片自动缩高，剩下的交给滚动条。
+    /// Cookie 不再有全局配置：唯一来源是任务行，程序自动转成带域名作用域的 cookiejar。
+    /// 「使用 yt-dlp 引擎」不在浮层里 —— 它是开跑前的引擎选择，并排放在工具栏「开始下载」左侧。
+    /// </para>
     /// </summary>
     void BuildSettingsOverlay()
     {
-        // 564 = 页头 48 + 内容 (8+480+8) + 20 余量：AutoScroll 只要差 1px 就会弹出竖向滚动条，
-        // 那条滚动条会挤掉 17px 宽度，把「先关浏览器」之类的第三列文字顶出分组边框。
-        settingsCard.Size = new Size(760, 564);
+        // AutoScroll 只要差 1px 就会弹出竖向滚动条，滚动条会挤掉 17px 宽度把第三列文字顶出边框。
+        // 宽度固定 760（内容 700 足够），高度跟着遮罩走：默认 800 高的窗口 → 676，
+        // 最小 720 高的窗口 → 596；低于内容高度时 scroll 出滚动条，卡片本身不越界。
+        settingsCard.Size = new Size(760, 620);
         settingsOverlay.Resize += (_, _) =>
+        {
+            settingsCard.Height = Math.Min(680, Math.Max(420, settingsOverlay.Height - 24));
             settingsCard.Location = new Point(
                 Math.Max(0, (settingsOverlay.Width - settingsCard.Width) / 2),
                 Math.Max(0, (settingsOverlay.Height - settingsCard.Height) / 2));
+        };
         settingsOverlay.Controls.Add(settingsCard);
 
         var header = new Panel { Dock = DockStyle.Top, Height = 48 };
@@ -651,104 +647,197 @@ internal sealed partial class MainForm : Form
 
         var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Theme.Surface };
         // 与 bodyHost 同样的 Dock 顺序约束：Fill 面板必须最先挂载，否则它会独占卡片整个客户区，
-        // 随后挂载的 Dock=Top 页头只能叠在它上面 —— 结果是 compatHost 的内容整体上移 48px，
-        // 第一组标题被页头压住、首行文字被裁掉上半截。
+        // 随后挂载的 Dock=Top 页头只能叠在它上面 —— 结果是 compatHost 的内容整体上移 48px。
         settingsCard.Controls.Add(scroll);
         settingsCard.Controls.Add(header);
 
         // compatHost 绝对定位其内 GroupBox，保证层级与相对位置稳定；显式尺寸避免隐藏态 Dock 停在 200。
-        // 总高 480（138+112+88+124 + 3×6）；RE 组常显后不再有折叠/展开两套高度。
-        const int ContentTotal = 480;
+        // 610 = 通用 160 +（下载选项 196 ‖ 性能设置 196）+ RE 120 + yt-dlp 116 + 5×6 间距
+        const int ContentTotal = 596;
         compatHost.Size = new Size(700, ContentTotal);
         compatHost.Location = new Point(10, 8);
-        scroll.Controls.Add(compatHost);
+        // 再套一层定宽容器：AutoScroll 直接挂 compatHost 时，竖向滚动条一出现客户区就被吃掉 17px，
+        // WinForms 会顺带弹出一条横向滚动条（内容其实并不宽）。外层固定 710 宽后，
+        // 竖条出现时 710 ≤ 736-17，横条不再误报。
+        var contentHost = new Panel
+        {
+            Location = new Point(0, 0),
+            Size = new Size(710, ContentTotal + 8),
+            BackColor = Theme.Surface,
+        };
+        contentHost.Controls.Add(compatHost);
+        scroll.Controls.Add(contentHost);
 
-        // ---- 1) optGroup "基础选项"  Height=138 : Table(3,3,34) → Cookie 文件 @(0,1) / 浏览器 @(0,2) ----
-        // 断言 A：txtCookie.Parent.Parent as GroupBox == optGroup（CardGroupBox 继承 GroupBox）。
+        // ---- 1) 通用设置 Height=160：保存目录 / RE 可执行 + 6 个全局行为开关 ----
+        optGroup.Text = "通用设置";
+        optGroup.Dock = DockStyle.None;   // 之前是左栏 TLP 里的 Dock=Fill，现在改为绝对定位
         optGroup.Location = new Point(0, 0);
-        optGroup.Size = new Size(700, 138);
-        optGroup.Padding = new Padding(12, 6, 12, 6); // GroupBox 的 DisplayRectangle 已扣除标题高度，6px 足够
-        var cookieLayout = Table(3, 3, 34);
-        Cols(cookieLayout, (SizeType.Absolute, 110), (SizeType.Percent, 100), (SizeType.Absolute, 84));
-        cookieLayout.Controls.Add(MakeLabel("Cookie 来源配置：文件与浏览器二选一"), 1, 0);
-        cookieLayout.Controls.Add(MakeLabel("Cookie 文件："), 0, 1);
-        txtCookieFile.PlaceholderText = "可选：cookies.txt（Netscape 格式）";
-        cookieLayout.Controls.Add(txtCookieFile, 1, 1);
-        var cookieBtn = Theme.Button("浏览…", autoSize: false);
-        cookieBtn.Dock = DockStyle.Fill;
-        cookieBtn.Click += (_, _) => BrowseCookieFile();
-        cookieLayout.Controls.Add(cookieBtn, 2, 1);
-        cookieLayout.Controls.Add(MakeLabel("浏览器 Cookie："), 0, 2);
-        cookieLayout.Controls.Add(cmbCookieBrowser, 1, 2);
-        // 第三列只有 84px 宽，长句会折行并溢出分组边框；Caption 8pt 下 5 个汉字 ≈ 55px
-        var cookieTip = MakeLabel("先关浏览器");
-        cookieTip.ForeColor = Theme.TextMuted;
-        cookieLayout.Controls.Add(cookieTip, 2, 2);
-        optGroup.Controls.Add(cookieLayout);
-        compatHost.Controls.Add(optGroup);
-
-        // ---- 2) pathGroup "路径与依赖"  Height=112 : 2 行（保存目录 / RE 可执行）----
-        // 性能设置已经不在这里（移到主界面左栏），本组上移到第 2 位。
-        var pathGroup = new GroupBox
-        {
-            Text = "路径与依赖", Location = new Point(0, 144), Size = new Size(700, 112),
-            Padding = new Padding(12, 6, 12, 6), Font = Theme.Fonts.Body,
-        };
-        var pathLayout = Table(3, 2, 34);
-        Cols(pathLayout, (SizeType.Absolute, 110), (SizeType.Percent, 100), (SizeType.Absolute, 84));
-        AddPathRow(pathLayout, 0, "保存目录：", txtWorkDir, BrowseDir);
-        AddPathRow(pathLayout, 1, "RE 可执行：", txtExe, BrowseExe);
-        pathGroup.Controls.Add(pathLayout);
-        compatHost.Controls.Add(pathGroup);
-
-        // ---- 3) generalGroup "通用"  Height=88 : 勾选 5 个（含托盘最小化 2 项，可折行）----
-        var generalGroup = new GroupBox
-        {
-            Text = "通用", Location = new Point(0, 262), Size = new Size(700, 88),
-            Padding = new Padding(12, 6, 12, 6), Font = Theme.Fonts.Body,
-        };
+        optGroup.Size = new Size(700, 160);
+        optGroup.Padding = new Padding(12, 6, 12, 6); // GroupBox 的 DisplayRectangle 已扣除标题高度
+        var generalLayout = Table(3, 3, 34);
+        Cols(generalLayout, (SizeType.Absolute, 110), (SizeType.Percent, 100), (SizeType.Absolute, 84));
+        AddPathRow(generalLayout, 0, "保存目录：", txtWorkDir, BrowseDir);
+        AddPathRow(generalLayout, 1, "RE 可执行：", txtExe, BrowseExe);
+        // 6 个开关在 700 宽里要折成两行，行高留 60 才不会被分组底边裁掉
+        generalLayout.RowStyles[2] = new RowStyle(SizeType.Absolute, 60);
         var generalFlow = new FlowLayoutPanel
         {
             Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = true,
+            Margin = Padding.Empty,
         };
-        AddChk(generalFlow, "cleanStaleParts", "跳过时清理 .part 残留", true);
+        AddChk(generalFlow, "cleanStaleParts", "完成后/跳过时清理 .part", true);
         AddChk(generalFlow, "noMerge", "下载后不合并", false);
         AddChk(generalFlow, "alwaysOnTop", "置顶本窗口", false);
         // 托盘行为（默认只在最小化时收进托盘，关闭仍是退出，避免"点 X 程序还在跑"的意外）
         AddChk(generalFlow, "minimizeToTray", "最小化到托盘", true);
         AddChk(generalFlow, "closeToTray", "关闭时最小化到托盘", false);
-        generalGroup.Controls.Add(generalFlow);
-        compatHost.Controls.Add(generalGroup);
+        AddChk(generalFlow, "browserBridge", "接收浏览器插件推送", true);
+        generalLayout.Controls.Add(generalFlow, 0, 2);
+        generalLayout.SetColumnSpan(generalFlow, 3);
+        optGroup.Controls.Add(generalLayout);
+        compatHost.Controls.Add(optGroup);
+        // 勾选变化立即生效：用户勾上就希望插件马上能连，不必重启程序
+        chk["browserBridge"].CheckedChanged += (_, _) => SyncBridge();
 
-        // ---- 4) advGroup "RE 引擎专用"  Height=124 : 混流行 34 + 7 个勾选折成两行 ----
-        // 仅关闭 yt-dlp 引擎（走 ReAsync）时被读取的选项。原先默认折叠、点「展开 ▾」才显示，
-        // 但那 7 个勾选实际经常要改（合并后删除分片、检测分片数量…），折叠只是多点一步；
-        // 现在去掉折叠键常显，浮层仍够放（内容总高 480，卡片 564）。
-        var advGroup = new GroupBox
+        // ---- 2) 下载选项（340×196，与性能设置并排）：原左栏 5 个开关去掉 yt-dlp 引擎后的 4 个 ----
+        // 用普通 CheckBox 而不是左栏那种 ToggleSwitch 列表：设置浮层里其余四组都是 CheckBox，
+        // 混用两种开关样式反而显得没整理过。key 不变，settings.json 的 Toggles 存档完全兼容。
+        optsGroup.Text = "下载选项";
+        optsGroup.Dock = DockStyle.None;
+        optsGroup.Location = new Point(0, 164);
+        optsGroup.Size = new Size(340, 196);
+        optsGroup.Padding = new Padding(12, 6, 12, 6);
+        var optLayout = new TableLayoutPanel
         {
-            Text = "RE 引擎专用（关闭 yt-dlp 引擎时生效）",
-            Location = new Point(0, 356), Size = new Size(700, 124),
+            ColumnCount = 1, RowCount = 2, Dock = DockStyle.Fill,
+            Margin = Padding.Empty, Padding = Padding.Empty,
+        };
+        optLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 132));
+        optLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        var optFlow = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown,
+            WrapContents = false, Margin = Padding.Empty,
+        };
+        AddChk(optFlow, "skipExisting", "跳过已下载成品", true);
+        AddChk(optFlow, "concurrentDownload", "并发下载音视频", true);
+        AddChk(optFlow, "onlyParseM3u8", "仅解析不下载", false);
+        // 批次结束后自动把「失败」任务重置并按轮数重跑；轮数在右侧「性能设置」最后一格（0 = 关闭）
+        AddChk(optFlow, "autoRetryFailed", "失败自动重试", true);
+        tips.SetToolTip(chk["autoRetryFailed"],
+            "整批任务跑完后，失败的任务会自动重跑。\n轮数在右侧「性能设置 → 自动重试轮数」调整（0 = 关闭）。");
+        optLayout.Controls.Add(optFlow, 0, 0);
+        optLayout.Controls.Add(new Label
+        {
+            Text = "「仅解析不下载」只探测地址，不写文件；\n「失败自动重试」的轮数见右侧最后一格。",
+            Dock = DockStyle.Fill, Font = Theme.Fonts.Caption,
+            ForeColor = Theme.TextMuted, Margin = Padding.Empty,
+        }, 0, 1);
+        optsGroup.Controls.Add(optLayout);
+        compatHost.Controls.Add(optsGroup);
+
+        // ---- 3) 性能设置（340×196）：单列 6 行（标签 + 数字框）----
+        // 标签列定宽 + AutoSize=false：原来标签是 AutoSize，最后一格「自动重试轮数：」比列宽大出几像素，
+        // 表格为了容纳它把这一行整体往下挤，结果 6 个输入框有一段错位、标签跑到输入框下方。
+        perfGroup.Text = "性能设置";
+        perfGroup.Dock = DockStyle.None;
+        perfGroup.Location = new Point(352, 164);
+        perfGroup.Size = new Size(348, 196);
+        perfGroup.Padding = new Padding(12, 6, 12, 6);
+        const int perfRowH = 27;
+        var perfLayout = new TableLayoutPanel
+        {
+            ColumnCount = 2, RowCount = 6, Dock = DockStyle.Fill,
+            Margin = Padding.Empty, Padding = Padding.Empty,
+        };
+        perfLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 88));
+        perfLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        for (var i = 0; i < 6; i++) perfLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, perfRowH));
+        void AddPerfRow(int row, string label, NumericUpDown nud)
+        {
+            var lbl = MakeLabel(label);
+            // 标签撑满自己的单元格并左对齐：文字宽度不再影响列宽，6 行的输入框左边缘严格成一条竖线
+            lbl.AutoSize = false;
+            lbl.Dock = DockStyle.Fill;
+            lbl.TextAlign = ContentAlignment.MiddleLeft;
+            lbl.Margin = new Padding(2, 0, 6, 0);
+            perfLayout.Controls.Add(lbl, 0, row);
+            // Anchor 只留 Left|Right：宽度跟随单元格，垂直方向由 TLP 居中。
+            // 用 Dock=Fill 不行 —— UpDownBase 会把自己的高度强行改回 PreferredHeight(22)，
+            // 高度一变它就贴到行顶部，与居中后的标签差 4px（截图上看着就是"标签偏上、框偏下"）。
+            nud.Dock = DockStyle.None;
+            nud.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+            nud.Margin = new Padding(0);
+            perfLayout.Controls.Add(nud, 1, row);
+        }
+        AddPerfRow(0, "同时下载数：", nudConc);
+        AddPerfRow(1, "下载线程数：", nudThreads);
+        AddPerfRow(2, "重试次数：", nudRetry);
+        AddPerfRow(3, "HTTP超时(s)：", nudTimeout);
+        AddPerfRow(4, "限速(kb/s)：", nudSpeed);
+        AddPerfRow(5, "自动重试轮数：", nudAutoRetry);
+        perfGroup.Controls.Add(perfLayout);
+        compatHost.Controls.Add(perfGroup);
+
+        // ---- 4) RE 引擎设置 Height=120：混流文件 + 7 个只在 RE 路径生效的开关 ----
+        var reGroup = new GroupBox
+        {
+            Text = "RE 引擎设置（关闭 yt-dlp 引擎时生效）",
+            Location = new Point(0, 364), Size = new Size(700, 116),
             Padding = new Padding(12, 6, 12, 6), Font = Theme.Fonts.Body,
         };
-        var muxLayout = Table(3, 1, 34);
-        muxLayout.Dock = DockStyle.Top;
-        muxLayout.Height = 34;
-        Cols(muxLayout, (SizeType.Absolute, 110), (SizeType.Percent, 100), (SizeType.Absolute, 84));
-        AddPathRow(muxLayout, 0, "混流文件：", txtMux, BrowseMux);
-        var advFlow = new FlowLayoutPanel
+        var reLayout = Table(3, 2, 34);
+        Cols(reLayout, (SizeType.Absolute, 110), (SizeType.Percent, 100), (SizeType.Absolute, 84));
+        AddPathRow(reLayout, 0, "混流文件：", txtMux, BrowseMux);
+        // 组高收到 116（标题 19 + 内边距 12 + 34 + 50），第二行放 50 才不被底边裁掉
+        reLayout.RowStyles[1] = new RowStyle(SizeType.Absolute, 50);
+        var reFlow = new FlowLayoutPanel
         {
             Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = true,
+            Margin = Padding.Empty,
         };
-        AddChk(advFlow, "delAfterMerge", "合并后删除分片", true);
-        AddChk(advFlow, "noDateInName", "合并时不写入日期", true);
-        AddChk(advFlow, "muxWhileDownload", "边下边看", false);
-        AddChk(advFlow, "binaryMerge", "二进制合并", false);
-        AddChk(advFlow, "noLog", "关闭日志输出", false);
-        AddChk(advFlow, "checkSegmentsCount", "检测分片数量", true);
-        AddChk(advFlow, "appendUrlParams", "URL 参数附加到分片", false);
-        advGroup.Controls.Add(advFlow);
-        advGroup.Controls.Add(muxLayout); // 后加的 Dock=Top 排最上
-        compatHost.Controls.Add(advGroup);
+        AddChk(reFlow, "delAfterMerge", "合并后删除分片", true);
+        AddChk(reFlow, "noDateInName", "合并时不写入日期", true);
+        AddChk(reFlow, "muxWhileDownload", "边下边看", false);
+        AddChk(reFlow, "binaryMerge", "二进制合并", false);
+        AddChk(reFlow, "noLog", "关闭日志输出", false);
+        AddChk(reFlow, "checkSegmentsCount", "检测分片数量", true);
+        AddChk(reFlow, "appendUrlParams", "URL 参数附加到分片/KEY", false);
+        reLayout.Controls.Add(reFlow, 0, 1);
+        reLayout.SetColumnSpan(reFlow, 3);
+        reGroup.Controls.Add(reLayout);
+        compatHost.Controls.Add(reGroup);
+
+        // ---- 5) yt-dlp 引擎设置 Height=116：指纹策略 + 3 个 yt-dlp 专属开关 ----
+        var ytGroup = new GroupBox
+        {
+            Text = "yt-dlp 引擎设置",
+            Location = new Point(0, 484), Size = new Size(700, 112),
+            Padding = new Padding(12, 6, 12, 6), Font = Theme.Fonts.Body,
+        };
+        var ytLayout = Table(3, 2, 34);
+        Cols(ytLayout, (SizeType.Absolute, 110), (SizeType.Percent, 100), (SizeType.Absolute, 84));
+        ytLayout.Controls.Add(MakeLabel("指纹策略："), 0, 0);
+        ytLayout.Controls.Add(cmbFingerprint, 1, 0);
+        var fpTip = MakeLabel("伪装指纹");
+        // 第三列只有 84px，「伪装 TLS 指纹」会被裁成「伪装 TLS 指」；缩成 4 个字，全称放 ToolTip
+        tips.SetToolTip(fpTip, "固定 Chrome 的 TLS / HTTP2 指纹，绕过按指纹识别的风控");
+        fpTip.ForeColor = Theme.TextMuted;
+        ytLayout.Controls.Add(fpTip, 2, 0);
+        ytLayout.RowStyles[1] = new RowStyle(SizeType.Absolute, 46);
+        var ytFlow = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = true,
+            Margin = Padding.Empty,
+        };
+        // yt-dlp 缓存默认保留（改到程序私有目录）；只有勾选才每次运行前清空自己的缓存
+        AddChk(ytFlow, "ytdlpClearCache", "每次清空 yt-dlp 缓存", false);
+        AddChk(ytFlow, "ytdlpChunked", "直链分块下载（10M）", true);
+        AddChk(ytFlow, "ytdlpConcurrentFragments", "分片并发（= 线程数）", true);
+        ytLayout.Controls.Add(ytFlow, 0, 1);
+        ytLayout.SetColumnSpan(ytFlow, 3);
+        ytGroup.Controls.Add(ytLayout);
+        compatHost.Controls.Add(ytGroup);
     }
 
     void AddPathRow(TableLayoutPanel layout, int row, string label, TextBox box, Action browse)
@@ -793,8 +882,10 @@ internal sealed partial class MainForm : Form
     {
         if (!depsProbed)
         {
-            ytDlpOnPath = OnPath("yt-dlp.exe") || OnPath("yt-dlp");
-            ffmpegOnPath = OnPath("ffmpeg.exe");
+            // 走 BundledTools（PATH + 程序目录 + tools\）：发布包把引擎放在 tools\ 里，
+            // 只用 OnPath 会让「随包工具」在状态栏上一直是灰点。
+            ytDlpOnPath = BundledTools.FindYtDlp() is not null;
+            ffmpegOnPath = BundledTools.FindFfmpeg() is not null;
             depsProbed = true;
         }
         dotYtDlp.ForeColor = ytDlpOnPath ? Theme.DotOn : Theme.DotOff;
@@ -982,45 +1073,6 @@ internal sealed partial class MainForm : Form
         EnableTaskDrop(grid);
     }
 
-    /// <summary>
-    /// 高频开关：第 0 列 ToggleSwitch（只画开关本体），第 1 列独立 Label（显示文字）。
-    /// Label 点击转发为 toggle.PerformClick()，保证整行可点；chk 字典契约保持不变。
-    /// </summary>
-    void AddToggle(TableLayoutPanel host, string key, string text, bool check, int row)
-    {
-        var toggle = new ToggleSwitch
-        {
-            Checked = check,
-            // Anchor 不含 Top/Bottom → TableLayoutPanel 会把开关在行内垂直居中，
-            // 与右侧 Dock=Fill + MiddleLeft 的文字基线对齐。
-            // 原来 Anchor=Left|Top + Margin(2,6,0,0)：22px 开关在 42px 行里落在 y=6..28，
-            // 中心 17 而文字中心 21，整体偏高 4px，看着"开关和文字不在一条线上"。
-            Anchor = AnchorStyles.None,
-            Margin = Padding.Empty,
-        };
-        if (key == "alwaysOnTop") toggle.CheckedChanged += (_, _) => TopMost = toggle.Checked;
-        chk[key] = toggle;
-        host.Controls.Add(toggle, 0, row);
-
-        var label = new Label
-        {
-            Text = text, AutoSize = false, Dock = DockStyle.Fill,
-            ForeColor = Theme.TextPrimary, Font = Theme.Fonts.Body, BackColor = Theme.Surface,
-            UseCompatibleTextRendering = true, TextAlign = ContentAlignment.MiddleLeft,
-        };
-        // CheckBox 无 PerformClick（那是 Button 的成员），直接切换 Checked 同样触发 CheckedChanged，行为等价。
-        label.Click += (_, _) => toggle.Checked = !toggle.Checked;
-        host.Controls.Add(label, 1, row);
-
-        // 轮数不在这一层，显式告知去哪里调，避免用户以为开关就是全部
-        if (key == "autoRetryFailed")
-        {
-            const string hint = "整批任务跑完后，失败的任务会自动重跑。\n轮数在左栏「② 性能设置 → 自动重试轮数」调整（0 = 关闭）。";
-            tips.SetToolTip(label, hint);
-            tips.SetToolTip(toggle, hint);
-        }
-    }
-
     /// <summary>低频开关用普通 CheckBox，仍以原 key 存入 chk。</summary>
     void AddChk(FlowLayoutPanel host, string key, string text, bool check = false)
     {
@@ -1099,7 +1151,8 @@ internal sealed partial class MainForm : Form
             // 排序对多选也允许（按选中块整体移动），但下载中上移/下移只支持单选，避免顺序歧义
             var canMove = single && !batchRunning;
             miTop.Enabled = miUp.Enabled = miDown.Enabled = miBottom.Enabled = canMove;
-            miClear.Enabled = QueueCount > 0;
+            // 队列空也留着可用：清空同时负责清临时文件与缓存，没有任务时正是清理残留的时机
+            miClear.Enabled = true;
         };
         return m;
     }

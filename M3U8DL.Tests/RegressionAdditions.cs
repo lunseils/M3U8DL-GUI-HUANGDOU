@@ -1,4 +1,4 @@
-using System.Reflection;
+﻿using System.Reflection;
 using System.Text;
 using System.Windows.Forms;
 
@@ -37,6 +37,416 @@ internal static class RegressionAdditions
         RefactorRegression();
         DownloadSpeedRegression();
         SpeedColumnRegression();
+        SecretsAndAsyncRegression();
+        M3U8ManifestRegression();
+        MuxFailedRegression();
+        FingerprintRegression();
+        OriginScopeRegression();
+        ReToYtDlpFallbackRegression();
+    }
+
+    /// <summary>
+    /// 2026-11-26 第二份日志的真实 403 根因：RE 的 -H 是全局头，播放页的 Origin 被原样带到
+    /// 另一个域名的 KEY/分片 CDN，CDN 直接判跨域 403。实测同一 KEY：带 Origin 403、去掉 200。
+    /// </summary>
+    static void OriginScopeRegression()
+    {
+        var log = "";
+        var stripped = Engine.ScopeMediaHeaders(
+            "https://media.example/hls/a.m3u8",
+            ["Referer: https://page.example/watch/1", "Origin: https://page.example", "x-cdn-auth: abc"],
+            s => log = s);
+        Check("Origin 作用域：跨域时移除 Origin",
+              stripped.Count == 2 &&
+              !stripped.Any(h => h.StartsWith("Origin:", StringComparison.OrdinalIgnoreCase)),
+              string.Join(" | ", stripped));
+        Check("Origin 作用域：日志写明移除原因",
+              log.Contains("播放页域名") && log.Contains("跨域 403"), log);
+
+        var kept = Engine.ScopeMediaHeaders(
+            "https://page.example/hls/a.m3u8",
+            ["Referer: https://page.example/watch/1", "Origin: https://page.example"],
+            _ => { });
+        Check("Origin 作用域：同域时保留 Origin",
+              kept.Any(h => h.StartsWith("Origin:", StringComparison.OrdinalIgnoreCase)),
+              string.Join(" | ", kept));
+    }
+
+    /// <summary>
+    /// 2026-11-23 指纹模拟改造（参考 Ghost-Downloader-3 的 app/client.py）：
+    /// - UA → 浏览器家族 / 主版本 / 平台；
+    /// - 从 --list-impersonate-targets 的真实表格里选同家族、同平台、版本不超过 UA 的目标；
+    /// - 模拟开启时不再把用户自带的 Sec-CH-UA / Sec-Fetch-* 传给 yt-dlp；
+    /// - 没有可用目标（缺 curl_cffi）时直接跳过 impersonate，不再先白跑一遍必然失败的下载。
+    /// </summary>
+    static void FingerprintRegression()
+    {
+        Check("指纹：默认自动匹配任务 UA", new Opt().Impersonate == ImpersonateMode.Auto,
+              new Opt().Impersonate.ToString());
+
+        var chromeWin = Fingerprint.ParseUa(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) " +
+            "Chrome/131.0.0.0 Safari/537.36");
+        Check("UA：Chrome/131 桌面",
+              chromeWin is { Family: "chrome", Major: 131, Platform: "windows" },
+              chromeWin?.ToString() ?? "null");
+        var edgeWin = Fingerprint.ParseUa(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) " +
+            "Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0");
+        Check("UA：Edge 必须先于 Chrome 识别", edgeWin is { Family: "edge" }, edgeWin?.ToString() ?? "null");
+        var firefoxMac = Fingerprint.ParseUa("Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:147.0) Gecko/20100101 Firefox/147.0");
+        Check("UA：Firefox/macOS", firefoxMac is { Family: "firefox", Platform: "macos" },
+              firefoxMac?.ToString() ?? "null");
+        var safariIos = Fingerprint.ParseUa(
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) " +
+            "Version/17.2 Mobile/15E148 Safari/604.1");
+        Check("UA：Safari/iOS", safariIos is { Family: "safari", Platform: "ios" },
+              safariIos?.ToString() ?? "null");
+        var chromeAndroid = Fingerprint.ParseUa(
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) " +
+            "Chrome/131.0.0.0 Mobile Safari/537.36");
+        Check("UA：Chrome/Android", chromeAndroid is { Family: "chrome", Platform: "android" },
+              chromeAndroid?.ToString() ?? "null");
+        Check("UA：无法识别返回 null", Fingerprint.ParseUa("curl/8.0") is null);
+
+        const string table = """
+            [info] Available impersonate targets
+            Client          OS           Source
+            --------------------------------------
+            Chrome-133      Macos-15     curl_cffi
+            Chrome-136      Macos-15     curl_cffi
+            Chrome-131      Android-14   curl_cffi
+            Chrome-152      Windows-10   curl_cffi
+            Chrome-116      Windows-10   curl_cffi
+            Edge-101        Windows-10   curl_cffi
+            Firefox-133     Macos-14     curl_cffi
+            Firefox-147     Windows-10   curl_cffi
+            Safari-17.0     Macos-14     curl_cffi
+            """;
+        var targets = Fingerprint.ParseTargets(table);
+        Check("目标表：解析出 9 个目标", targets.Count == 9, targets.Count.ToString());
+        Check("目标表：Chrome-116/Windows 写法", targets.Any(t => t.Spec == "chrome-116:windows-10"));
+
+        Check("选目标：Chrome/131 Windows → 同平台不超过主版本的最新",
+              Fingerprint.ChooseTarget(
+                  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0 Safari/537.36", targets)
+              == "chrome-116:windows-10");
+        Check("选目标：Chrome/140 Windows → 跳过 152（比 UA 新）",
+              Fingerprint.ChooseTarget(
+                  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/140.0.0.0 Safari/537.36", targets)
+              == "chrome-116:windows-10");
+        Check("选目标：Chrome/131 Android → Android 版",
+              Fingerprint.ChooseTarget(
+                  "Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/131.0.0.0 Mobile Safari/537.36", targets)
+              == "chrome-131:android-14");
+        Check("选目标：Edge 用 Edge 目标",
+              Fingerprint.ChooseTarget(
+                  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0 Safari/537.36 Edg/101.0.0.0", targets)
+              == "edge-101:windows-10");
+        Check("选目标：Firefox 不再被套 Chrome",
+              Fingerprint.ChooseTarget(
+                  "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:147.0) Gecko/20100101 Firefox/147.0", targets)
+              == "firefox-147:windows-10");
+        Check("选目标：Safari/iOS 用 Safari 目标",
+              Fingerprint.ChooseTarget(
+                  "Mozilla/5.0 (iPhone; CPU iPhone OS 17_2 like Mac OS X) Version/17.2 Mobile/15E148 Safari/604.1", targets)
+              is { } s && s.StartsWith("safari-", StringComparison.Ordinal));
+        Check("选目标：无 UA 默认桌面 Chrome",
+              Fingerprint.ChooseTarget(null, targets) == "chrome-152:windows-10");
+        Check("选目标：未探测时退回家族名",
+              Fingerprint.ChooseTarget("Mozilla/5.0 (Windows NT 10.0) Firefox/147.0", null) == "firefox");
+        Check("选目标：明确没有可用目标 → null",
+              Fingerprint.ChooseTarget("Mozilla/5.0 Chrome/131.0.0.0", []) is null);
+
+        // ---- 候选阶梯：一次失败能自动换下一个身份，而不是整轮直接放弃 ----
+        const string chromeUa131Win = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0 Safari/537.36";
+        var ladder = Fingerprint.Candidates(chromeUa131Win, targets, ImpersonateMode.Auto);
+        Check("候选：首选同家族同平台", ladder.Count > 0 && ladder[0] == "chrome-116:windows-10",
+              string.Join(" → ", ladder));
+        Check("候选：不超过 2 个（避免无限重试）", ladder.Count <= 2, ladder.Count.ToString());
+
+        var ffLadder = Fingerprint.Candidates(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:147.0) Gecko/20100101 Firefox/147.0",
+            targets, ImpersonateMode.Auto);
+        Check("候选：Firefox 首选 Firefox 目标", ffLadder[0] == "firefox-147:windows-10",
+              string.Join(" → ", ffLadder));
+        Check("候选：Firefox 兜底 Chrome 目标",
+              ffLadder.Skip(1).Any(s => s.StartsWith("chrome-", StringComparison.Ordinal)),
+              string.Join(" → ", ffLadder));
+
+        Check("候选：固定 Chrome 模式忽略 UA 家族",
+              Fingerprint.Candidates(
+                  "Mozilla/5.0 (Windows NT 10.0; rv:147.0) Gecko/20100101 Firefox/147.0",
+                  targets, ImpersonateMode.Chrome)[0] == "chrome-116:windows-10",
+              string.Join(" → ", Fingerprint.Candidates(
+                  "Mozilla/5.0 (Windows NT 10.0; rv:147.0) Gecko/20100101 Firefox/147.0",
+                  targets, ImpersonateMode.Chrome)));
+        Check("候选：关闭模式一律为空",
+              Fingerprint.Candidates(chromeUa131Win, targets, ImpersonateMode.Off).Count == 0);
+        Check("候选：未探测时给家族名并在必要时兜底 chrome",
+              Fingerprint.Candidates("Mozilla/5.0 (Windows NT 10.0) Firefox/147.0", null, ImpersonateMode.Auto)
+                  is ["firefox", "chrome"]);
+
+        // ---- UA 必须与模拟身份自洽：TLS 是 Chrome-136、UA 写 120 就是最明显的破绽 ----
+        var ua136 = Fingerprint.BuildUserAgent("chrome-136:windows-10");
+        Check("UA 合成：Chrome/Windows 版本与平台一致",
+              ua136 is not null && ua136.Contains("Chrome/136.0.0.0") && ua136.Contains("Windows NT 10.0"),
+              ua136 ?? "null");
+        Check("UA 合成结果能被自己解析回来（族/版本/平台闭环）",
+              Fingerprint.ParseUa(ua136) is { Family: "chrome", Major: 136, Platform: "windows" },
+              Fingerprint.ParseUa(ua136)?.ToString() ?? "null");
+        var ff147 = Fingerprint.BuildUserAgent("firefox-147:windows-10");
+        Check("UA 合成：Firefox 带 rv: 版本",
+              ff147 is not null && ff147.Contains("rv:147.0") && ff147.Contains("Firefox/147.0"),
+              ff147 ?? "null");
+        Check("UA 合成：Android 版 Chrome 带 Mobile 标记",
+              Fingerprint.BuildUserAgent("chrome-131:android-14")?.Contains("Mobile") == true,
+              Fingerprint.BuildUserAgent("chrome-131:android-14") ?? "null");
+        Check("UA 合成：Safari 用 Version/ 而不是 Chrome/",
+              Fingerprint.BuildUserAgent("safari-17.0:macos-14") is { } safariUa &&
+              safariUa.Contains("Version/17.0") && !safariUa.Contains("Chrome/"),
+              Fingerprint.BuildUserAgent("safari-17.0:macos-14") ?? "null");
+        Check("UA 合成：Edge 同时带 Chrome/ 与 Edg/",
+              Fingerprint.BuildUserAgent("edge-101:windows-10") is { } edgeUa &&
+              edgeUa.Contains("Edg/101"),
+              Fingerprint.BuildUserAgent("edge-101:windows-10") ?? "null");
+        Check("UA 合成：无版本号的家族名返回 null（交给 yt-dlp 自己挑）",
+              Fingerprint.BuildUserAgent("chrome") is null && Fingerprint.BuildUserAgent(null) is null);
+
+        Check("Client Hint：Sec-CH-UA 系列识别",
+              Fingerprint.IsClientHintHeader("Sec-CH-UA-Platform: \"Windows\"")
+              && Fingerprint.IsClientHintHeader("Sec-Fetch-Site: same-origin"));
+        Check("Client Hint：普通 UA 不算", !Fingerprint.IsClientHintHeader("User-Agent: x"));
+
+        // 命令构造：目标精确下发；UA 换成与模拟身份自洽的那一份；Client Hints 丢弃
+        var eng = new Engine(_ => { }, (_, _) => { }, (_, _) => { }, () => true);
+        var opt = new Opt { Executable = @"C:\tools\N_m3u8DL-RE.exe", WorkDir = @"C:\out" };
+        var headers = new List<string>
+        {
+            "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0 Safari/537.36",
+            "Sec-CH-UA: \"Chromium\";v=\"131\"",
+            "Sec-Fetch-Site: same-origin",
+            "Referer: https://example.com/",
+        };
+        var m = typeof(Engine).GetMethod("BuildYtDlpCmd", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var cmd = (List<string>?)m.Invoke(eng, new object?[]
+        {
+            "http://x/a.m3u8", "剧集", opt, headers, "chrome-116:windows-10",
+        });
+        if (cmd is null)
+        {
+            Check("指纹命令（yt-dlp 不可用，跳过）", true, "未找到 yt-dlp");
+        }
+        else
+        {
+            var ii = cmd.IndexOf("--impersonate");
+            Check("命令：--impersonate 使用匹配到的完整目标",
+                  ii >= 0 && ii + 1 < cmd.Count && cmd[ii + 1] == "chrome-116:windows-10",
+                  ii >= 0 && ii + 1 < cmd.Count ? cmd[ii + 1] : "(缺)");
+            // TLS 是 Chrome-116，UA 却写着 Chrome-131 —— 这种自相矛盾最容易被风控认出来，
+            // 所以模拟身份确定版本时必须把 UA 一起换掉。
+            var uaArg = cmd.FirstOrDefault(a => a.StartsWith("User-Agent:", StringComparison.OrdinalIgnoreCase));
+            Check("命令：UA 换成与模拟身份一致的版本",
+                  uaArg is not null && uaArg.Contains("Chrome/116.0.0.0") && uaArg.Contains("Windows NT 10.0"),
+                  uaArg ?? "(缺)");
+            Check("命令：UA 不再保留与指纹矛盾的旧版本号",
+                  uaArg is not null && !uaArg.Contains("Chrome/131"), uaArg ?? "(缺)");
+            Check("命令：丢弃 Sec-CH-UA", !cmd.Any(a => a.StartsWith("Sec-CH-UA", StringComparison.OrdinalIgnoreCase)));
+            Check("命令：丢弃 Sec-Fetch-*", !cmd.Any(a => a.StartsWith("Sec-Fetch", StringComparison.OrdinalIgnoreCase)));
+            Check("命令：保留 Referer", cmd.Contains("Referer: https://example.com/"));
+
+            // 探测失败只有家族名（没有版本）时无法合成 UA，此时必须原样保留任务 UA
+            var bare = (List<string>?)m.Invoke(eng, new object?[]
+            {
+                "http://x/a.m3u8", "剧集", opt, headers, "chrome",
+            });
+            Check("命令：只给家族名时保留任务 UA",
+                  bare is not null && bare.Contains(
+                      "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0 Safari/537.36"),
+                  bare is null ? "(null)" : string.Join(" ", bare.Where(a => a.StartsWith("User-Agent", StringComparison.OrdinalIgnoreCase))));
+
+
+            var off = (List<string>?)m.Invoke(eng, new object?[]
+            {
+                "http://x/a.m3u8", "剧集", opt, headers, null,
+            });
+            Check("命令：目标为 null 时完全不带 --impersonate", off is not null && !off.Contains("--impersonate"));
+        }
+    }
+
+    /// <summary>
+    /// 2026-11-23 从 Ghost-Downloader-3 的 m3u8 pack 借鉴的清单预检：
+    /// - 点播/直播判定、变体数量、403 防盗链正文识别；
+    /// - 直播进度（Recording/Waiting NN%）单独解析，不被分片进度正则误吃；
+    /// - 失败诊断分型（403 Referer / TLS / DNS / 非播放列表 / Mux failed）。
+    /// <para>代理相关能力已于 2026-12 整体移除，改由用户在本机（Clash / 旁路由）解决。</para>
+    /// </summary>
+    static void M3U8ManifestRegression()
+    {
+        // ---- 清单解析 ----
+        var media = "#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:9.9,\nseg1.ts\n#EXTINF:9.9,\nseg2.ts\n#EXT-X-ENDLIST\n";
+        var r = M3U8Probe.Parse(media, "https://cdn/a.m3u8", 200);
+        Check("预检：点播清单分片计数", r.Ok && !r.IsLive && r.Segments == 2 && r.Variants == 0);
+
+        var master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=1280x720\n720/index.m3u8\n" +
+                     "#EXT-X-STREAM-INF:BANDWIDTH=1600000,RESOLUTION=1920x1080\n1080/index.m3u8\n";
+        var m = M3U8Probe.Parse(master, "https://cdn/master.m3u8", 200);
+        Check("预检：主清单变体计数", m.Variants == 2 && m.Segments == 0);
+        Check("预检：取第一路变体并解析相对路径",
+              M3U8Probe.FirstVariant(master, "https://cdn/hls/master.m3u8") == "https://cdn/hls/720/index.m3u8");
+
+        var html = "<html><head><title>403 Forbidden</title></head><body><p>The referer has been blocked.</p></body></html>";
+        var blocked = M3U8Probe.Parse(html, "https://s.chigua.media/hls/x/index.m3u8", 403);
+        Check("预检：403 HTML 判为非清单", !blocked.Ok && !blocked.IsHls);
+        Check("预检：403 正文识别防盗链标记", blocked.RefererBlocked);
+        Check("预检：403 提示点名 Referer", (M3U8Probe.Explain(blocked) ?? "").Contains("Referer"));
+
+        var noEnd = media.Replace("#EXT-X-ENDLIST\n", "");
+        Check("预检：无结束标记判为直播", M3U8Probe.Parse(noEnd, "https://cdn/live.m3u8", 200).IsLive);
+
+        // ---- 直播进度 ----
+        Check("直播进度：Recording 行",
+              Engine.TryParseLiveProgress("00:12:34/02:00:00 (Recording) 45%", out var lv) && lv == 45);
+        Check("直播进度：Waiting 行",
+              Engine.TryParseLiveProgress("00:12:34/02:00:00 (Waiting) 45%", out var lw) && lw == 45);
+        Check("直播进度：普通分片进度行不误判",
+              !Engine.TryParseLiveProgress("2/6 33.33% 1.33MB/3.98MB", out _));
+
+        // ---- 失败诊断 ----
+        var t403 = Engine.DiagnoseReFailure(
+            "System.Net.Http.HttpRequestException: Response status code does not indicate success: 403 (Forbidden).", blocked);
+        Check("诊断：403 + 防盗链正文 → 指向 Referer", t403.Any(t => t.Contains("Referer")));
+        var tSsl = Engine.DiagnoseReFailure("The SSL connection could not be established, see inner exception.", null);
+        Check("诊断：SSL → 提示代理/证书", tSsl.Any(t => t.Contains("代理")));
+        var netSsl = new M3U8ProbeResult("https://cdn/a.m3u8", "https://cdn/a.m3u8", 0, false, false, 0, 0,
+                                         "The SSL connection could not be established", "");
+        Check("预检：网络异常不吞 SSL 线索", (M3U8Probe.Explain(netSsl) ?? "").Contains("TLS"));
+        var tDns = Engine.DiagnoseReFailure("No such host is known. (s.chigua.media:443)", null);
+        Check("诊断：DNS → 提示解析", tDns.Any(t => t.Contains("解析")));
+        var tNot = Engine.DiagnoseReFailure("System.NotSupportedException: 不是有效的播放列表", null);
+        Check("诊断：非播放列表 → 指向地址过期/登录",
+              tNot.Any(t => t.Contains("过期") || t.Contains("有效播放列表")));
+        var tMux = Engine.DiagnoseReFailure("ERROR : Mux failed", null);
+        Check("诊断：Mux failed → 指向 ffmpeg/合并方式", tMux.Any(t => t.Contains("合并")));
+    }
+
+    /// <summary>
+    /// RE 0.6.0 混流失败仍退出 0：引擎必须按日志判失败，不能只看退出码/文件。
+    /// 依赖 FAKE_EXE（假下载器）；未设置时跳过，不阻塞其它用例。
+    /// </summary>
+    static void MuxFailedRegression()
+    {
+        var fake = Tests.FindFakeExe();
+        if (string.IsNullOrEmpty(fake) || !File.Exists(fake))
+        {
+            Check("Mux failed 判失败（未设置 FAKE_EXE，跳过）", true, "设置 FAKE_EXE 后此用例生效");
+            return;
+        }
+
+        var dir = Path.Combine(Path.GetTempPath(), "m3u8dl_mux_" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(dir);
+        var oldMode = Environment.GetEnvironmentVariable("FAKE_MODE");
+        Environment.SetEnvironmentVariable("FAKE_MODE", "muxfail");
+        try
+        {
+            var logs = new List<string>();
+            var eng = new Engine(logs.Add, (_, _) => { }, (_, _) => { }, () => true);
+            var ok = eng.RunAsync("https://example.com/a.m3u8", "剧集",
+                                  new Opt { Executable = fake, WorkDir = dir }, [], -1, DateTime.Now)
+                       .GetAwaiter().GetResult();
+            Check("RE 退出码 0 但 Mux failed → 判失败", !ok);
+            Check("Mux failed 有明确失败日志", logs.Any(l => l.Contains("Mux failed")));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("FAKE_MODE", oldMode);
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
+    /// <summary>
+    /// 2026-11-23 审查后续修复的回归：
+    /// - H4：tasks.json 里敏感请求头必须是 DPAPI 密文，重启后还原为明文；
+    /// - M11：默认不再带 --rm-cache-dir，缓存改到程序私有目录，显式勾选才清空；
+    /// - M5：yt-dlp 探测异步化后结论仍与同步版本一致（不会"异步了但找不到"）。
+    /// </summary>
+    static void SecretsAndAsyncRegression()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "m3u8dl_sec_" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(GuiDir(dir));
+        var tasksFile = Path.Combine(GuiDir(dir), "tasks.json");
+        var old = Environment.GetEnvironmentVariable("APPDATA");
+        Environment.SetEnvironmentVariable("APPDATA", Path.Combine(dir, "appdata"));
+        try
+        {
+            var headers = new List<string> { "Cookie: SESS=verysecret123", "Referer: http://r" };
+            using (var f = new MainForm())
+            {
+                f.Show();
+                Application.DoEvents();
+                Call(f, "AddTask", "加密任务", "http://x/s.m3u8", "待下载", headers, false);
+                Call(f, "SaveTasks");
+                var json = File.Exists(tasksFile) ? File.ReadAllText(tasksFile) : "";
+                Check("H4 敏感请求头不再明文落盘", json.Length > 0 && !json.Contains("verysecret123"), json);
+                Check("H4 敏感请求头以 DPAPI 密文落盘", json.Contains("dpapi1:"), json);
+                Check("H4 非敏感请求头保持明文可读", json.Contains("Referer: http://r"), json);
+            }
+            using (var f = new MainForm())
+            {
+                f.Show();
+                Application.DoEvents();
+                var q = (List<DownloadTask>)GetField(f, "queue");
+                var first = q.FirstOrDefault();
+                var h = first?.Headers ?? [];
+                Check("H4 重启后加密请求头还原为明文",
+                      h.Contains("Cookie: SESS=verysecret123"), string.Join(" / ", h));
+                Check("H4 重启后非敏感请求头原样", h.Contains("Referer: http://r"), string.Join(" / ", h));
+            }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("APPDATA", old);
+            try { Directory.Delete(dir, true); } catch { }
+        }
+
+        // ---- M11：缓存目录与 --rm-cache-dir ----
+        var eng = new Engine(_ => { }, (_, _) => { }, (_, _) => { }, () => true);
+        var opt = new Opt { WorkDir = @"C:\work", UseYtDlp = true, MaxThreads = 8, RetryCount = 3, Timeout = 100 };
+        var cmd = BuildYtDlp(eng, "http://x/a.m3u8", "剧集", opt, []);
+        if (cmd is null)
+        {
+            Check("M11 / M5 需要 yt-dlp 可用（本机无则跳过）", true, "本机无 yt-dlp");
+            return;
+        }
+        Check("M11 默认不再删除 yt-dlp 缓存", !cmd.Contains("--rm-cache-dir"), string.Join(" ", cmd));
+        var ci = cmd.IndexOf("--cache-dir");
+        Check("M11 缓存目录指向程序私有目录",
+              ci >= 0 && ci + 1 < cmd.Count && cmd[ci + 1].Contains("NM3U8DL_GUI"),
+              ci >= 0 && ci + 1 < cmd.Count ? cmd[ci + 1] : "(缺 --cache-dir)");
+        var cmdClear = BuildYtDlp(eng, "http://x/a.m3u8", "剧集", opt with { YtDlpClearCache = true }, []);
+        Check("M11 显式勾选后才清空缓存", cmdClear is not null && cmdClear.Contains("--rm-cache-dir"));
+
+        // ---- M5：异步探测结论与同步实现一致 ----
+        // 必须在无 UI 上下文的线程上等，否则 GetResult 会把续体憋在 WinForms 同步上下文里（死锁）
+        var asyncOk = System.Threading.Tasks.Task.Run(() => eng.YtDlpAvailableAsync()).GetAwaiter().GetResult();
+        var syncOk = eng.YtDlpAvailable();
+        Check("M5 异步探测结论与同步一致", asyncOk == syncOk, $"async={asyncOk} sync={syncOk}");
+
+        // ---- S1：程序目录 / tools\ 下的随包工具必须能被找到（与 PATH 无关）----
+        var toolsDir = Path.Combine(AppContext.BaseDirectory, "tools");
+        Directory.CreateDirectory(toolsDir);
+        var probeExe = Path.Combine(toolsDir, "m3u8dl-bundled-probe.exe");
+        try
+        {
+            File.WriteAllText(probeExe, "");
+            Check("S1 随包 tools\\ 目录可被识别",
+                  string.Equals(BundledTools.Find("m3u8dl-bundled-probe.exe"), probeExe, StringComparison.OrdinalIgnoreCase),
+                  BundledTools.Find("m3u8dl-bundled-probe.exe") ?? "(未找到)");
+        }
+        finally
+        {
+            try { File.Delete(probeExe); } catch { }
+        }
     }
 
     /// <summary>反射调用 Engine.BuildYtDlpCmd（与 QaRegression / Tests 里的同名辅助保持同一签名）。</summary>
@@ -44,7 +454,7 @@ internal static class RegressionAdditions
                                    List<string> headers, bool impersonate = true)
     {
         var m = typeof(Engine).GetMethod("BuildYtDlpCmd", BindingFlags.Instance | BindingFlags.NonPublic);
-        return (List<string>?)m!.Invoke(eng, [url, name, o, headers, impersonate]);
+        return (List<string>?)m!.Invoke(eng, [url, name, o, headers, impersonate ? "chrome" : null]);
     }
 
     /// <summary>
@@ -79,6 +489,10 @@ internal static class RegressionAdditions
         Check("RE 必带 --auto-select（多轨道时免交互，否则崩溃）", cmd.Contains("--auto-select"));
         Check("RE 关闭版本更新检查", cmd.Contains("--disable-update-check"));
         Check("RE 关闭 ANSI 颜色（否则进度正则被转义序列打断）", cmd.Contains("--no-ansi-color"));
+        // 代理不由本程序实现：兼容模式（supported 为空 = 全量下发）下也不应出现任何代理参数，
+        // RE 默认 --use-system-proxy true，用户开 Clash / 走旁路由即可
+        Check("RE 不带代理参数（--use-system-proxy / --custom-proxy 均已移除）",
+              !cmd.Any(a => a.Contains("proxy", StringComparison.OrdinalIgnoreCase)));
 
         var ti = cmd.IndexOf("--tmp-dir");
         Check("RE 临时目录钉在保存目录内",
@@ -369,8 +783,10 @@ internal static class RegressionAdditions
             Application.DoEvents();
             var linesField = typeof(MainForm).GetField("logLines", BindingFlags.Instance | BindingFlags.NonPublic)!;
             var txtLog = (RichTextBox)GetField(f, "txtLog");
+            // 用相对基线：启动时可能已有「插件接收端已开启」之类的日志，绝对行数会漂
+            var baseline = (int)linesField.GetValue(f)!;
             Call(f, "AppendLog", "第一行\n第二行\n第三行");
-            var counted = (int)linesField.GetValue(f)!;
+            var counted = (int)linesField.GetValue(f)! - baseline;
             Check("BUG-12 多行日志按实际行数计数", counted == 3, counted.ToString());
             Check("BUG-12 日志文本完整", txtLog.Text.Contains("第三行"));
         }
@@ -434,7 +850,7 @@ internal static class RegressionAdditions
 
         // 端到端：真起一个子进程产出 4 段进度帧，验证「解析 → 回调」这段真的通了
         // （只测正则是不够的，回调没接上照样不显示）
-        var fake = Environment.GetEnvironmentVariable("FAKE_EXE") ?? "";
+        var fake = Tests.FindFakeExe() ?? "";
         if (!File.Exists(fake))
         {
             Check("FakeDownloader 可用（速率端到端断言跳过）", true, "未设置 FAKE_EXE");
@@ -498,5 +914,139 @@ internal static class RegressionAdditions
             Environment.SetEnvironmentVariable("APPDATA", old);
             try { Directory.Delete(dir, true); } catch { }
         }
+    }
+
+    /// <summary>
+    /// 2026-12-03 的真实日志：同一 URL、同一组请求头，N_m3u8DL-RE 的 KEY 与分片全 403
+    /// （.NET HttpClient 的 TLS 指纹），yt-dlp 带 impersonate 一次就下完。
+    /// 要求：RE 失败后能自动切 yt-dlp；且两个引擎的回退不能互相踢皮球。
+    /// </summary>
+    static void ReToYtDlpFallbackRegression()
+    {
+        var o = new Opt { Executable = @"C:\tools\N_m3u8DL-RE.exe", WorkDir = @"C:\out" };
+
+        // 日志原文（去时间戳），顺序与内容照抄
+        var reTail = string.Join('\n',
+            "WARN : Response status code does not indicate success: 403 (Forbidden). retryCount: 0",
+            "ERROR: 获取KEY失败，忽略读取.: Response status code does not indicate success: 403 (Forbidden).",
+            "WARN : 检测到无法识别的加密方式，自动开启二进制合并",
+            "ERROR: Vid 处理失败",
+            "Unhandled exception: System.Exception: Download first segment failed!");
+
+        Check("RE 403 → 切 yt-dlp", Engine.ShouldFallbackToYtDlp(reTail, o));
+        Check("只报 KEY 失败也切", Engine.ShouldFallbackToYtDlp("ERROR: 获取KEY失败，忽略读取.", o));
+        Check("只报首片失败也切", Engine.ShouldFallbackToYtDlp("System.Exception: Download first segment failed!", o));
+        Check("只报 403 (Forbidden) 也切",
+              Engine.ShouldFallbackToYtDlp("Response status code does not indicate success: 403 (Forbidden).", o));
+        Check("识别不出加密方式也切", Engine.ShouldFallbackToYtDlp("WARN : 检测到无法识别的加密方式", o));
+
+        // 反例：换引擎解决不了的失败不能触发，否则白跑一遍还会把真实原因盖掉
+        Check("混流失败不切（ffmpeg 问题）", !Engine.ShouldFallbackToYtDlp("ERROR : Mux failed", o));
+        Check("DNS 失败不切", !Engine.ShouldFallbackToYtDlp("No such host is known. (cdn.example:443)", o));
+        Check("缺 ffmpeg 不切", !Engine.ShouldFallbackToYtDlp("FileNotFoundException: ffmpeg not found", o));
+        Check("空结尾不切", !Engine.ShouldFallbackToYtDlp("", o));
+        Check("已经是 yt-dlp 路径不切", !Engine.ShouldFallbackToYtDlp(reTail, o with { UseYtDlp = true }));
+        Check("只解析不下载不切", !Engine.ShouldFallbackToYtDlp(reTail, o with { OnlyParseM3u8 = true }));
+
+        // ---- 清单里分片/KEY 自带签名 → 不能再追加清单 query（否则 auth_key 重复 → 403）----
+        var signed = M3U8Probe.Parse("""
+            #EXTM3U
+            #EXT-X-VERSION:3
+            #EXT-X-KEY:METHOD=AES-128,URI="https://cdn.example/key?auth_key=1-2-3"
+            #EXTINF:5.0,
+            seg-1.ts?auth_key=1-2-3
+            """, "https://cdn.example/a.m3u8", 200);
+        Check("分片/KEY 自带 auth_key → UriSigned", signed.UriSigned);
+
+        var plain = M3U8Probe.Parse("""
+            #EXTM3U
+            #EXT-X-VERSION:3
+            #EXTINF:5.0,
+            seg-1.ts
+            """, "https://cdn.example/a.m3u8", 200);
+        Check("相对路径分片不带签名 → 仍然要追加清单参数", !plain.UriSigned);
+
+        var plainParam = M3U8Probe.Parse("""
+            #EXTM3U
+            #EXTINF:5.0,
+            seg-1.ts?start=0
+            """, "https://cdn.example/a.m3u8", 200);
+        Check("普通参数（start=0）不算签名", !plainParam.UriSigned);
+
+        var keySigned = M3U8Probe.Parse("""
+            #EXTM3U
+            #EXT-X-KEY:METHOD=AES-128,URI="key.bin?token=abc"
+            #EXTINF:5.0,
+            seg-1.ts
+            """, "https://cdn.example/a.m3u8", 200);
+        Check("KEY 地址自带 token → UriSigned", keySigned.UriSigned);
+
+        // ---- 「要不要下发 --append-url-params」的完整决策表 ----
+        // 2026-12-03 22:34 那份详细日志：五集全 403，而预检结论、参数取舍、回退判定一个字都没留下。
+        // 其中一条根因就是把「不知道」当成了「没有签名」：只取到主清单时也照样追加。
+        var eng = new Engine(_ => { }, (_, _) => { }, (_, _) => { }, () => true);
+        var probeField = typeof(Engine).GetField("_probe", BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+        List<string> Build(Opt opt, string url = "https://cdn.example/a.m3u8?auth_key=1-2-3")
+            => (List<string>)Call(eng, "BuildReCmd", url, "剧集", opt, new List<string>(), new HashSet<string>())!;
+
+        // 1) 预检彻底失败（生产里等于没有结论）：不追加 —— 错追加必 403，漏追加还有救
+        probeField.SetValue(eng, null);
+        Check("预检没结果时不追加（保守）",
+              !Build(o with { AppendUrlParams = true }).Contains("--append-url-params"));
+
+        // 2) 只看到主清单（子清单没取到）：同样按「不知道分片写法」处理
+        probeField.SetValue(eng, M3U8Probe.Parse("""
+            #EXTM3U
+            #EXT-X-STREAM-INF:BANDWIDTH=1,JRESOLUTION=1x1
+            index.m3u8?auth_key=9-9-9
+            """, "https://cdn.example/a.m3u8", 200));
+        Check("只取到主清单时不追加（不知道分片写法）",
+              !Build(o with { AppendUrlParams = true }).Contains("--append-url-params"));
+
+        // 3) 拿到分片且是裸相对路径：该追加（这类站靠清单参数给分片补签名）
+        var plainProbe = M3U8Probe.Parse("""
+            #EXTM3U
+            #EXTINF:4.0,
+            seg000.ts
+            """, "https://cdn.example/a.m3u8", 200);
+        probeField.SetValue(eng, plainProbe);
+        Check("分片是裸相对路径时追加清单参数",
+              Build(o with { AppendUrlParams = true }).Contains("--append-url-params"));
+
+        // 4) 分片自带签名：不追加
+        probeField.SetValue(eng, M3U8Probe.Parse("""
+            #EXTM3U
+            #EXTINF:4.0,
+            seg000.ts?auth_key=7-7-7
+            """, "https://cdn.example/a.m3u8", 200));
+        Check("分片自带签名时不追加",
+              !Build(o with { AppendUrlParams = true }).Contains("--append-url-params"));
+
+        // 5) 本批已实测「该站追加就被判签名不符」：同站后续集数直接不追加，但不跨站降级
+        probeField.SetValue(eng, plainProbe);
+        ((HashSet<string>)GetField(eng, "_noAppendHosts")).Add("cdn.example");
+        Check("已实测该站追加会被拒 → 同站不再追加",
+              !Build(o with { AppendUrlParams = true }).Contains("--append-url-params"));
+        Check("换站仍按预检结论追加（不做永久降级）",
+              Build(o with { AppendUrlParams = true }, "https://other.example/a.m3u8")
+                  .Contains("--append-url-params"));
+
+        // 6) 用户没勾这个开关：预检说什么都不追加
+        Check("未勾选该开关时不追加",
+              !Build(o with { AppendUrlParams = false }).Contains("--append-url-params"));
+
+        // ---- 输出黑匣子：进度刷屏 + 三十行调用栈，都不能把 403 挤掉 ----
+        var bag = new ReTailBuffer();
+        for (var i = 0; i < 200; i++)
+            bag.Add($"Vid ------------------------------ 0/66 0.00% - 0.00Bps({i}) --:--:--", true);
+        bag.Add("ERROR: 获取KEY失败，忽略读取.: Response status code does not indicate success: 403 (Forbidden).", false);
+        for (var i = 0; i < 40; i++)
+            bag.Add($"   at N_m3u8DL_RE.DownloadManager.SimpleDownloadManager.<StartDownloadAsync>d__20.MoveNext() + 0x{i}", false);
+        var bagText = bag.Text;
+        Check("进度行不进黑匣子（窗口不被刷屏占满）", bag.Count <= 41, bag.Count.ToString());
+        Check("调用栈之后 403 仍在黑匣子里", bagText.Contains("403 (Forbidden)"));
+        Check("调用栈之后 KEY 失败仍在黑匣子里", bagText.Contains("获取KEY失败"));
+        Check("黑匣子足以触发回退判定", Engine.ShouldFallbackToYtDlp(bagText, o));
     }
 }

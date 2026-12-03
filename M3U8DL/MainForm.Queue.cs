@@ -8,6 +8,14 @@ namespace M3U8DL;
 /// </summary>
 internal sealed partial class MainForm : Form
 {
+    // 「清空全部任务」正在后台删文件：清理 yt-dlp 缓存可能是几百 MB，
+    // 放 UI 线程会把窗口卡住，所以丢给线程池；这个标记防连点两次并发删。
+    bool clearing;
+
+    // 「清除缓存」同上：扫与删都在后台，过程中禁用按钮防连点。
+    bool purging;
+    Button btnPurgeCache = null!;
+
     // ============================================================
     // 基础动作
     // ============================================================
@@ -45,22 +53,6 @@ internal sealed partial class MainForm : Form
     {
         using var dlg = new OpenFileDialog { Title = "选择混流文件", Filter = "所有文件 (*.*)|*.*" };
         if (dlg.ShowDialog(this) == DialogResult.OK) txtMux.Text = dlg.FileName;
-    }
-
-    /// <summary>选择 cookies.txt（Netscape 格式的 Cookie 文件）。</summary>
-    void BrowseCookieFile()
-    {
-        using var dlg = new OpenFileDialog
-        {
-            Title = "选择 Cookie 文件（cookies.txt）",
-            Filter = "Cookie 文件 (*.txt)|*.txt|所有文件 (*.*)|*.*",
-            InitialDirectory = SafeDir(txtCookieFile.Text.Trim()),
-        };
-        if (dlg.ShowDialog(this) == DialogResult.OK)
-        {
-            txtCookieFile.Text = Path.GetFullPath(dlg.FileName);
-            AppendLog($"✅ 已选择 Cookie 文件：{dlg.FileName}");
-        }
     }
 
     static string SafeDir(string path)
@@ -128,6 +120,7 @@ internal sealed partial class MainForm : Form
 
         // 先入模型（拿 id），再补视图：两者必须同步增长，行号才能直接对应 Queue 下标
         var task = new DownloadTask { Id = ++taskSeq, Name = name, Url = url, Status = status, Headers = headers };
+        task.Fingerprint = TaskLines.UrlKey(url);
         lock (queueLock) queue.Add(task);
 
         RenderRow(grid.Rows.Add(), task);
@@ -141,9 +134,22 @@ internal sealed partial class MainForm : Form
         return true;
     }
 
+    /// <summary>
+    /// 队列里是否已有这条流。
+    /// <para>
+    /// 比的是「流指纹」而不是地址原文：短剧站的地址每抓一次换一串 token / 签名，
+    /// 同一个插件重跑一次脚本就能把 17 集再推进来一遍（队列里 31 条、每集两条同名项）。
+    /// 原文相等仍走快路径，指纹判重只多认「同一路径 + 稳定参数相同」这一种情况。
+    /// </para>
+    /// </summary>
     bool HasUrl(string url)
     {
-        lock (queueLock) return queue.Any(t => t.Url == url);
+        var key = TaskLines.UrlKey(url);
+        lock (queueLock)
+            return queue.Any(t => t.Url == url
+                                  || (t.Fingerprint.Length > 0
+                                        ? t.Fingerprint == key
+                                        : TaskLines.UrlKey(t.Url) == key));
     }
 
     bool HasName(string name)
@@ -186,7 +192,11 @@ internal sealed partial class MainForm : Form
         RemoveRows(rows);
     }
 
-    void RemoveRows(List<int> rowsAsc)
+    /// <param name="note">
+    /// 本次删除的来源（如「剧集《某剧》」）。只用于日志措辞 —— 左栏剧集队列一次删一整组时，
+    /// 光看「已删除 20 个任务」不知道删的是哪部剧。
+    /// </param>
+    void RemoveRows(List<int> rowsAsc, string? note = null)
     {
         var ids = new List<int>();
         var killed = 0;
@@ -222,31 +232,141 @@ internal sealed partial class MainForm : Form
         }
         SaveTasks();
         UpdateQueueStatusLabel();
-        AppendLog($"🗑 已删除 {ids.Count} 个任务" + (killed > 0 ? $"（其中 {killed} 个正在下载，已中止）" : ""));
+        AppendLog($"🗑 已删除 {ids.Count} 个任务"
+                  + (note is null ? "" : $"（{note}）")
+                  + (killed > 0 ? $"（其中 {killed} 个正在下载，已中止）" : ""));
     }
 
-    void ClearAll()
+    async void ClearAll()
     {
-        if (QueueCount == 0) return;
-        if (batchRunning &&
-            MessageBox.Show(this, "队列正在下载。\n清空会中止所有正在下载的任务，确定继续？", "清空全部任务",
-                MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+        if (clearing) return;
+        var hadTasks = QueueCount > 0;
+        // 队列空的时候也允许清：用户要的正是「把上次留下的半成品和缓存一起清掉」，
+        // 这时候没有任务可列，但保存目录里的 .part 和 yt-dlp 缓存还占着地方。
+        if (hadTasks && batchRunning &&
+            MessageBox.Show(this, "队列正在下载。\n清空会中止所有正在下载的任务，并删除它们的临时文件与缓存，确定继续？",
+                "清空全部任务", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
             return;
 
-        // 先杀进程再清表：避免清空后进程还在后台写文件
-        engine.TerminateAll();
-        updating = true;
+        // 任务名要在清表之前记下来：清完再取就没有名字可以对照了
+        var names = new List<string>();
+        lock (queueLock)
+            foreach (var t in queue)
+                if (!string.IsNullOrEmpty(t.Name)) names.Add(t.Name);
+
+        clearing = true;
         try
         {
-            grid.Rows.Clear();
-            lock (queueLock) { queue.Clear(); speeds.Clear(); }
-            batchRows.Clear();
-            lock (rowLock) rowToken.Clear();
+            // 先杀进程再清表：避免清空后进程还在后台写文件
+            if (hadTasks) engine.TerminateAll();
+            updating = true;
+            try
+            {
+                grid.Rows.Clear();
+                lock (queueLock) { queue.Clear(); speeds.Clear(); }
+                batchRows.Clear();
+                lock (rowLock) rowToken.Clear();
+            }
+            finally { updating = false; }
+            if (hadTasks)
+            {
+                SaveTasks();
+                UpdateQueueStatusLabel();
+            }
+
+            // 清空 = 连现场一起清。只清队列不动现场，下次跑同名任务会踩两个坑：
+            // 引擎把上次的 .part / -FragN 半成品当「已有进度」复用（卡 0% 或拼出坏文件），
+            // yt-dlp 缓存里过期的一次性地址被复用（直接 403）。
+            // 删文件是 IO 密集、量又可能很大，丢线程池，别让窗口假死。
+            var workDir = txtWorkDir.Text.Trim();
+            var stats = await Task.Run(() => Outputs.PurgeAll(workDir, names));
+            // await 期间用户可能已经关掉窗口：碰控件会抛 ObjectDisposedException
+            if (IsDisposed || Disposing) return;
+            if (!hadTasks && stats.Files == 0 && stats.Dirs == 0) return;   // 本来就干净：不打扰
+            AppendLog((hadTasks ? "已清空任务队列" : "队列里没有任务") + DescribePurge(stats));
         }
-        finally { updating = false; }
-        SaveTasks();
-        UpdateQueueStatusLabel();
-        AppendLog("已清空任务队列");
+        finally { clearing = false; }
+    }
+
+    /// <summary>
+    /// 清除未完成的临时文件：<c>.mp4.part</c>、<c>.mp4.part-Frag42.part</c>、<c>.mp4.ytdl</c>、
+    /// 引擎的 <c>.nm3u8dl-tmp</c> 目录与 yt-dlp 缓存。
+    /// <para>
+    /// 与「清空全部任务」的分工：那个按钮连队列一起清，只能按任务名找文件（任务删了名字就没了）；
+    /// 这个只清现场、不看任务名，队列空着、任务早删了、上次崩溃留下的残留都能清掉。
+    /// 也正因为不看名字，删之前必须先扫一遍把「要删什么、多大」摆给用户确认 ——
+    /// 保存目录是用户自己的目录，一声不响删掉几十个文件不合适。
+    /// </para>
+    /// </summary>
+    async void PurgeCache()
+    {
+        if (purging) return;
+
+        // 下载中不清：临时文件正被引擎 Writing，删了轻则这一集重下，重则拼出坏成品。
+        // 这里不做「帮你中途中止」——「清除缓存」是收拾残局的动作，不该顺手打断正常任务。
+        if (batchRunning)
+        {
+            MessageBox.Show(this,
+                "正在下载中，临时文件正被引擎写入。\n请先点「停止下载」，再清除缓存。",
+                "清除缓存", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        var workDir = txtWorkDir.Text.Trim();
+        if (string.IsNullOrEmpty(workDir))
+        {
+            MessageBox.Show(this, "请先选择保存目录。", "清除缓存", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        purging = true;
+        btnPurgeCache.Enabled = false;
+        try
+        {
+            var scan = await Task.Run(() => Outputs.ScanOrphanTemps(workDir));
+            // await 期间可能已经关窗：碰控件会抛 ObjectDisposedException
+            if (IsDisposed || Disposing) return;
+
+            if (scan.Files == 0 && scan.Dirs == 0)
+            {
+                AppendLog("清除缓存：保存目录里没有未完成的临时文件");
+                return;
+            }
+
+            var what = new List<string>();
+            if (scan.Files > 0) what.Add($"临时文件 {scan.Files} 个");
+            if (scan.Dirs > 0) what.Add($"临时目录 {scan.Dirs} 个");
+            if (MessageBox.Show(this,
+                    $"将删除保存目录中的未完成残留：{string.Join("、", what)}，约 {Naming.FmtSize(scan.Bytes)}。\n\n" +
+                    "包含 .mp4.part、.mp4.part-Frag42.part、.mp4.ytdl 以及 .nm3u8dl-tmp 目录；\n" +
+                    "已下载完成的成品不会被删除。",
+                    "清除缓存", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK)
+                return;
+
+            var stats = await Task.Run(() => Outputs.PurgeOrphanTemps(workDir));
+            if (IsDisposed || Disposing) return;
+            AppendLog("🧹 清除缓存" + DescribePurge(stats));
+        }
+        finally
+        {
+            purging = false;
+            if (!IsDisposed && !Disposing) btnPurgeCache.Enabled = true;
+        }
+    }
+
+    /// <summary>把清理结果写成一句人话；没删到东西就不啰嗦。</summary>
+    static string DescribePurge(Outputs.PurgeStats s)
+    {
+        if (s.Files == 0 && s.Dirs == 0 && s.Failed == 0) return "（无临时文件需要清理）";
+        var parts = new List<string>();
+        if (s.Files > 0) parts.Add($"{s.Files} 个临时文件");
+        if (s.Dirs > 0) parts.Add($"{s.Dirs} 个临时目录");
+        var text = parts.Count > 0
+            ? $"：清理了 {string.Join("、", parts)}，释放 {Naming.FmtSize(s.Bytes)}"
+            : "";
+        if (s.Failed > 0)
+            text += $"（{s.Failed} 个文件被占用没删掉，关掉占用它的程序后再清一次）";
+        return text;
     }
 
     /// <summary>移动到队首 / 上移 / 下移 / 队尾：只对单选生效，下载中也可用（身份是 id，不依赖行号）。</summary>
@@ -300,6 +420,7 @@ internal sealed partial class MainForm : Form
         finally { updating = false; }
         AppendLog($"↕ 任务已移动到第 {target + 1} 位");
         SaveTasks();
+        RefreshSeriesList();   // 顺序变了：剧集行按队列里首次出现的顺序排列，跟着动
     }
 
     void InvertSelection()
@@ -414,6 +535,7 @@ internal sealed partial class MainForm : Form
         try { if (row < grid.Rows.Count) grid.Rows[row].Cells[0].Value = newName; }
         finally { updating = false; }
         SaveTasks();                                    // ③ 显式落盘
+        RefreshSeriesList();                            // 改名可能改变剧名（去掉集号后的部分）
         AppendLog($"✏ 任务 {row + 1} 重命名：{oldName} → {newName}");
     }
 
@@ -445,6 +567,7 @@ internal sealed partial class MainForm : Form
             queue[row].Name = newName;
         }
         SaveTasks();
+        RefreshSeriesList();                            // 单元格直接改名同样要走分组刷新
         AppendLog($"✏ 任务 {row + 1} 重命名：{oldName} → {newName}");
     }
 
@@ -484,7 +607,7 @@ internal sealed partial class MainForm : Form
         var (added, skipped) = AddTaskLines(text);
         if (added == 0)
         {
-            AppendLog($"⚠ {source}中没有符合 name|url|referer|ua|cookie|origin|x-cdn-auth 格式的任务行");
+            AppendLog($"⚠ {source}中没有符合 name#url#完整请求 格式的任务行（旧格式 name|url|… 仍可识别）");
             foreach (var s in skipped.Take(10)) AppendLog($"  ⚠ {s}");
             return;
         }
@@ -500,27 +623,40 @@ internal sealed partial class MainForm : Form
     /// 任务行文本 → 队列（粘贴 / 拖放 .txt / 手动输入共用）。
     /// 返回实际加入条数与逐行跳过原因；落盘在这里统一做一次（BUG-8：批量期间抑制逐条写盘）。
     /// </summary>
-    (int Added, List<string> Skipped) AddTaskLines(string text)
+    /// <param name="skipSameName">
+    /// 额外按「任务名」判重，用于插件推送：同一个面板里同一集可能出两条**不同的流**
+    /// （主列表 + 另一个来源，路径不同、token 也不同，光按地址判重拦不住），
+    /// 而它们会顶着同一个「剧名 第08集」进来，队列里就出现两条同名任务。
+    /// 手动粘贴不加这一条：那是用户自己写的名字，他可能就是要两份（程序会自动加后缀）。
+    /// </param>
+    (int Added, List<string> Skipped) AddTaskLines(string text, bool skipSameName = false)
     {
         var added = 0;
         var skipped = new List<string>();
-        var lines = text.Replace("\r\n", "\n").Split('\n');
+        // 粘贴整段原始请求时，裸请求头行要并回上一条任务（见 TaskLines.SplitTasks）
+        var lines = TaskLines.SplitTasks(text);
         bulkSave = true;
         try
         {
-            for (var i = 0; i < lines.Length; i++)
+            for (var i = 0; i < lines.Count; i++)
             {
                 if (!TaskLines.TryParse(lines[i], i + 1, out var parsed, out var reason))
                 {
                     if (reason.Length > 0) skipped.Add(reason);
                     continue;
                 }
+                if (skipSameName && HasName(Naming.Sanitize(parsed.Name, $"task_{i + 1}")))
+                {
+                    skipped.Add($"第{i + 1}行：同名任务已在队列中（同一集换了地址），已跳过");
+                    continue;
+                }
                 if (AddTask(parsed.Name, parsed.Url, "待下载", parsed.Headers, dedupe: true)) added++;
-                else skipped.Add($"第{i + 1}行：该 URL 已在队列中，已跳过");
+                else skipped.Add($"第{i + 1}行：该流已在队列中（同一集换了签名参数也算同一条），已跳过");
             }
         }
         finally { bulkSave = false; }
         if (added > 0) SaveTasks();
+        RefreshSeriesList();   // 批量期间被抑制的剧集重建，在这里一次性补上
         return (added, skipped);
     }
 
@@ -556,7 +692,7 @@ internal sealed partial class MainForm : Form
         for (int i = 0; ; i++)
         {
             try { text = Clipboard.GetText(); return true; }
-            catch when (i < 50) { Thread.Sleep(100); }
+            catch when (i < 8) { Thread.Sleep(50); }
             catch { text = ""; return false; }
         }
     }
@@ -567,7 +703,7 @@ internal sealed partial class MainForm : Form
         for (int i = 0; ; i++)
         {
             try { Clipboard.SetText(text); return true; }
-            catch when (i < 50) { Thread.Sleep(100); }
+            catch when (i < 8) { Thread.Sleep(50); }
             catch { return false; }
         }
     }

@@ -64,7 +64,8 @@ MainForm
 │  │  │  └─ 紧凑只读列表（数据源 = queue，显示序号/名称/状态点；点击联动右栏 grid 选中行并滚动到可见）
 │  │  │     空态：EmptyState「还没有任务 · 粘贴或拖入任务开始」
 │  │  ├─ StepCard ②「下载选项」
-│  │  │  └─ 5 个 ToggleSwitch（useYtDlp / skipExisting / concurrentDownload / noSystemProxy / onlyParseM3u8）
+│  │  │  └─ 5 个 ToggleSwitch（useYtDlp / skipExisting / concurrentDownload / onlyParseM3u8 / autoRetryFailed）
+│  │  │     注：`noSystemProxy` 已于 2026-12 随代理能力一并移除
 │  │  │     右侧灰字链「更多选项 ›」→ SettingsOverlay
 │  │  ├─ PrimaryButton「开始下载」（通栏，高 40）；运行中变为「停止下载」（危险色实心）
 │  │  └─ TextLinkButton「清空全部任务」（底部左对齐，弱化危险色）
@@ -214,7 +215,7 @@ MainForm
 | `useYtDlp` 使用 yt-dlp | **保留**（左栏 ② 开关，改为「引擎：yt-dlp / RE」语义） | 双引擎核心选择，两路径都生效；测试通过 `chk["useYtDlp"]` 反射赋值，必须保留 CheckBox 与 key |
 | `skipExisting` 跳过成品 | **保留**（左栏 ②） | 避免重复下载，两引擎通用，高频 |
 | `concurrentDownload` 并发下载音视频 | **保留**（左栏 ②） | 两路径都生效：yt-dlp `--concurrent-fragments`、RE `--concurrent-download` |
-| `noSystemProxy` 不使用系统代理 | **保留**（左栏 ②） | 两路径都生效；代理问题高频，需快速切换 |
+| `noSystemProxy` 不使用系统代理 | ~~保留~~ **已于 2026-12 整体移除** | 程序不再实现代理能力：不读系统代理、不向引擎下发代理参数，改由用户自行使用 Clash 等系统代理软件或旁路由 |
 | `onlyParseM3u8` 仅解析不下载 | **保留**（左栏 ②） | 独立使用模式；强制走 RE `--skip-download`（Engine.cs:86、722），不可删 |
 | `concurrentLimit` 同时下载数量 | **移入「更多设置 → 性能」** | 队列级并发，非每次都调；与 4 个性能参数同组更完整 |
 | `maxThreads` 下载线程数 | **移入「更多设置 → 性能」** | 两路径都生效，但属调参，不占主界面 |
@@ -342,7 +343,7 @@ MainForm
 | 2 | 反射字段名/类型不变 | `MainForm` 保持私有字段 `txtCookieFile`(TextBox)、`cmbCookieBrowser`(ComboBox)、`txtExe`、`txtWorkDir`、`chk`(Dictionary<string,CheckBox>)、`grid`(DataGridView)、`queue`(List&lt;DownloadTask&gt;)、`txtLog`(RichTextBox) |
 | 3 | 反射方法签名不变 | `Snapshot()`、`SaveTasks()`、`AddTask(string,string,string,List<string>,bool)`、`StartBatch()`、`PasteTasks()`、`CopySelection()`；`Engine.BuildYtDlpCmd(string,string,Opt,IReadOnlyList<string>,bool)` 非 public 实例；`Engine.FindOnPath(string)` 非 public 静态 |
 | 4 | LayoutTests 精确父子树与几何数值 | 见 7.2 硬约束图；`CardGroupBox` 必须继承 GroupBox、`Text` 精确；`Table(3,8,30)` 与 `(1,6)/(1,7)` 照抄；`cmbCookieBrowser.Items` 保留 "(不使用)" + 9 个浏览器；`(不使用)` → `Opt.CookieBrowser == ""` |
-| 5 | Opt 保持 record | 测试用 `with` 表达式；保留全部属性名（尤其 WorkDir/UseYtDlp/ConcurrentDownload/MaxThreads/RetryCount/Timeout/LimitSpeed/NoSystemProxy/NoMerge/CookieFile/CookieBrowser），隐藏选项的属性也保留 |
+| 5 | Opt 保持 record | 测试用 `with` 表达式；保留全部属性名（尤其 WorkDir/UseYtDlp/ConcurrentDownload/MaxThreads/RetryCount/Timeout/LimitSpeed/NoMerge/CookieFile/CookieBrowser），隐藏选项的属性也保留（`NoSystemProxy` 已于 2026-12 移除） |
 | 6 | tasks.json 格式不变 | camelCase、`WriteIndented=true`、`UnsafeRelaxedJsonEscaping`；字段集合不变；与旧 Python 版双向可读；**不新增字段**；设置项只能进独立 settings.json（见 5.3） |
 | 7 | **真实数据隔离（最高优先级）** | 任何实例化 `MainForm` 的验证代码，必须**先**把 `APPDATA` 指向临时目录并创建 `NM3U8DL_GUI` 子目录；用户真实数据在 `%APPDATA%\NM3U8DL_GUI\tasks.json`（**18 条任务，11091 字节**，含请求头），禁止写入/重命名/覆盖；安全基线快照已另行留存 |
 | 8 | 无新增依赖 | 只用 .NET 10 BCL + System.Drawing；保持自包含单文件发布 |

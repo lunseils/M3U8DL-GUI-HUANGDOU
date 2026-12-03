@@ -1,5 +1,7 @@
 # M3U8DL 深度代码审查 + 架构重构设计
 
+> **变更提示（2026-12）**：本文是历史审查快照。文中出现的 `NoSystemProxy` 选项、`NetProxy` 模块、`--custom-proxy` / `--use-system-proxy` 下发逻辑**均已整体移除**——代理不由本程序实现，改由用户自行使用 Clash 等系统代理软件或旁路由；引擎按自身默认跟随系统代理。第 14 行「两引擎共用 7 项」与第 620 行「不建议删除共用选项」的结论对代理项已不再适用。
+
 代码基线：`M3U8DL/`（Core.cs 324 行、Engine.cs 914 行、MainForm.cs 1345 行、Ui.cs 121 行、Program.cs 25 行）+ `M3U8DL.Tests/`（Tests.cs 855 行、QaRegression.cs 327 行）
 审查方式：全量读码 + 逐条 grep 复核 + 对关键 WinForms 行为写探针实测（DataGridView.CellValueChanged）+ dotnet 10.0.203 环境确认。
 
@@ -724,7 +726,7 @@ WinForms 探针验证 Tests.cs:365/372：
 
 ### 9.5 阻断修正：定稿 PRD 7.2 的控件摆放实测必挂断言 B
 
-定稿的 `M3U8DL/PRD_UI_Refactor_Final.md` 第 358-363 行把 `txtCookieFile` 放在 2 行 TLP 的 `(1,0)`、`cmbCookieBrowser` 放 `(1,1)`，第 375 行建议 `Padding=(12,8,12,8)`。**按此实现，断言 B 必挂。**
+定稿的 `docs/PRD_UI_Refactor_Final.md` 第 358-363 行把 `txtCookieFile` 放在 2 行 TLP 的 `(1,0)`、`cmbCookieBrowser` 放 `(1,1)`，第 375 行建议 `Padding=(12,8,12,8)`。**按此实现，断言 B 必挂。**
 
 WinForms 探针（构造期 `CreateControl()+PerformLayout()`）逐项实测：
 

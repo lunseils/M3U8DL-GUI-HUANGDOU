@@ -28,10 +28,8 @@ internal sealed partial class MainForm : Form
     readonly TextBox txtExe = Theme.Field();
     readonly TextBox txtWorkDir = Theme.Field();
     readonly TextBox txtMux = Theme.Field();
-    readonly TextBox txtCookieFile = Theme.Field();
-    readonly ComboBox cmbCookieBrowser = Theme.Combo(
-        "(不使用)", "chrome", "chromium", "edge", "firefox",
-        "brave", "opera", "vivaldi", "safari", "whale");
+    /// <summary>yt-dlp 指纹策略：自动匹配 UA / 固定 Chrome / 关闭。</summary>
+    readonly ComboBox cmbFingerprint = Theme.Combo("自动匹配任务 UA", "固定 Chrome 指纹", "关闭指纹模拟");
     readonly DataGridView grid = new BufferedGrid();
     readonly NumericUpDown nudConc = new() { Minimum = 1, Maximum = 20, Value = 1, Width = 80 };
     /// <summary>
@@ -67,6 +65,8 @@ internal sealed partial class MainForm : Form
     readonly Dictionary<string, CheckBox> chk = [];
     /// <summary>控件提示气泡。必须作为字段持有，局部变量会被 GC 回收导致提示失效。</summary>
     readonly ToolTip tips = new();
+    /// <summary>详细日志（命令行 / 引擎原始输出）。只写文件，界面上不显示。</summary>
+    readonly RunLog runLog = new();
 
     // ---------- 状态 ----------
     readonly List<DownloadTask> queue = [];
@@ -78,6 +78,8 @@ internal sealed partial class MainForm : Form
     readonly Dictionary<int, long> speeds = [];
     readonly Engine engine;
     volatile bool batchRunning;
+    /// <summary>「开始下载」正在跑前置检查（含 await 的异步 yt-dlp 探测）：挡住探测期间的重入。</summary>
+    volatile bool batchStarting;
     int batchEpoch;
     int concurrentLimit = 1;
     /// <summary>本批次参与调度的任务 id 集合（添加/删除任务时同步增删，不随行号漂移）。</summary>
@@ -98,15 +100,40 @@ internal sealed partial class MainForm : Form
     bool depsProbed;
     /// <summary>托盘图标：首次最小化时才创建（测试/纯命令行场景不留托盘残影）。</summary>
     NotifyIcon? tray;
+    /// <summary>浏览器插件接收端。null = 未开启（设置里关掉或启动失败）。</summary>
+    BridgeServer? bridge;
+    /// <summary>插件推送的聚合计时器：静默窗口到点后把这一批并成一条通知。</summary>
+    readonly System.Windows.Forms.Timer pushAggTimer = new() { Interval = 300 };
+    readonly PushDigest pushDigest = new();
+    DateTime pushFirstAt;
+    DateTime pushLastAt;
+    /// <summary>最后一条推送后安静多久算这一批说完了。</summary>
+    static readonly TimeSpan PushQuiet = TimeSpan.FromMilliseconds(1200);
+    /// <summary>声明了集数但一直没收齐时的兜底上限（某几集抓失败时，通知不能永远不来）。</summary>
+    static readonly TimeSpan PushMaxWait = TimeSpan.FromSeconds(8);
     /// <summary>真正退出中（区别于「收进托盘」）。</summary>
     bool exiting;
+    /// <summary>
+    /// 这次启动是被浏览器插件 <c>m3u8dl://</c> 拉起来的。
+    /// 只影响「首次」启动接收端：用户手点快捷方式时该怎么算还怎么算。
+    /// </summary>
+    bool wokenByBrowser;
 
-    public MainForm()
+    public MainForm() : this(false) { }
+
+    /// <param name="wokenByBrowser">
+    /// true = 由浏览器插件唤醒启动。此时用户正等着任务进队列，接收端即使被设置关掉也要临时开一次，
+    /// 否则「唤醒了却推不进来」比不唤醒更让人困惑。
+    /// </param>
+    public MainForm(bool wokenByBrowser)
     {
+        this.wokenByBrowser = wokenByBrowser;
         Font = new Font("Microsoft YaHei UI", 9F);
         StartPosition = FormStartPosition.CenterScreen;
-        // 按 PRD 定稿尺寸：ClientSize 1280×800、MinimumSize 1120×720
-        MinimumSize = new Size(1120, 720);
+        // ClientSize 1280×800；最小 1200×720 —— 比上一版（1120）宽 80：
+        // 工具栏右侧新增了「yt-dlp 引擎」开关，8 个文字按钮 + 引擎开关 + 开始下载
+        // 在 1200 宽下仍有 40px 余量，1120 则会把「清除缓存」压到「开始下载」底下。
+        MinimumSize = new Size(1200, 720);
         ClientSize = new Size(1280, 800);
         AutoScaleMode = AutoScaleMode.Dpi;
 
@@ -115,7 +142,8 @@ internal sealed partial class MainForm : Form
             (row, st) => Ui(() => SetStatus(row, st)),
             (row, pct) => Ui(() => SetProgress(row, pct)),
             (row, bps) => Ui(() => SetSpeed(row, bps)),
-            () => batchRunning);
+            () => batchRunning,
+            detail: AppendDetail);
 
         BuildUi();
         LoadSettings(); // S6：先套用独立 settings.json（含默认路径探测），再载入任务
@@ -124,12 +152,37 @@ internal sealed partial class MainForm : Form
         // 连「共 N 个任务」都不显示（AddTask 只在 batchRunning 时才刷新）。
         UpdateQueueStatusLabel();
 
-        // BUG-9：后台静默预热 yt-dlp 探测（最坏 64 秒的 PATH/Python 枚举不阻塞 UI 构造与首屏）。
-        // FindOnPath / FindYtDlp 内部 _cmdLock 保证只探测一次，StartBatch 再读同一缓存。
+        // BUG-9：后台静默预热 yt-dlp 探测（PATH/Python 枚举 + 进程探测全部异步，不占用 UI 线程）。
+        // 预热只填缓存；StartBatch 会 await 同一次探测（single-flight），不会重复起进程。
         _ = Task.Run(() =>
         {
             try { engine.PrewarmYtDlp(); } catch { }
         });
+
+        // 插件接收端要在设置加载完之后起：勾选状态来自 settings.json
+        pushAggTimer.Tick += (_, _) => FlushPushDigest();
+        SyncBridge();
+
+        // 被插件再次唤醒（或用户又点了一次快捷方式）时，把已在跑的窗口拉到前台。
+        // 回调在工作线程上，必须回 UI 线程动窗体。
+        Activation.ListenShow(() => Ui(() =>
+        {
+            if (WindowState == FormWindowState.Minimized) RestoreFromTray();
+            else
+            {
+                ShowInTaskbar = true;
+                Show();
+                WindowState = FormWindowState.Normal;
+                Activate();
+                BringToFront();
+            }
+        }));
+
+        if (wokenByBrowser)
+        {
+            AppendLog("🧩 已由浏览器插件唤醒");
+            wokenByBrowser = false;   // 「临时强开接收端」只对启动那一次生效
+        }
     }
 
     bool C(string key) => chk.TryGetValue(key, out var c) && c.Checked;
@@ -292,6 +345,10 @@ internal sealed partial class MainForm : Form
 
     void UpdateQueueStatusLabel()
     {
+        // 左栏「剧集队列」跟着队列走：新增 / 删除 / 清空 / 状态回写都会走到这里，
+        // 所以挂在入口处统一刷新（内部有指纹比对，指纹没变就是空转，速率回写 200ms 一次也不闪）。
+        RefreshSeriesList();
+
         // S4 双态按钮：btnStart 文案由 SetBatchButtons 统一维护（开始下载 / 停止下载），
         // 这里只更新底部状态栏文字与进度，不再改写按钮 Text。
         if (!batchRunning)
@@ -331,6 +388,7 @@ internal sealed partial class MainForm : Form
     // ============================================================
     // 日志
     // ============================================================
+    /// <summary>界面日志：只放人看的信息（开始 / 里程碑 / 完成 / 失败原因），不放引擎原始输出。</summary>
     void AppendLog(string text)
     {
         if (logLines > MaxLogLines) TrimLog();
@@ -339,6 +397,127 @@ internal sealed partial class MainForm : Form
         logLines += text.Count(ch => ch == '\n') + 1;
         txtLog.SelectionStart = txtLog.TextLength;
         txtLog.ScrollToCaret();
+    }
+
+    /// <summary>详细日志：命令行、引擎每一行输出、参数探测结果。只写文件，界面保持清爽。</summary>
+    void AppendDetail(string text) => runLog.Write(text);
+
+    /// <summary>打开本次运行的详细日志文件（未产生日志时给出提示，而不是打开一个空文件）。</summary>
+    void OpenDetailLog()
+    {
+        if (runLog.FilePath is null || !File.Exists(runLog.FilePath))
+        {
+            AppendLog("ℹ 本次还没有详细日志；开始一次下载后会生成，点这里即可打开。");
+            return;
+        }
+        try
+        {
+            Process.Start(new ProcessStartInfo(runLog.FilePath) { UseShellExecute = true });
+        }
+        catch (Exception e)
+        {
+            AppendLog($"⚠ 打开详细日志失败：{e.Message}（路径：{runLog.FilePath}）");
+        }
+    }
+
+    // ============================================================
+    // 浏览器插件接收端
+    // ============================================================
+
+    /// <summary>按设置启停接收端。勾选框状态变化与启动时各调一次。</summary>
+    void SyncBridge()
+    {
+        // 被浏览器插件唤醒这一次，哪怕设置里关着也临时开：用户此刻的意图就是把任务推过来。
+        // 只对启动那一次生效 —— 之后用户在设置里取消勾选，仍然照做（不能一直强开）。
+        var forced = wokenByBrowser;
+        var want = C("browserBridge") || forced;
+        if (forced && !C("browserBridge"))
+            AppendLog("🧩 由浏览器插件唤醒：本次临时开启接收端（设置里的「接收浏览器插件推送」仍是关闭状态）");
+
+        if (want && bridge is null)
+        {
+            var server = new BridgeServer(IngestFromBrowser, AppendDetail);
+            if (server.Start(BridgeServer.DefaultPort) > 0)
+            {
+                bridge = server;
+                // 只在真正开启时打一行：这是用户需要知道的信息（插件该往哪推）
+                AppendLog($"🧩 已开启浏览器插件接收端 · http://127.0.0.1:{server.Port}");
+            }
+            else
+            {
+                server.Dispose();
+                AppendLog("⚠ 浏览器插件接收端启动失败：18923~18932 端口全被占用");
+            }
+        }
+        else if (!want && bridge is not null)
+        {
+            bridge.Dispose();
+            bridge = null;
+            AppendLog("🧩 浏览器插件接收端已关闭");
+        }
+    }
+
+    /// <summary>
+    /// 插件推来的任务 → 入队。调用方是网络线程，而 AddTaskLines 要写 DataGridView，
+    /// 必须同步封送到 UI 线程再把结果回给 HTTP 响应（不能 BeginInvoke，那样响应里没有 added 计数）。
+    /// </summary>
+    (int Added, List<string> Skipped) IngestFromBrowser(BridgePush push)
+    {
+        var empty = (0, new List<string>());
+        if (IsDisposed || Disposing || !IsHandleCreated) return empty;
+        try
+        {
+            if (InvokeRequired) return (ValueTuple<int, List<string>>)Invoke(new Func<(int, List<string>)>(() => ApplyBrowserTasks(push)))!;
+            return ApplyBrowserTasks(push);
+        }
+        catch
+        {
+            return empty;
+        }
+    }
+
+    /// <summary>
+    /// 只管入队与累计，通知交给 <see cref="pushAggTimer"/> 结算。
+    /// 一集一条地写日志/弹气泡会把日志刷满，用户也看不出「这次抓的是哪部剧、多少集」。
+    /// </summary>
+    (int Added, List<string> Skipped) ApplyBrowserTasks(BridgePush push)
+    {
+        // 插件推送额外按「任务名」判重：同一集在面板里可能出两条不同的流（路径与 token 都不同），
+        // 光按地址判重拦不住，队列里就会冒出两条「剧名 第08集」。
+        var result = AddTaskLines(push.Text, skipSameName: true);
+        pushDigest.Add(push.Title, push.Total, result.Added, result.Skipped.Count);
+
+        var now = DateTime.UtcNow;
+        if (pushDigest.Got == result.Added + result.Skipped.Count) pushFirstAt = now;   // 这一批的第一条
+        pushLastAt = now;
+        pushAggTimer.Stop();
+        pushAggTimer.Start();
+        return result;
+    }
+
+    /// <summary>
+    /// 结算这一批推送：一次日志 + 一个气泡。
+    /// 收齐了立刻说；没抓齐（有几集失败）最多等 <see cref="PushMaxWait"/> 再说，免得通知永远不来。
+    /// </summary>
+    void FlushPushDigest()
+    {
+        pushAggTimer.Stop();
+        var now = DateTime.UtcNow;
+        // 还没到点就继续排队等：计时器是一次性的，这里不重启就再也不会结算了
+        if (!pushDigest.ReadyToFlush(now - pushLastAt, now - pushFirstAt, PushQuiet, PushMaxWait))
+        {
+            pushAggTimer.Start();
+            return;
+        }
+
+        var msg = pushDigest.Message();
+        var added = pushDigest.Added;
+        pushDigest.Reset();
+
+        AppendLog(msg);
+        // 窗口在托盘时用户看不到日志，给个气泡；窗口可见时日志已经够醒目
+        if (added > 0 && tray is { Visible: true } && !Visible)
+            tray.ShowBalloonTip(3000, "M3U8 批量下载器", msg.Replace("🧩 ", ""), ToolTipIcon.Info);
     }
 
     void TrimLog()
@@ -501,7 +680,16 @@ internal sealed partial class MainForm : Form
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) DisposeTray();   // 托盘图标不释放会在任务栏留下"幽灵图标"
+        if (disposing)
+        {
+            bridge?.Dispose();   // 先停接收端：否则退出瞬间还可能有人往里推任务
+            bridge = null;
+            pushAggTimer.Stop();
+            pushAggTimer.Dispose();
+            DisposeTray();   // 托盘图标不释放会在任务栏留下"幽灵图标"
+            runLog.Dispose();
+            CookieJar.CleanAll();   // cookiejar 里是登录态，退出即清
+        }
         base.Dispose(disposing);
     }
 

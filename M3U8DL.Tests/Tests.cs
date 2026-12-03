@@ -42,6 +42,7 @@ internal static class Tests
         PrepareFakeOnPath();
         Console.WriteLine("=== 1) 文件名与成品识别 ===");
         NamingTests();
+        OutputsTests();
         Console.WriteLine("=== 2) 引擎命令构造 ===");
         EngineTests();
         Console.WriteLine("=== 3) 界面布局 ===");
@@ -54,6 +55,7 @@ internal static class Tests
         E2ETests();
         QaRegression.Run();
         RegressionAdditions.Run();
+        BridgeTests.Run();
         Console.WriteLine($"\n==== 通过 {_pass} / 失败 {_fail} ====");
         return _fail == 0 ? 0 : 1;
     }
@@ -168,15 +170,60 @@ internal static class Tests
         bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
     }
 
+    /// <summary>
+    /// 假下载器路径：优先环境变量 FAKE_EXE，其次自动找仓库里编译好的 FakeDownloader.exe。
+    /// 自动发现是为了让 e2e 用例默认真的跑起来，而不是永远「跳过」——
+    /// 那种跳过在统计里是隐形的，回归就白做了。
+    /// </summary>
+    public static string? FindFakeExe()
+    {
+        var env = Environment.GetEnvironmentVariable("FAKE_EXE");
+        if (!string.IsNullOrEmpty(env) && File.Exists(env)) return env;
+
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+        {
+            var fakeRoot = Path.Combine(dir.FullName, "Fake", "bin");
+            if (!Directory.Exists(fakeRoot)) continue;
+            try
+            {
+                return Directory.GetFiles(fakeRoot, "FakeDownloader.exe", SearchOption.AllDirectories)
+                                .OrderByDescending(File.GetLastWriteTimeUtc)
+                                .FirstOrDefault();
+            }
+            catch { }
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// 复制假下载器并改名（yt-dlp.exe / N_m3u8DL-RE.exe）。
+    /// 框架依赖产物的 apphost 里写死了 "FakeDownloader.dll"、"FakeDownloader.runtimeconfig.json"
+    /// 这些相对路径，只改 exe 名字没用 —— 必须把同目录的兄弟文件原样带过去。
+    /// 单文件发布版（publish）只有 exe 一个文件，循环自然就跳过了。
+    /// </summary>
+    public static void CopyFakeExe(string src, string dstExe)
+    {
+        var srcDir = Path.GetDirectoryName(src)!;
+        var dstDir = Path.GetDirectoryName(dstExe)!;
+        Directory.CreateDirectory(dstDir);
+        foreach (var f in Directory.GetFiles(srcDir))
+        {
+            if (f.EndsWith(".pdb", StringComparison.OrdinalIgnoreCase)) continue;
+            if (string.Equals(f, src, StringComparison.OrdinalIgnoreCase)) continue;
+            File.Copy(f, Path.Combine(dstDir, Path.GetFileName(f)), true);
+        }
+        File.Copy(src, dstExe, true);
+    }
+
     /// <summary>把假下载器放到 PATH 上，引擎才能找到 yt-dlp。</summary>
     static void PrepareFakeOnPath()
     {
-        var fakeSrc = Environment.GetEnvironmentVariable("FAKE_EXE");
+        var fakeSrc = FindFakeExe();
         if (string.IsNullOrEmpty(fakeSrc) || !File.Exists(fakeSrc)) return;
         var bin = Path.Combine(Path.GetTempPath(), "m3u8dl_fakebin");
         Directory.CreateDirectory(bin);
-        File.Copy(fakeSrc, Path.Combine(bin, "yt-dlp.exe"), true);
-        File.Copy(fakeSrc, Path.Combine(bin, "N_m3u8DL-RE.exe"), true);
+        CopyFakeExe(fakeSrc, Path.Combine(bin, "yt-dlp.exe"));
+        CopyFakeExe(fakeSrc, Path.Combine(bin, "N_m3u8DL-RE.exe"));
         Environment.SetEnvironmentVariable("PATH", bin + ";" + Environment.GetEnvironmentVariable("PATH"));
     }
 
@@ -277,9 +324,10 @@ internal static class Tests
             Check("找到成品", Outputs.FindFinished(dir, "剧集", []) == Path.Combine(dir, "剧集.mp4"));
             Check("中间产物不算成品", Outputs.FindFinished(dir, "剧集.part", []) is null);
             Check("分离流不算成品", Outputs.FindFinished(dir, "剧集.f", []) is null);
+            File.WriteAllBytes(Path.Combine(dir, "剧集 4K.mp4"), new byte[100]);
             Check("兄弟任务的文件不被抢占",
-                  Outputs.FindFinished(dir, "剧集", ["剧集2"]) is null,
-                  Outputs.FindFinished(dir, "剧集", ["剧集2"]) ?? "null");
+                  Outputs.FindFinished(dir, "剧集", ["剧集 4K", "剧集2"]) == Path.Combine(dir, "剧集.mp4"),
+                  Outputs.FindFinished(dir, "剧集", ["剧集 4K", "剧集2"]) ?? "null");
             Check("没有任务时返回 null", Outputs.FindFinished(dir, "不存在", []) is null);
 
             Check("Exists 识别成品", Outputs.Exists(dir, "剧集"));
@@ -288,7 +336,7 @@ internal static class Tests
             var streams = Outputs.FindPartialStreams(dir, "剧集");
             Check("列出分离流", streams.Contains("剧集.f137.mp4"), string.Join(",", streams));
 
-            var (size, count) = Outputs.OwnFilesSize(dir, "剧集");
+            var (size, count) = Outputs.OwnFilesSize(dir, "剧集", ["剧集 4K", "剧集2"]);
             Check("统计文件大小", size == 100, size.ToString());
             Check("统计文件数量", count >= 1, count.ToString());
 
@@ -296,8 +344,53 @@ internal static class Tests
             var stale = Path.Combine(dir, "剧集-Frag1.mp4.part");
             File.WriteAllBytes(stale, new byte[10]);
             File.SetLastWriteTime(stale, DateTime.Now.AddSeconds(-60));
-            var removed = Outputs.CleanupStaleParts(dir, "剧集");
-            Check("清理过期 .part", removed == 1 && !File.Exists(stale), removed.ToString());
+            var clean = Outputs.CleanupStaleParts(dir, "剧集");
+            Check("清理过期 .part", clean.Removed == 1 && !File.Exists(stale), clean.Removed.ToString());
+            Check("清理统计释放字节", clean.Bytes == 10, clean.Bytes.ToString());
+            Check("刚创建的 .part 不碰（可能还在写）",
+                  File.Exists(Path.Combine(dir, "剧集.mp4.part")));
+
+            // 兄弟任务：名字只差分隔符/后缀，不能被本任务的清理误删
+            var sibling1 = Path.Combine(dir, "剧集 4K.mp4.part");
+            var sibling2 = Path.Combine(dir, "剧集2.mp4.part");
+            File.WriteAllBytes(sibling1, new byte[20]);
+            File.WriteAllBytes(sibling2, new byte[20]);
+            File.SetLastWriteTime(sibling1, DateTime.Now.AddSeconds(-60));
+            File.SetLastWriteTime(sibling2, DateTime.Now.AddSeconds(-60));
+            var clean2 = Outputs.CleanupStaleParts(dir, "剧集", ["剧集 4K", "剧集2"]);
+            Check("不删「任务名 4K」的 .part", clean2.Removed == 0 && File.Exists(sibling1),
+                  clean2.Removed.ToString());
+            Check("不删「任务名2」的 .part", File.Exists(sibling2));
+
+            // 队列里出现同名重复任务时，归属无法区分，宁可不清
+            var sameName = Path.Combine(dir, "剧集.mp4.part");
+            File.SetLastWriteTime(sameName, DateTime.Now.AddSeconds(-60));
+            var cleanSame = Outputs.CleanupStaleParts(dir, "剧集", ["剧集"]);
+            Check("同名重复任务不清 .part", cleanSame.Removed == 0 && File.Exists(sameName),
+                  cleanSame.Removed.ToString());
+            File.Delete(sameName);
+
+            // 自己的 yt-dlp 分离流残留可以清，成品 .mp4 不能清
+            var ownStream = Path.Combine(dir, "剧集.f137.mp4.part");
+            File.WriteAllBytes(ownStream, new byte[30]);
+            File.SetLastWriteTime(ownStream, DateTime.Now.AddSeconds(-60));
+            var clean3 = Outputs.CleanupStaleParts(dir, "剧集");
+            Check("清理自己的分离流 .part", clean3.Removed == 1 && !File.Exists(ownStream),
+                  clean3.Removed.ToString());
+            Check("成品不被清理", File.Exists(Path.Combine(dir, "剧集.mp4")));
+
+            // 被别的进程独占的文件不清
+            var locked = Path.Combine(dir, "剧集.ytdl");
+            File.WriteAllBytes(locked, new byte[40]);
+            File.SetLastWriteTime(locked, DateTime.Now.AddSeconds(-60));
+            using (var hold = new FileStream(locked, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                var clean4 = Outputs.CleanupStaleParts(dir, "剧集");
+                Check("被占用的临时文件跳过", clean4.Removed == 0 && File.Exists(locked),
+                      clean4.Removed.ToString());
+            }
+            var clean5 = Outputs.CleanupStaleParts(dir, "剧集");
+            Check("释放后可清理", clean5.Removed == 1 && !File.Exists(locked), clean5.Removed.ToString());
 
             Check("定位任务文件", Outputs.FindTaskFile(dir, "剧集") == Path.Combine(dir, "剧集.mp4"));
         }
@@ -347,33 +440,75 @@ internal static class Tests
                    ?? throw new InvalidOperationException("未找到 yt-dlp");
         Check("降级模式不带 impersonate", !cmd2.Contains("--impersonate"));
 
-        // ---- Cookie 来源 ----
-        var cookieFile = @"C:\tmp\cookies.txt";
-        var optFile = opt with { CookieFile = cookieFile };
-        var cmdFile = BuildYtDlp(eng, "http://x/a.m3u8", "剧集", optFile, ["Cookie: a=b", "Referer: http://r"])
-                      ?? throw new InvalidOperationException("未找到 yt-dlp");
-        Check("Cookie 文件参数进入 yt-dlp 命令",
-              HasArg(cmdFile, "--cookies", cookieFile), string.Join(" ", cmdFile));
-        Check("指定 Cookie 文件后不再传 header Cookie", !HasHeader(cmdFile, "Cookie:"));
-        Check("指定 Cookie 文件后其它请求头照旧传入", HasHeader(cmdFile, "Referer: http://r"));
-
-        var optBrowser = opt with { CookieBrowser = "chrome" };
-        var cmdBrowser = BuildYtDlp(eng, "http://x/a.m3u8", "剧集", optBrowser, ["Cookie: a=b"])
+        // ---- Cookie 唯一来源：任务行 → 带域名作用域的 Netscape cookiejar ----
+        // 需求：设置里不再有「Cookie 文件 / 浏览器 Cookie」，一切 Cookie 都由任务行提供。
+        // 回归重点：必须变成 --cookies <jar>，不能只当 --add-header "Cookie:" 传——
+        // 请求头只对播放列表域名生效，KEY / 分片所在 CDN 拿不到登录态就是 403。
+        var cookieRoot = Path.Combine(Path.GetTempPath(), "m3u8dl_jar_" + Guid.NewGuid().ToString("N")[..8]);
+        var oldAppData = Environment.GetEnvironmentVariable("APPDATA");
+        Environment.SetEnvironmentVariable("APPDATA", cookieRoot);
+        try
+        {
+            const string vipUrl = "https://vip.example.com/a.m3u8";
+            var cmdJar = BuildYtDlp(eng, vipUrl, "剧集", opt, ["Cookie: sid=abc; token=xyz", "Referer: http://r"])
                          ?? throw new InvalidOperationException("未找到 yt-dlp");
-        Check("浏览器 Cookie 参数进入 yt-dlp 命令",
-              HasArg(cmdBrowser, "--cookies-from-browser", "chrome"), string.Join(" ", cmdBrowser));
-        Check("指定浏览器 Cookie 后不再传 header Cookie", !HasHeader(cmdBrowser, "Cookie:"));
+            var jarIdx = cmdJar.IndexOf("--cookies");
+            Check("任务行 Cookie 生成 --cookies 参数", jarIdx >= 0, string.Join(" ", cmdJar));
+            var jarPath = jarIdx >= 0 && jarIdx + 1 < cmdJar.Count ? cmdJar[jarIdx + 1] : "";
+            Check("cookiejar 文件真的落盘", File.Exists(jarPath), jarPath);
+            Check("cookiejar 位于程序私有 cookie 目录",
+                  jarPath.StartsWith(CookieJar.Dir, StringComparison.OrdinalIgnoreCase), jarPath);
+            Check("生成 cookiejar 后不再传 header Cookie", !HasHeader(cmdJar, "Cookie:"));
+            Check("生成 cookiejar 后其它请求头照旧传入", HasHeader(cmdJar, "Referer: http://r"));
 
-        var cmdPlain = BuildYtDlp(eng, "http://x/a.m3u8", "剧集", opt, ["Cookie: a=b"])
-                       ?? throw new InvalidOperationException("未找到 yt-dlp");
-        Check("未指定 Cookie 来源时仍传 header Cookie", HasHeader(cmdPlain, "Cookie: a=b"));
-        Check("未指定 Cookie 来源时不带 --cookies", !cmdPlain.Contains("--cookies"));
-        Check("未指定 Cookie 来源时不带 --cookies-from-browser", !cmdPlain.Contains("--cookies-from-browser"));
+            var jarText = File.Exists(jarPath) ? File.ReadAllText(jarPath) : "";
+            Check("cookiejar 为 Netscape 格式", jarText.StartsWith("# Netscape HTTP Cookie File"), jarText[..Math.Min(40, jarText.Length)]);
+            Check("cookiejar 含请求主机", jarText.Contains("vip.example.com"));
+            Check("cookiejar 含可注册父域（前导点，覆盖分片 CDN 子域）",
+                  jarText.Contains("\t.example.com\t") || jarText.Contains(".example.com"));
+            Check("cookiejar 含全部 Cookie 名", jarText.Contains("\tsid\t") && jarText.Contains("\ttoken\t"));
+            Check("cookiejar 含全部 Cookie 值", jarText.Contains("abc") && jarText.Contains("xyz"));
+            Check("https 地址的 Cookie 标记 secure", jarText.Split('\n').Any(l => l.Contains(".example.com") && l.Contains("\tTRUE\t")));
+
+            // 同域名 + 同 Cookie 复用同一个文件：重复任务不会把目录堆满
+            var again = CookieJar.Write(vipUrl, "sid=abc; token=xyz");
+            Check("相同 Cookie 命中同一个 cookiejar 文件", again == jarPath, $"{again} vs {jarPath}");
+            Check("不同 Cookie 生成不同 cookiejar",
+                  CookieJar.Write(vipUrl, "sid=abc") != jarPath);
+
+            // 任务行没 Cookie：不凭空造 --cookies，也不能去读浏览器
+            var cmdNoCookie = BuildYtDlp(eng, vipUrl, "剧集", opt, ["Referer: http://r"])
+                              ?? throw new InvalidOperationException("未找到 yt-dlp");
+            Check("任务行无 Cookie 时不带 --cookies", !cmdNoCookie.Contains("--cookies"));
+            Check("任务行无 Cookie 时不带 --cookies-from-browser",
+                  !cmdNoCookie.Contains("--cookies-from-browser"));
+
+            // Cookie 值解析不出键值对（只有名字没有等号）时退回请求头，而不是写坏 cookiejar
+            var cmdBadCookie = BuildYtDlp(eng, vipUrl, "剧集", opt, ["Cookie: garbage"])
+                               ?? throw new InvalidOperationException("未找到 yt-dlp");
+            Check("Cookie 无法解析时退回请求头",
+                  !cmdBadCookie.Contains("--cookies") && HasHeader(cmdBadCookie, "Cookie: garbage"),
+                  string.Join(" ", cmdBadCookie));
+
+            // 清理：任务结束即删，凭据不该长期留盘
+            CookieJar.Remove(jarPath);
+            Check("cookiejar 可被单独删除", !File.Exists(jarPath));
+            CookieJar.CleanAll();
+            Check("CleanAll 清空整个 cookie 目录",
+                  !Directory.Exists(CookieJar.Dir) || Directory.GetFiles(CookieJar.Dir, "*.txt").Length == 0);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("APPDATA", oldAppData);
+            try { Directory.Delete(cookieRoot, true); } catch { }
+        }
 
         // ---- 中文诊断建议 ----
         var tips = Engine.DiagnoseYtDlpError("ERROR: Data must be padded to 16 byte boundary in CBC mode");
         Check("CBC 错误产出诊断建议", tips.Count > 0);
-        Check("CBC 诊断提到 Cookie 文件", tips.Any(t => t.Contains("Cookie 文件")));
+        Check("CBC 诊断指引到任务行补 Cookie", tips.Any(t => t.Contains("任务行") && t.Contains("Cookie")));
+        Check("CBC 诊断不再提 Cookie 文件 / 浏览器 Cookie",
+              !tips.Any(t => t.Contains("Cookie 文件") || t.Contains("cookie 文件") || t.Contains("浏览器 Cookie")));
         Check("CBC 诊断提到 N_m3u8DL-RE", tips.Any(t => t.Contains("N_m3u8DL-RE")));
         // 归因必须落在「播放地址的时效签名过期」上，而不是 Cookie 作用域
         Check("CBC 诊断指出签名过期", tips.Any(t => t.Contains("签名过期")));
@@ -381,7 +516,7 @@ internal static class Tests
         Check("CBC 诊断不含 Cookie 域名作用域的错误归因",
               !tips.Any(t => t.Contains("限定在") || t.Contains("CDN 侧拿不到")));
         var tips2 = Engine.DiagnoseYtDlpError("Please consider loading cookies from a file or browser instead.");
-        Check("cookie 警告产出诊断建议", tips2.Any(t => t.Contains("Cookie 文件") || t.Contains("--cookies")));
+        Check("cookie 警告产出诊断建议", tips2.Count > 0);
         Check("cookie 警告被标注为通用弃用警告",
               tips2.Any(t => t.Contains("通用弃用警告") || t.Contains("未必相关")));
         var tips3 = Engine.DiagnoseYtDlpError("ERROR: HTTP Error 403: Forbidden");
@@ -392,7 +527,7 @@ internal static class Tests
         var tips4 = Engine.DiagnoseYtDlpError("ERROR: Unable to download webpage");
         Check("网页解析失败产出诊断建议", tips4.Any(t => t.Contains("Referer")));
         var tips5 = Engine.DiagnoseYtDlpError("ERROR: failed to load cookies");
-        Check("Cookie 读取失败产出诊断建议", tips5.Any(t => t.Contains("cookies.txt")));
+        Check("Cookie 读取失败产出诊断建议", tips5.Any(t => t.Contains("任务行") && t.Contains("Cookie")));
         Check("空错误不产出建议", Engine.DiagnoseYtDlpError("").Count == 0);
         // 证书过期与播放地址签名无关，不能被说成"签名过期"
         var tipsCert = Engine.DiagnoseYtDlpError("ERROR: SSL: certificate verify failed: certificate has expired");
@@ -449,7 +584,7 @@ internal static class Tests
                                    List<string> headers, bool impersonate = true)
     {
         var m = typeof(Engine).GetMethod("BuildYtDlpCmd", BindingFlags.Instance | BindingFlags.NonPublic);
-        return (List<string>?)m!.Invoke(eng, new object?[] { url, name, o, headers, impersonate });
+        return (List<string>?)m!.Invoke(eng, new object?[] { url, name, o, headers, impersonate ? "chrome" : null });
     }
 
     // ============================================================
@@ -464,6 +599,14 @@ internal static class Tests
         Directory.CreateDirectory(Path.Combine(appdata, "NM3U8DL_GUI"));
         var oldAppData = Environment.GetEnvironmentVariable("APPDATA");
         Environment.SetEnvironmentVariable("APPDATA", appdata);
+        // 依赖状态点那组断言的前提是「设置里已配好 RE 路径」。临时 APPDATA 里没有 settings.json，
+        // 空配置下 txtExe 会退化成 DetectReExecutable()，断言就变成「本机装没装 RE」的环境依赖。
+        // 这里先塞一份指向确定存在文件的设置，把前提固定下来。
+        var seededRe = Environment.ProcessPath!;
+        File.WriteAllText(
+            Path.Combine(appdata, "NM3U8DL_GUI", "settings.json"),
+            "{\"executable\":" + System.Text.Json.JsonSerializer.Serialize(seededRe) + "}",
+            new System.Text.UTF8Encoding(false));
         try
         {
             using var f = new MainForm();
@@ -471,83 +614,173 @@ internal static class Tests
             Application.DoEvents();
             ForceDesignSize(f);
 
-            var txtCookie = (TextBox)GetField(f, "txtCookieFile");
-            var cmbBrowser = (ComboBox)GetField(f, "cmbCookieBrowser");
+            // ---- 设置浮层：按作用域分三组（通用 / RE 引擎 / yt-dlp 引擎）----
+            // 浮层平时隐藏，Visible=false 会让所有子控件也读成不可见，所以先打开再校验。
+            Call(f, "OpenSettings");
+            Application.DoEvents();
 
-            Check("Cookie 文件输入框已创建", txtCookie is not null);
-            Check("浏览器 Cookie 下拉框已创建", cmbBrowser is not null);
-            Check("下拉框含 (不使用) 选项", cmbBrowser.Items.Contains("(不使用)"));
-            foreach (var b in new[] { "chrome", "chromium", "edge", "firefox", "brave", "opera", "vivaldi", "safari", "whale" })
-                Check($"下拉框含 {b}", cmbBrowser.Items.Contains(b));
+            var optGroup = GetField(f, "optGroup") as GroupBox;
+            Check("通用设置分组存在", optGroup is not null && optGroup.Text == "通用设置",
+                  optGroup?.Text ?? "(null)");
 
-            // 控件必须完整落在所属 GroupBox 的可视范围内，否则会被裁切
-            var optGroup = txtCookie.Parent?.Parent as GroupBox;
-            Check("Cookie 控件位于基础选项分组内", optGroup is not null);
-            if (optGroup is not null)
+            var root = optGroup?.Parent;
+            var groups = root?.Controls.OfType<GroupBox>().OrderBy(g => g.Top).ToList() ?? [];
+            Check("设置浮层恰好三个分组", groups.Count == 3,
+                  string.Join(" | ", groups.Select(g => g.Text)));
+            Check("分组顺序为 通用 → RE → yt-dlp",
+                  groups.Count == 3 &&
+                  groups[0].Text == "通用设置" &&
+                  groups[1].Text.StartsWith("RE 引擎设置") &&
+                  groups[2].Text == "yt-dlp 引擎设置",
+                  string.Join(" | ", groups.Select(g => g.Text)));
+
+            if (groups.Count == 3)
             {
-                // ctl.Bounds 相对直接父 TableLayoutPanel，而 DisplayRectangle 相对 GroupBox，坐标系错配。
-                // 改用屏幕坐标比较，避免布局微调后误报（断言名保持原样）。
-                var areaScreen = optGroup.RectangleToScreen(optGroup.DisplayRectangle);
-                foreach (var (name, ctl) in new (string, Control)[]
-                {
-                    ("Cookie 文件输入框", txtCookie),
-                    ("浏览器 Cookie 下拉框", cmbBrowser),
-                })
-                {
-                    var ctlScreen = ctl.Parent!.RectangleToScreen(ctl.Bounds);
-                    Check($"{name} 在分组可视范围内", areaScreen.Contains(ctlScreen),
-                          $"ctl={ctlScreen} area={areaScreen}");
-                }
+                var gGeneral = groups[0];
+                var gRe = groups[1];
+                var gYt = groups[2];
+                var txtWork = (TextBox)GetField(f, "txtWorkDir");
+                var txtExeNow = (TextBox)GetField(f, "txtExe");
+                var txtMuxBox = (TextBox)GetField(f, "txtMux");
+                var cmbFinger = (ComboBox)GetField(f, "cmbFingerprint");
 
-                // 分组本身不能被下一个分组压住：否则最后一行会被裁掉
-                // （「性能设置」已移到主界面左栏，这里改成校验紧随其后的「路径与依赖」）
-                var root = optGroup.Parent;
-                var next = root?.Controls.OfType<GroupBox>()
-                               .FirstOrDefault(g => g.Text == "路径与依赖");
-                Check("路径与依赖分组存在", next is not null);
-                if (next is not null)
-                {
-                    var gap = next.Top - optGroup.Bottom;
-                    Check("基础选项分组未与下一个分组重叠", gap >= 0,
-                          $"optBottom={optGroup.Bottom} nextTop={next.Top}");
-                }
+                string ChkText(GroupBox g) =>
+                    string.Join(" ", AllControls(g).OfType<CheckBox>().Select(c => c.Text));
 
-                // ---- 需求：RE 引擎专用栏取消「展开 ▾」，内容直接显示 ----
-                // 浮层平时是隐藏的（Visible=false 会让所有子控件的 Visible 都是 false），
-                // 所以先打开浮层再校验「内容常显」，否则这条断言永远读不到真实可见性。
-                Call(f, "OpenSettings");
-                Application.DoEvents();
-                var advGroup = root?.Controls.OfType<GroupBox>()
-                                    .FirstOrDefault(g => g.Text.StartsWith("RE 引擎专用"));
-                Check("RE 引擎专用分组存在", advGroup is not null);
-                if (advGroup is not null && root is not null)
+                // 通用：只有路径 + 全局行为
+                Check("通用设置含保存目录与 RE 可执行路径",
+                      AllControls(gGeneral).OfType<TextBox>().Contains(txtWork) &&
+                      AllControls(gGeneral).OfType<TextBox>().Contains(txtExeNow));
+                // 6 个：5 个全局行为 + 浏览器插件接收
+                Check("通用设置含 6 个全局开关",
+                      AllControls(gGeneral).OfType<CheckBox>().Count() == 6, ChkText(gGeneral));
+                Check("通用设置不混入引擎专属开关",
+                      !ChkText(gGeneral).Contains("分片并发") &&
+                      !ChkText(gGeneral).Contains("边下边看"),
+                      ChkText(gGeneral));
+
+                // RE：混流文件 + 7 个只在 RE 路径生效的开关
+                Check("RE 引擎设置含混流文件路径",
+                      AllControls(gRe).OfType<TextBox>().Contains(txtMuxBox));
+                Check("RE 引擎设置含 7 个 RE 专属开关",
+                      AllControls(gRe).OfType<CheckBox>().Count() == 7, ChkText(gRe));
+                Check("RE 引擎设置标题标注生效条件", gRe.Text.Contains("yt-dlp"), gRe.Text);
+                Check("RE 引擎设置不含展开/收起键",
+                      !AllControls(gRe).OfType<LinkLabel>().Any(),
+                      string.Join(",", AllControls(gRe).OfType<LinkLabel>().Select(l => l.Text)));
+
+                // yt-dlp：指纹策略 + 3 个 yt-dlp 专属开关，且不再有 Cookie 输入
+                Check("yt-dlp 引擎设置含指纹策略下拉",
+                      AllControls(gYt).OfType<ComboBox>().Contains(cmbFinger));
+                Check("yt-dlp 引擎设置含 3 个 yt-dlp 专属开关",
+                      AllControls(gYt).OfType<CheckBox>().Count() == 3, ChkText(gYt));
+                Check("yt-dlp 引擎设置不再有 Cookie 输入框",
+                      !AllControls(gYt).OfType<TextBox>().Any());
+                Check("指纹下拉给出三种策略",
+                      cmbFinger.Items.Count == 3 &&
+                      cmbFinger.Items[0]!.ToString()!.Contains("自动") &&
+                      cmbFinger.Items[1]!.ToString()!.Contains("Chrome") &&
+                      cmbFinger.Items[2]!.ToString()!.Contains("关闭"),
+                      string.Join(" | ", cmbFinger.Items.Cast<object>()));
+
+                // 分组之间不许叠压，最后一组必须落在内容区内（否则最后一行被裁掉）
+                for (var i = 1; i < groups.Count; i++)
+                    Check($"分组「{groups[i].Text}」与上一组不重叠",
+                          groups[i].Top >= groups[i - 1].Bottom,
+                          $"{groups[i - 1].Bottom} -> {groups[i].Top}");
+                Check("最后一个分组未越出内容区",
+                      groups[^1].Top + groups[^1].Height <= root!.Height,
+                      $"bottom={groups[^1].Top + groups[^1].Height} host={root.Height}");
+
+                // 每个控件都要完整落在所属分组可视范围内
+                foreach (var g in groups)
                 {
-                    Check("RE 引擎专用不再有展开/收起键",
-                          !AllControls(advGroup).OfType<LinkLabel>().Any(),
-                          string.Join(",", AllControls(advGroup).OfType<LinkLabel>().Select(l => l.Text)));
-                    Check("RE 引擎专用分组常显且高度容得下内容", advGroup.Height >= 120, advGroup.Height.ToString());
-                    var advFlow = AllControls(advGroup).OfType<FlowLayoutPanel>().FirstOrDefault();
-                    Check("RE 引擎专用 7 个勾选项可见",
-                          advFlow is not null && advFlow.Visible && advFlow.Controls.Count == 7,
-                          advFlow is null ? "(null)" : $"{advFlow.Visible}/{advFlow.Controls.Count}");
-                    // 分组底边不能越出浮层内容区，否则最后一行会被裁掉
-                    Check("RE 引擎专用分组未越出内容区",
-                          advGroup.Top + advGroup.Height <= root.Height,
-                          $"groupBottom={advGroup.Top + advGroup.Height} host={root.Height}");
+                    var area = g.RectangleToScreen(g.DisplayRectangle);
+                    var clipped = AllControls(g)
+                        .Where(c => c is TextBox or ComboBox or CheckBox or Button)
+                        .Where(c => c.Visible && c.Parent is not null &&
+                                    !area.Contains(c.Parent.RectangleToScreen(c.Bounds)))
+                        .Select(c => c.Text)
+                        .ToList();
+                    Check($"「{g.Text}」内控件未被裁切", clipped.Count == 0, string.Join(",", clipped));
                 }
-                Call(f, "CloseSettings");
-                Application.DoEvents();
             }
 
-            // 快照能正确读到两个新值
-            SetText(f, "txtCookieFile", @"C:\tmp\c.txt");
-            SetBrowser(f, "edge");
-            var opt = (Opt)Call(f, "Snapshot");
-            Check("快照读到 Cookie 文件", opt.CookieFile == @"C:\tmp\c.txt", opt.CookieFile);
-            Check("快照读到浏览器 Cookie", opt.CookieBrowser == "edge", opt.CookieBrowser);
-            SetBrowser(f, "(不使用)");
-            opt = (Opt)Call(f, "Snapshot");
-            Check("快照把 (不使用) 视为空", opt.CookieBrowser == "", opt.CookieBrowser);
+            // Cookie 不再是设置项：窗体里不该再有 Cookie 相关控件或字段
+            var cookieCtl = AllControls(f)
+                .Where(c => c.Name.Contains("ookie", StringComparison.OrdinalIgnoreCase) ||
+                            c.Text.Contains("cookies.txt", StringComparison.OrdinalIgnoreCase) ||
+                            c.Text.Contains("Cookie 文件", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            Check("界面已无 Cookie 相关控件", cookieCtl.Count == 0,
+                  string.Join(",", cookieCtl.Select(c => c.GetType().Name + ":" + c.Name + "/" + c.Text)));
+            var cookieFields = typeof(MainForm)
+                .GetFields(BindingFlags.Instance | BindingFlags.NonPublic)
+                .Select(x => x.Name)
+                .Where(n => n.Contains("ookie", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            Check("MainForm 已无 Cookie 字段", cookieFields.Count == 0, string.Join(",", cookieFields));
+
+            // ---- 指纹策略 → 快照 ----
+            var cmbFp = (ComboBox)GetField(f, "cmbFingerprint");
+            cmbFp.SelectedIndex = 0;
+            var optSnap = (Opt)Call(f, "Snapshot");
+            Check("指纹策略默认/自动 → Auto", optSnap.Impersonate == ImpersonateMode.Auto,
+                  optSnap.Impersonate.ToString());
+            cmbFp.SelectedIndex = 1;
+            optSnap = (Opt)Call(f, "Snapshot");
+            Check("指纹策略选「固定 Chrome」→ Chrome", optSnap.Impersonate == ImpersonateMode.Chrome,
+                  optSnap.Impersonate.ToString());
+            cmbFp.SelectedIndex = 2;
+            optSnap = (Opt)Call(f, "Snapshot");
+            Check("指纹策略选「关闭」→ Off", optSnap.Impersonate == ImpersonateMode.Off,
+                  optSnap.Impersonate.ToString());
+            cmbFp.SelectedIndex = 0;
+
+            // ---- 详细日志：界面只留结论，原始输出落到「详细日志」文件 ----
+            var txtLog = (RichTextBox)GetField(f, "txtLog");
+            var logCardLinks = AllControls(f).OfType<LinkLabel>()
+                .Where(l => l.Text.Contains("详细日志")).ToList();
+            Check("日志卡右上角有「详细日志」入口", logCardLinks.Count == 1,
+                  logCardLinks.Count.ToString());
+            if (logCardLinks.Count == 1)
+            {
+                var lk = logCardLinks[0];
+                var cardHeader = lk.Parent;
+                Check("「详细日志」入口位于日志卡标题行",
+                      cardHeader is not null && cardHeader.Dock == DockStyle.Top,
+                      cardHeader?.Dock.ToString() ?? "(null)");
+                Check("「详细日志」入口位于标题行右侧",
+                      cardHeader is not null && lk.Left > cardHeader.Width / 2,
+                      cardHeader is null ? "(null)" : $"left={lk.Left} width={cardHeader.Width}");
+            }
+
+            var before = txtLog.Text;
+            Call(f, "AppendDetail", "[yt-dlp] fragment 37 of 92 downloaded");
+            Application.DoEvents();
+            Check("详细日志内容不进界面日志框", txtLog.Text == before,
+                  txtLog.Text.Length > 40 ? txtLog.Text[^40..] : txtLog.Text);
+            var runLogObj = GetField(f, "runLog");
+            var logFile = runLogObj?.GetType().GetProperty("FilePath")?.GetValue(runLogObj) as string;
+            Check("详细日志写入独立文件", !string.IsNullOrEmpty(logFile) && File.Exists(logFile),
+                  logFile ?? "(null)");
+            Check("详细日志文件里能读到原始行",
+                  logFile is not null && File.Exists(logFile) &&
+                  ReadShared(logFile).Contains("fragment 37 of 92"), logFile ?? "(null)");
+            // 日志文件必须允许外部同时读：下载还在跑的时候用户点「详细日志」也要能打开
+            try
+            {
+                using var fs = new FileStream(logFile!, FileMode.Open, FileAccess.Read,
+                                              FileShare.ReadWrite | FileShare.Delete);
+                Check("运行中的日志文件可被外部读取", fs.Length > 0, fs.Length.ToString());
+            }
+            catch (IOException e)
+            {
+                Check("运行中的日志文件可被外部读取", false, e.Message);
+            }
+
+            Call(f, "CloseSettings");
+            Application.DoEvents();
 
             // ---- 「失败自动重试」：轮数框落在性能设置分组内 + 0 能被持久化 ----
             var nudAuto = (NumericUpDown)GetField(f, "nudAutoRetry");
@@ -1055,16 +1288,16 @@ internal static class Tests
         var bin = Path.Combine(work, "bin");
         Directory.CreateDirectory(bin);
         Directory.CreateDirectory(Path.Combine(work, "dl"));
-        var fakeSrc = Environment.GetEnvironmentVariable("FAKE_EXE");
+        var fakeSrc = FindFakeExe();
         if (string.IsNullOrEmpty(fakeSrc) || !File.Exists(fakeSrc))
         {
-            Check("找到假下载器", false, fakeSrc ?? "(未设置 FAKE_EXE)");
+            Check("找到假下载器", false, "未设置 FAKE_EXE，且仓库里没有已编译的 FakeDownloader.exe");
             return;
         }
         var ytExe = Path.Combine(bin, "yt-dlp.exe");
         var reExe = Path.Combine(bin, "N_m3u8DL-RE.exe");
-        File.Copy(fakeSrc, ytExe, true);
-        File.Copy(fakeSrc, reExe, true);
+        CopyFakeExe(fakeSrc, ytExe);
+        CopyFakeExe(fakeSrc, reExe);
 
         Environment.SetEnvironmentVariable("PATH", bin + ";" + Environment.GetEnvironmentVariable("PATH"));
         Environment.SetEnvironmentVariable("APPDATA", Path.Combine(work, "appdata"));
@@ -1087,8 +1320,57 @@ internal static class Tests
                 Check("成品文件已生成",
                       File.Exists(Path.Combine(work, "dl", "任务A.mp4")) &&
                       File.Exists(Path.Combine(work, "dl", "任务B.mp4")));
-                Check("日志含下载完成", Log(f).Contains("yt-dlp 下载完成"), Tail(Log(f)));
+                Check("日志含下载完成", Log(f).Contains("✅ 完成"), Tail(Log(f)));
                 Check("进度到 100", Progress(f).All(p => p == 100), string.Join(",", Progress(f)));
+            }
+
+            // --- 场景 1.5：并发 3 + 5 个任务 → 每个任务只启动一次 ---
+            // 旧调度在初始 pending 里只把「已出队」的任务标记为 submitted，紧接着的自动拾取把
+            // 还堵在队列里的任务 4/5 又入队一次，日志出现两条相同命令，同一成品被两个进程同时写。
+            Environment.SetEnvironmentVariable("FAKE_MODE", "normal");
+            using (var f = NewForm(Path.Combine(work, "dl")))
+            {
+                SetNud(f, "nudConc", 3);
+                var names = new[] { "并发A", "并发B", "并发C", "并发D", "并发E" };
+                foreach (var n in names)
+                    AddTask(f, n, $"http://x/{n}.m3u8");
+                Start(f);
+                WaitBatchFinished(f);
+                var log = Log(f);
+                for (var i = 0; i < names.Length; i++)
+                    Check($"并发 3：任务 {i + 1} 只启动一次",
+                          CountOf(log, $"▶ {names[i]}") == 1,
+                          CountOf(log, $"▶ {names[i]}").ToString());
+                Check("并发 3：初始 pending 不会被误判为新任务",
+                      !log.Contains("➕ 新加入"), Tail(log));
+                Check("并发 3：5 个任务全部完成",
+                      Statuses(f).Count == 5 && Statuses(f).All(s => s == "完成"),
+                      string.Join(",", Statuses(f)));
+            }
+
+            // --- 场景 1.6：跨域 Origin 在真实引擎命令里被移除 ---
+            // 旧日志 5 个任务全部 KEY/首分片 403，复测同一 KEY：带 cloudfront Origin 403，去掉 200。
+            Environment.SetEnvironmentVariable("FAKE_MODE", "normal");
+            using (var f = NewForm(Path.Combine(work, "dl")))
+            {
+                var headers = new List<string>
+                {
+                    "Referer: https://page.example/watch/1",
+                    "Origin: https://page.example",
+                    "x-cdn-auth: abc",
+                };
+                Call(f, "AddTask", "跨域Origin", "http://media.example/a.m3u8", "待下载", headers, false);
+                Start(f);
+                WaitBatchFinished(f);
+                var log = Log(f);
+                Check("跨域 Origin：任务正常完成", Statuses(f).Single() == "完成",
+                      string.Join(",", Statuses(f)));
+                Check("跨域 Origin：日志写明移除原因",
+                      log.Contains("Origin 属于播放页域名") && log.Contains("已移除该头"), Tail(log));
+                Check("跨域 Origin：实际命令不再携带 Origin",
+                      !log.Contains("-H \"Origin:", StringComparison.Ordinal) &&
+                      CountOf(log, "▶ 跨域Origin") == 1,
+                      Tail(log));
             }
 
             // --- 场景 2：成品已存在 → 跳过 ---
@@ -1101,7 +1383,7 @@ internal static class Tests
                 Start(f);
                 WaitDone(f, 1);
                 Check("成品已存在被跳过", Statuses(f).Single() == "完成", string.Join(",", Statuses(f)));
-                Check("日志说明跳过", Log(f).Contains("成品已存在，跳过重复下载"), Tail(Log(f)));
+                Check("日志说明跳过", Log(f).Contains("⏭ 跳过"), Tail(Log(f)));
                 Check("成品文件未被重写",
                       File.GetLastWriteTimeUtc(Path.Combine(work, "dl", "任务C.mp4")) == before);
                 // "成品已存在跳过" 不是失败，绝不能因此降级到 RE
@@ -1128,8 +1410,23 @@ internal static class Tests
                 Start(f);
                 WaitDone(f, 1);
                 Check("降级重试后成功", Statuses(f).Single() == "完成", string.Join(",", Statuses(f)));
-                Check("日志说明降级", Log(f).Contains("不支持 impersonate"), Tail(Log(f)));
+                Check("日志说明降级", Log(f).Contains("不支持指纹"), Tail(Log(f)));
             }
+
+            // --- 场景 4.5：下载成功但留下 .part → 完成后清理 ---
+            Environment.SetEnvironmentVariable("FAKE_MODE", "normal");
+            Environment.SetEnvironmentVariable("FAKE_LEAVE_PART", "1");
+            using (var f = NewForm(Path.Combine(work, "dl")))
+            {
+                AddTask(f, "任务H", "http://x/h.m3u8");
+                Start(f);
+                WaitDone(f, 1);
+                Check("成功任务判完成", Statuses(f).Single() == "完成", string.Join(",", Statuses(f)));
+                Check("完成后清理自己的 .part",
+                      !File.Exists(Path.Combine(work, "dl", "任务H.mp4.part")));
+                Check("日志说明完成后清理", Log(f).Contains("已清理"), Tail(Log(f)));
+            }
+            Environment.SetEnvironmentVariable("FAKE_LEAVE_PART", null);
 
             // --- 场景 5：RE 引擎 ---
             Environment.SetEnvironmentVariable("FAKE_MODE", "normal");
@@ -1142,7 +1439,10 @@ internal static class Tests
                 WaitDone(f, 1);
                 Check("RE 模式完成", Statuses(f).Single() == "完成", string.Join(",", Statuses(f)));
                 Check("RE 成品已生成", File.Exists(Path.Combine(work, "dl", "任务F.mp4")));
-                Check("RE 探测到支持的参数", Log(f).Contains("已探测 RE 支持"), Tail(Log(f)));
+                // 参数探测属于排查信息：只写详细日志，不进界面
+                Check("RE 参数探测结果只写详细日志",
+                      !Log(f).Contains("RE 参数表") && DetailLog(f).Contains("RE 参数表"),
+                      Tail(Log(f)));
             }
 
             // --- 场景 6：RE 没有产出文件 → 失败 ---
@@ -1156,6 +1456,72 @@ internal static class Tests
                 WaitDone(f, 1);
                 Check("无输出判为失败", Statuses(f).Single() == "失败", string.Join(",", Statuses(f)));
                 Check("提示未检测到输出文件", Log(f).Contains("未检测到输出文件"), Tail(Log(f)));
+            }
+
+            // --- 场景 6.5：RE 被 CDN 按指纹拒绝（KEY/分片 403）→ 自动改用 yt-dlp 成功 ---
+            // 2026-12-03 真实日志：同一 URL、同一组请求头，RE 全片 403，yt-dlp 带 impersonate 一次过。
+            Environment.SetEnvironmentVariable("FAKE_MODE", "re403");
+            using (var f = NewForm(Path.Combine(work, "dl")))
+            {
+                SetChk(f, "useYtDlp", false);
+                SetText(f, "txtExe", reExe);
+                AddTask(f, "任务G2", "http://x/g2.m3u8");
+                Start(f);
+                WaitDone(f, 1);
+                Check("RE 403 → 自动切 yt-dlp 后完成",
+                      Statuses(f).Single() == "完成", string.Join(",", Statuses(f)));
+                Check("切换原因写进日志",
+                      Log(f).Contains("自动改用 yt-dlp"), Tail(Log(f)));
+                Check("yt-dlp 兜底的成品已生成",
+                      File.Exists(Path.Combine(work, "dl", "任务G2.mp4")));
+            }
+
+            // --- 场景 6.6：清单签名被 --append-url-params 贴错 → 先自己改参数重试，再谈切引擎 ---
+            // 2026-12-03 22:34 现场：清单 URL 带 auth_key，分片是裸相对路径 seg000.ts。
+            // 追加清单参数后，按路径逐条签名的 CDN 只认「这条路径」的签名 → KEY 与分片全 403；
+            // 去掉这个参数，同一批分片就是 200。引擎必须先把这一步走通，不能一上来就切 yt-dlp。
+            // 这条链路依赖清单预检（生产里恒为开），所以这里临时打开并提供一个真的清单服务。
+            Environment.SetEnvironmentVariable("FAKE_MODE", "re403append");
+            var prevPreflight = Engine.ManifestPreflight;
+            Engine.ManifestPreflight = true;   // 引擎在窗体构造时读取，必须先于 NewForm
+            try
+            {
+                using var srv = MiniHlsServer.Start("""
+                    #EXTM3U
+                    #EXT-X-VERSION:3
+                    #EXT-X-TARGETDURATION:4
+                    #EXTINF:4.000000,
+                    seg000.ts
+                    #EXT-X-ENDLIST
+                    """);
+                using var f = NewForm(Path.Combine(work, "dl"));
+                SetChk(f, "useYtDlp", false);
+                // 这个开关默认关（大多数站不需要），本场景要复刻的是「用户勾了它」的现场
+                SetChk(f, "appendUrlParams", true);
+                SetText(f, "txtExe", reExe);
+                AddTask(f, "任务G3", srv.Url);
+                Start(f);
+                WaitDone(f, 1);
+                var logG3 = Log(f);
+                Check("参数贴错 403 → 去掉 --append-url-params 重试后完成",
+                      Statuses(f).Single() == "完成", string.Join(",", Statuses(f)));
+                Check("日志说清了是「去掉参数后重试」而不是切引擎",
+                      logG3.Contains("去掉 --append-url-params 后 RE 正常下载"), Tail(logG3));
+                Check("预检结论落进日志（分片是裸相对路径）",
+                      logG3.Contains("分片是裸相对路径"), Tail(logG3));
+                Check("没有白切到 yt-dlp", !logG3.Contains("自动改用 yt-dlp"), Tail(logG3));
+                Check("重试后的成品已生成",
+                      File.Exists(Path.Combine(work, "dl", "任务G3.mp4")));
+                // 用户报障时只会导出详细日志：预检结论与参数取舍必须能在里面看到，
+                // 否则又回到「只有一句 RE 403、没有任何决策依据」的局面
+                var detailG3 = DetailLog(f);
+                Check("决策过程写进了详细日志",
+                      detailG3.Contains("[决策]") && detailG3.Contains("清单预检"),
+                      Tail(detailG3));
+            }
+            finally
+            {
+                Engine.ManifestPreflight = prevPreflight;
             }
 
             // --- 场景 7：粘贴 / 去重 / 复制格式 ---
@@ -1257,7 +1623,7 @@ internal static class Tests
                 Check("CBC 错误后自动降级 RE 成功", Statuses(f).Single() == "完成", string.Join(",", Statuses(f)));
                 Check("降级后成品文件存在", File.Exists(Path.Combine(work, "dl", "任务J.mp4")));
                 Check("日志写明降级到 RE", log.Contains("自动改用 N_m3u8DL-RE"), Tail(log));
-                Check("日志含中文诊断建议", log.Contains("🔍 诊断：") && log.Contains("Cookie 文件"), Tail(log));
+                Check("日志含中文诊断建议", log.Contains("🔍 诊断：") && log.Contains("任务行"), Tail(log));
                 // 归因正确：指向「播放地址的时效签名过期」，而不是 Cookie 作用域
                 var diag = Diagnoses(log);
                 Check("诊断指出签名过期", diag.Any(d => d.Contains("签名过期")), Tail(log));
@@ -1297,45 +1663,47 @@ internal static class Tests
                 Check("无关失败也有通用诊断建议", log.Contains("🔍 诊断："), Tail(log));
             }
 
-            // --- 场景 12：Cookie 来源传入 yt-dlp 命令 ---
+            // --- 场景 12：Cookie 只来自任务行 → 转成 cookiejar 交给 yt-dlp ---
             Environment.SetEnvironmentVariable("FAKE_MODE", "normal");
             using (var f = NewForm(Path.Combine(work, "dl")))
             {
-                var cookieFile = Path.Combine(work, "cookies.txt");
-                File.WriteAllText(cookieFile, "# Netscape HTTP Cookie File\n");
-                SetText(f, "txtCookieFile", cookieFile);
-                AddTask(f, "任务L", "http://x/l.m3u8");
+                Call(f, "AddTask", "任务L", "https://vip.example.com/l.m3u8", "待下载",
+                     new List<string> { "Cookie: sid=abc; token=xyz", "Referer: https://page.example/" }, false);
                 Start(f);
                 WaitDone(f, 1);
                 var log = Log(f);
-                Check("Cookie 文件任务仍能完成", Statuses(f).Single() == "完成", string.Join(",", Statuses(f)));
-                Check("yt-dlp 命令带 --cookies", log.Contains("--cookies"), Tail(log));
+                var detail = DetailLog(f);
+                Check("任务行带 Cookie 的任务能完成", Statuses(f).Single() == "完成", string.Join(",", Statuses(f)));
+                Check("命令用 --cookies 交 cookiejar", detail.Contains("--cookies"), Tail(detail));
+                Check("界面日志说明 Cookie 来自任务行", log.Contains("已从任务行读取 Cookie"), Tail(log));
             }
 
-            // --- 场景 13：Cookie 文件不存在 → 必须明确提示，不能静默失败 ---
+            // --- 场景 13：任务行 Cookie 解析不出键值对 → 退回请求头，不能因此失败 ---
             Environment.SetEnvironmentVariable("FAKE_MODE", "normal");
             using (var f = NewForm(Path.Combine(work, "dl")))
             {
-                SetText(f, "txtCookieFile", Path.Combine(work, "不存在的cookies.txt"));
-                AddTask(f, "任务M", "http://x/m.m3u8");
+                Call(f, "AddTask", "任务M", "http://x/m.m3u8", "待下载",
+                     new List<string> { "Cookie: garbage" }, false);
                 Start(f);
                 WaitDone(f, 1);
-                Check("Cookie 文件不存在时有明确提示",
-                      Log(f).Contains("Cookie 文件不存在"), Tail(Log(f)));
+                var detail = DetailLog(f);
+                Check("Cookie 无法解析时任务照常完成", Statuses(f).Single() == "完成",
+                      string.Join(",", Statuses(f)));
+                // 详细日志里的 Cookie 值会被打码成 ***，能出现这条 --add-header 就说明走了请求头路径
+                Check("无效 Cookie 退回请求头", detail.Contains("--add-header \"Cookie: ***\""), Tail(detail));
             }
 
-            // --- 场景 14：浏览器 Cookie 模式 → 命令带 --cookies-from-browser ---
+            // --- 场景 14：任务行没有 Cookie → 既不传 --cookies 也不读浏览器 ---
             Environment.SetEnvironmentVariable("FAKE_MODE", "normal");
             using (var f = NewForm(Path.Combine(work, "dl")))
             {
-                SetBrowser(f, "firefox");
                 AddTask(f, "任务N", "http://x/n.m3u8");
                 Start(f);
                 WaitDone(f, 1);
-                var log = Log(f);
-                Check("浏览器 Cookie 任务仍能完成", Statuses(f).Single() == "完成", string.Join(",", Statuses(f)));
-                Check("yt-dlp 命令带 --cookies-from-browser", log.Contains("--cookies-from-browser"), Tail(log));
-                Check("提示先关闭浏览器", log.Contains("请先完全关闭对应浏览器"), Tail(log));
+                var detail = DetailLog(f);
+                Check("无 Cookie 任务仍能完成", Statuses(f).Single() == "完成", string.Join(",", Statuses(f)));
+                Check("命令里没有 --cookies", !detail.Contains("--cookies"), Tail(detail));
+                Check("命令里不读浏览器 Cookie", !detail.Contains("--cookies-from-browser"), Tail(detail));
             }
 
             // --- 场景 15：播放地址签名过期 → 重新获取播放列表重试后成功（不降级 RE）---
@@ -1380,9 +1748,9 @@ internal static class Tests
                 WaitBatchFinished(f);
                 var log = Log(f);
                 Check("失败自动重试后任务完成", Statuses(f).Single() == "完成", string.Join(",", Statuses(f)));
-                Check("日志说明第 1/1 轮自动重试", log.Contains("失败自动重试 第 1/1 轮"), Tail(log));
-                Check("失败任务确实被重跑了一次", CountOf(log, "===== 开始任务 1 |") == 2,
-                      CountOf(log, "===== 开始任务 1 |").ToString());
+                Check("日志说明第 1/1 轮自动重试", log.Contains("第 1/1 轮自动重试"), Tail(log));
+                Check("失败任务确实被重跑了一次", CountOf(log, "▶ 任务P") == 2,
+                      CountOf(log, "▶ 任务P").ToString());
                 Check("重试成功后成品已落盘", File.Exists(Path.Combine(work, "dl", "任务P.mp4")));
                 Check("重试后进度归零再回到 100", Progress(f).Single() == 100, string.Join(",", Progress(f)));
             }
@@ -1399,9 +1767,9 @@ internal static class Tests
                 WaitBatchFinished(f);
                 var log = Log(f);
                 Check("开关关闭时失败任务保持失败", Statuses(f).Single() == "失败", string.Join(",", Statuses(f)));
-                Check("开关关闭时不出现自动重试日志", !log.Contains("失败自动重试"), Tail(log));
-                Check("开关关闭时任务只跑了一次", CountOf(log, "===== 开始任务 1 |") == 1,
-                      CountOf(log, "===== 开始任务 1 |").ToString());
+                Check("开关关闭时不出现自动重试日志", !log.Contains("轮自动重试"), Tail(log));
+                Check("开关关闭时任务只跑了一次", CountOf(log, "▶ 任务Q") == 1,
+                      CountOf(log, "▶ 任务Q").ToString());
             }
 
             // --- 场景 18：轮数 = 0 → 开关开着也不重跑（轮数是第二道闸）---
@@ -1415,7 +1783,7 @@ internal static class Tests
                 Start(f);
                 WaitBatchFinished(f);
                 Check("轮数为 0 时失败任务不重跑", Statuses(f).Single() == "失败", string.Join(",", Statuses(f)));
-                Check("轮数为 0 时无自动重试日志", !Log(f).Contains("失败自动重试"), Tail(Log(f)));
+                Check("轮数为 0 时无自动重试日志", !Log(f).Contains("轮自动重试"), Tail(Log(f)));
             }
 
             // --- 场景 19：轮数 2 且连续失败 2 次 → 第 2 轮才成功（验证轮次推进与文案不串轮）---
@@ -1431,10 +1799,10 @@ internal static class Tests
                 WaitBatchFinished(f);
                 var log = Log(f);
                 Check("第 2 轮重试后任务完成", Statuses(f).Single() == "完成", string.Join(",", Statuses(f)));
-                Check("日志出现第 1/2 轮", log.Contains("失败自动重试 第 1/2 轮"), Tail(log));
-                Check("日志出现第 2/2 轮", log.Contains("失败自动重试 第 2/2 轮"), Tail(log));
-                Check("共跑了 3 次（首发 + 2 轮重试）", CountOf(log, "===== 开始任务 1 |") == 3,
-                      CountOf(log, "===== 开始任务 1 |").ToString());
+                Check("日志出现第 1/2 轮", log.Contains("第 1/2 轮自动重试"), Tail(log));
+                Check("日志出现第 2/2 轮", log.Contains("第 2/2 轮自动重试"), Tail(log));
+                Check("共跑了 3 次（首发 + 2 轮重试）", CountOf(log, "▶ 任务S") == 3,
+                      CountOf(log, "▶ 任务S").ToString());
             }
             Environment.SetEnvironmentVariable("FAKE_FAIL_TIMES", "");
 
@@ -1457,7 +1825,10 @@ internal static class Tests
                 Check("自动识别后 RE 任务完成", Statuses(f).Single() == "完成", string.Join(",", Statuses(f)));
                 Check("RE 可执行已回填 PATH 上的 RE",
                       exeNow.EndsWith("N_m3u8DL-RE.exe", StringComparison.OrdinalIgnoreCase), exeNow);
-                Check("日志记录了实际使用的引擎路径", log.Contains("ℹ 引擎：N_m3u8DL-RE（"), Tail(log));
+                Check("日志写明本批使用的引擎", log.Contains("开始下载") && log.Contains("N_m3u8DL-RE"), Tail(log));
+                // 界面只在「自动识别」时提一次路径；本批使用的引擎路径记在详细日志里
+                Check("本批引擎路径记录在详细日志", DetailLog(f).Contains("N_m3u8DL-RE.exe"),
+                      Tail(DetailLog(f)));
             }
 
             // --- 场景 21：下载中删除任务（队列可随意增删，进程要被真杀掉） ---
@@ -1554,6 +1925,23 @@ internal static class Tests
     static void SetText(MainForm f, string field, string value) =>
         ((TextBox)GetField(f, field)).Text = value;
 
+    /// <summary>读取正被别的句柄写入的文件（File.ReadAllText 会报占用）。</summary>
+    static string ReadShared(string path)
+    {
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read,
+                                      FileShare.ReadWrite | FileShare.Delete);
+        using var sr = new StreamReader(fs);
+        return sr.ReadToEnd();
+    }
+
+    /// <summary>本次运行写入的「详细日志」内容（命令行、引擎原始输出等排查信息）。</summary>
+    static string DetailLog(MainForm f)
+    {
+        var obj = GetField(f, "runLog");
+        var path = obj?.GetType().GetProperty("FilePath")?.GetValue(obj) as string;
+        return !string.IsNullOrEmpty(path) && File.Exists(path) ? ReadShared(path) : "";
+    }
+
     // 剪贴板可能被其他进程独占（0x800401D0 = CLIPBRD_E_CANT_OPEN）。
     // 本机的元气壁纸小组件、百度输入法等会长时间持有剪贴板，因此重试窗口放宽到 5 秒；
     // 仍失败则跳过该场景，而不是让整个测试进程崩溃。
@@ -1601,21 +1989,23 @@ internal static class Tests
     static void WaitBatchFinished(MainForm f, int timeoutMs = 90000)
     {
         var sw = Stopwatch.StartNew();
+        // StartBatch 是 async void：它要先 await yt-dlp 探测，batchRunning 才会置 true。
+        // 旧写法在 await 期间立刻读到 false，就把「还没起来」当成「已经跑完」，
+        // 测试直接落到断言上，而批次其实刚起步 —— 紧接着窗体 Dispose，后台线程仍在写控件，
+        // 直接以 InvalidOperationException（句柄已销毁）崩掉整个测试进程。
+        // 先给一小段窗口让批次真正起来（或确认压根没起来，例如弹了错误框），再等它结束。
+        while (sw.ElapsedMilliseconds < 5000)
+        {
+            Application.DoEvents();
+            if ((bool)GetField(f, "batchRunning")) break;
+            Thread.Sleep(20);
+        }
         while (sw.ElapsedMilliseconds < timeoutMs)
         {
             Application.DoEvents();
             if (!(bool)GetField(f, "batchRunning")) return;
             Thread.Sleep(20);
         }
-    }
-
-    /// <summary>选择「浏览器 Cookie」下拉框里的某一项。</summary>
-    static void SetBrowser(MainForm f, string browser)
-    {
-        var cmb = (ComboBox)GetField(f, "cmbCookieBrowser");
-        var idx = cmb.Items.IndexOf(browser);
-        if (idx < 0) throw new InvalidOperationException($"下拉框里没有 {browser}");
-        cmb.SelectedIndex = idx;
     }
 
     static void AddTask(MainForm f, string name, string url) =>
@@ -1681,6 +2071,74 @@ internal static class Tests
     static string Log(MainForm f) => ((RichTextBox)GetField(f, "txtLog")).Text;
 
     static string Tail(string s) => s.Length > 400 ? s[^400..] : s;
+
+    /// <summary>
+    /// 只回一份 m3u8 的极简 HTTP 服务，专供「清单预检」这类必须真走一次 HTTP 的用例。
+    /// </summary>
+    /// <remarks>
+    /// 用 <see cref="System.Net.Sockets.TcpListener"/> 而不是 HttpListener：后者在非管理员账户下
+    /// 需要事先注册 URL ACL（netsh http add urlacl），测试机上不一定有，会变成环境性失败。
+    /// 每次只处理一个连接：预检一次请求就够，多余的花活只会让测试更难懂。
+    /// </remarks>
+    sealed class MiniHlsServer : IDisposable
+    {
+        readonly System.Net.Sockets.TcpListener _listener;
+        readonly Thread _thread;
+        readonly string _body;
+        volatile bool _stop;
+
+        MiniHlsServer(string body)
+        {
+            _body = body;
+            _listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+            _listener.Start();
+            var port = ((System.Net.IPEndPoint)_listener.LocalEndpoint).Port;
+            // 带上 query：预检要按「清单 URL 有签名」这类真实形态跑
+            Url = $"http://127.0.0.1:{port}/video.m3u8?auth_key=1-2-3";
+            _thread = new Thread(Loop) { IsBackground = true };
+            _thread.Start();
+        }
+
+        public static MiniHlsServer Start(string body) => new(body);
+
+        /// <summary>清单地址（带 query 的 m3u8，预检才会认）。</summary>
+        public string Url { get; }
+
+        void Loop()
+        {
+            while (!_stop)
+            {
+                try
+                {
+                    using var client = _listener.AcceptTcpClient();
+                    using var stream = client.GetStream();
+                    // 请求头读到就够，不解析 body
+                    var buf = new byte[2048];
+                    stream.Read(buf, 0, buf.Length);
+                    var payload = Encoding.UTF8.GetBytes(_body);
+                    var head = Encoding.ASCII.GetBytes(
+                        "HTTP/1.1 200 OK\r\n" +
+                        "Content-Type: application/vnd.apple.mpegurl\r\n" +
+                        $"Content-Length: {payload.Length}\r\n" +
+                        "Connection: close\r\n\r\n");
+                    stream.Write(head);
+                    stream.Write(payload);
+                    stream.Flush();
+                }
+                catch
+                {
+                    if (_stop) return;
+                }
+            }
+        }
+
+        public void Dispose()
+        {
+            _stop = true;
+            try { _listener.Stop(); } catch { }
+            try { _thread.Join(500); } catch { }
+        }
+    }
 
     /// <summary>取出日志里的「🔍 诊断：」行（只诊断文案，不含其它日志）。</summary>
     static List<string> Diagnoses(string log) =>

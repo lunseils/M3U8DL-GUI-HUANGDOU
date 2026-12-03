@@ -35,10 +35,10 @@ internal static class QaRegression
     /// </summary>
     static void E2EFalsePositiveTests()
     {
-        var fakeSrc = Environment.GetEnvironmentVariable("FAKE_EXE");
+        var fakeSrc = Tests.FindFakeExe();
         if (string.IsNullOrEmpty(fakeSrc) || !File.Exists(fakeSrc))
         {
-            Check("找到假下载器（跳过端到端回归）", false, fakeSrc ?? "(未设置 FAKE_EXE)");
+            Check("找到假下载器（跳过端到端回归）", false, "未设置 FAKE_EXE，且仓库里没有已编译的 FakeDownloader.exe");
             return;
         }
 
@@ -48,8 +48,8 @@ internal static class QaRegression
         Directory.CreateDirectory(Path.Combine(work, "dl"));
         var ytExe = Path.Combine(bin, "yt-dlp.exe");
         var reExe = Path.Combine(bin, "N_m3u8DL-RE.exe");
-        File.Copy(fakeSrc, ytExe, true);
-        File.Copy(fakeSrc, reExe, true);
+        Tests.CopyFakeExe(fakeSrc, ytExe);
+        Tests.CopyFakeExe(fakeSrc, reExe);
 
         var oldPath = Environment.GetEnvironmentVariable("PATH");
         var oldAppData = Environment.GetEnvironmentVariable("APPDATA");
@@ -195,37 +195,53 @@ internal static class QaRegression
     // B. 覆盖缺口
     // ============================================================
 
-    /// <summary>Cookie 文件路径含空格/中文时，必须作为单个参数原样传递。</summary>
+    /// <summary>
+    /// Cookie 只来自任务行，程序把它写成 cookiejar 交给 yt-dlp。
+    /// 该路径通常落在 %APPDATA%（用户名可能含空格 / 中文），必须作为单个参数原样传递，
+    /// 否则 yt-dlp 只会拿到半截路径，报「cookie file 不存在」。
+    /// </summary>
     static void CookieArgumentTests()
     {
         var eng = new Engine(_ => { }, (_, _) => { }, (_, _) => { }, () => true);
         var opt = new Opt { WorkDir = @"C:\work", UseYtDlp = true, MaxThreads = 32, RetryCount = 3, Timeout = 100 };
-
-        foreach (var path in new[]
+        // 先按真实环境探测一次 yt-dlp：探测结果（命中即永久缓存）之后与 APPDATA 无关，
+        // 否则下面把 APPDATA 指到临时目录就找不到 %APPDATA%\Python 里的 yt-dlp 了。
+        eng.YtDlpAvailable();
+        var root = Path.Combine(Path.GetTempPath(), "m3u8dl 中文 目录 " + Guid.NewGuid().ToString("N")[..8]);
+        var oldAppData = Environment.GetEnvironmentVariable("APPDATA");
+        Environment.SetEnvironmentVariable("APPDATA", root);
+        try
         {
-            @"C:\tmp\cookies.txt",
-            @"C:\tmp\my cookies.txt",
-            @"C:\tmp\中文 目录\我的 cookie 文件.txt",
-            @"C:\tmp\带#号&符号\cookies.txt",
-        })
-        {
-            var cmd = BuildYtDlp(eng, "http://x/a.m3u8", "剧集", opt with { CookieFile = path }, [])
+            var cmd = BuildYtDlp(eng, "https://vip.example.com/a.m3u8", "剧集",
+                                 opt, ["Cookie: a=1; b=2", "Referer: http://r"])
                       ?? throw new InvalidOperationException("未找到 yt-dlp");
             var idx = cmd.IndexOf("--cookies");
-            Check($"Cookie 路径原样传入：{Path.GetFileName(path)}",
-                  idx >= 0 && idx + 1 < cmd.Count && cmd[idx + 1] == path,
+            Check("任务行 Cookie 生成 --cookies 参数", idx >= 0 && idx + 1 < cmd.Count,
                   string.Join(" ", cmd));
-            // ArgumentList 语义：路径必须是列表里的独立元素，不能被空格拆开
-            Check($"Cookie 路径未被拆成多个参数：{Path.GetFileName(path)}",
-                  cmd.Count(c => c == path) == 1 && cmd.Skip(1).All(c => !c.Contains(" ") || c == path));
-        }
+            var jar = idx >= 0 && idx + 1 < cmd.Count ? cmd[idx + 1] : "";
+            Check("cookiejar 路径原样传入（含空格/中文）",
+                  jar.StartsWith(root, StringComparison.OrdinalIgnoreCase) && jar.Contains(' '), jar);
+            // ArgumentList 语义：路径必须是列表里的独立元素，不能被空格拆开。
+            // ArgumentList 语义：带空格的路径必须作为完整元素传递，不能被空格拆成碎片。
+            // 反证：把 jar 路径按空格切开，任何碎片都不该作为独立参数出现。
+            var fragments = jar.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            Check("cookiejar 路径未被拆成多个参数",
+                  cmd.Count(c => c == jar) == 1 &&
+                  !cmd.Any(c => fragments.Contains(c, StringComparer.OrdinalIgnoreCase)),
+                  string.Join(" | ", cmd.Where(c => fragments.Contains(c, StringComparer.OrdinalIgnoreCase))));
+            Check("cookiejar 文件真的写出来了", File.Exists(jar), jar);
 
-        // 浏览器名同样要原样传递
-        var cmdB = BuildYtDlp(eng, "http://x/a.m3u8", "剧集", opt with { CookieBrowser = "chrome" }, [])
-                   ?? throw new InvalidOperationException("未找到 yt-dlp");
-        Check("浏览器名原样传入",
-              cmdB.Contains("--cookies-from-browser") &&
-              cmdB[cmdB.IndexOf("--cookies-from-browser") + 1] == "chrome");
+            // 唯一的 Cookie 来源是任务行：命令里不该再出现浏览器 Cookie 这种全局来源
+            Check("命令里不再出现 --cookies-from-browser",
+                  !cmd.Contains("--cookies-from-browser"), string.Join(" ", cmd));
+            Check("任务行 Cookie 不再以请求头形式重复传递",
+                  !HasHeader(cmd, "Cookie:"), string.Join(" ", cmd));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("APPDATA", oldAppData);
+            try { Directory.Delete(root, true); } catch { }
+        }
     }
 
     /// <summary>请求头名大小写不敏感；值里含冒号也要能正确切分。</summary>
@@ -233,53 +249,58 @@ internal static class QaRegression
     {
         var eng = new Engine(_ => { }, (_, _) => { }, (_, _) => { }, () => true);
         var opt = new Opt { WorkDir = @"C:\work", UseYtDlp = true, MaxThreads = 32, RetryCount = 3, Timeout = 100 };
+        // 同 CookieArgumentTests：先缓存 yt-dlp 探测结果，再重定向 APPDATA
+        eng.YtDlpAvailable();
 
-        // 小写 cookie: 也应被识别为 Cookie 头并去重
-        foreach (var name in new[] { "Cookie", "cookie", "COOKIE", "CoOkIe" })
+        var root = Path.Combine(Path.GetTempPath(), "m3u8dl_hdr_" + Guid.NewGuid().ToString("N")[..8]);
+        var oldAppData = Environment.GetEnvironmentVariable("APPDATA");
+        Environment.SetEnvironmentVariable("APPDATA", root);
+        try
         {
-            var cmd = BuildYtDlp(eng, "http://x/a.m3u8", "剧集",
-                                 opt with { CookieFile = @"C:\tmp\c.txt" },
-                                 [$"{name}: a=b", "Referer: http://r"])
-                      ?? throw new InvalidOperationException("未找到 yt-dlp");
-            Check($"指定 Cookie 来源后 {name}: 头被去重",
-                  !HasHeader(cmd, "cookie:"), string.Join(" ", cmd));
-            Check($"指定 Cookie 来源后 {name}: 其它请求头照旧传入",
-                  HasHeader(cmd, "Referer: http://r"));
+            const string url = "https://vip.example.com/a.m3u8";
+
+            // 小写 cookie: 也应被识别为 Cookie 头 —— 命中后进 cookiejar，请求头里那份必须去掉，
+            // 否则 yt-dlp 会同时收到 cookiejar 和 header Cookie，打印弃用警告并只对播放列表域名生效。
+            foreach (var name in new[] { "Cookie", "cookie", "COOKIE", "CoOkIe" })
+            {
+                var cmd = BuildYtDlp(eng, url, "剧集", opt, [$"{name}: a=b", "Referer: http://r"])
+                          ?? throw new InvalidOperationException("未找到 yt-dlp");
+                Check($"{name}: 头进 cookiejar 后不再重复传", !HasHeader(cmd, "cookie:"), string.Join(" ", cmd));
+                Check($"{name}: 其它请求头照旧传入", HasHeader(cmd, "Referer: http://r"));
+                Check($"{name}: 生成 --cookies", cmd.Contains("--cookies"), string.Join(" ", cmd));
+            }
+
+            // 值里含冒号的 Cookie 头必须被正确识别（切分点取第一个冒号），每对都要进 cookiejar
+            var cmdColon = BuildYtDlp(eng, url, "剧集", opt, ["Cookie: a=1; b=2", "Referer: http://x/y"])
+                           ?? throw new InvalidOperationException("未找到 yt-dlp");
+            Check("值里含冒号的 Cookie 头被识别", !HasHeader(cmdColon, "cookie:"), string.Join(" ", cmdColon));
+            Check("值里含冒号不影响 Referer", HasHeader(cmdColon, "Referer: http://x/y"));
+            var colonJar = cmdColon.IndexOf("--cookies") is var ci && ci >= 0 && ci + 1 < cmdColon.Count
+                ? cmdColon[ci + 1] : "";
+            var colonText = File.Exists(colonJar) ? File.ReadAllText(colonJar) : "";
+            Check("值里含冒号的 Cookie 被完整按对写进 cookiejar",
+                  colonText.Contains("\ta\t") && colonText.Contains("\tb\t"),
+                  colonJar.Length == 0 ? "(无 jar)" : $"jar={colonJar} 行数={colonText.Split('\n').Length}");
+
+            // 任务行没有 Cookie：不带 --cookies，其它请求头照旧
+            var cmdPlain = BuildYtDlp(eng, url, "剧集", opt, ["Referer: http://r", "Origin: https://vip.example.com"])
+                           ?? throw new InvalidOperationException("未找到 yt-dlp");
+            Check("无 Cookie 时不带 --cookies", !cmdPlain.Contains("--cookies"), string.Join(" ", cmdPlain));
+            Check("无 Cookie 时不带 --cookies-from-browser", !cmdPlain.Contains("--cookies-from-browser"));
+            Check("无 Cookie 时其它请求头照旧传入", HasHeader(cmdPlain, "Referer: http://r"));
+
+            // Cookie 值解析不出键值对：退回请求头方式（保持 yt-dlp 原生行为，而不是写坏 cookiejar）
+            var cmdJunk = BuildYtDlp(eng, url, "剧集", opt, ["Cookie: garbage", "Referer: http://r"])
+                          ?? throw new InvalidOperationException("未找到 yt-dlp");
+            Check("Cookie 无法解析时退回请求头",
+                  !cmdJunk.Contains("--cookies") && HasHeader(cmdJunk, "Cookie: garbage"),
+                  string.Join(" ", cmdJunk));
         }
-
-        // 值里含冒号的 Cookie 头必须被正确识别（切分点取第一个冒号）
-        var cmdColon = BuildYtDlp(eng, "http://x/a.m3u8", "剧集",
-                                  opt with { CookieFile = @"C:\tmp\c.txt" },
-                                  ["Cookie: a=1; b=2", "Referer: http://x/y"])
-                       ?? throw new InvalidOperationException("未找到 yt-dlp");
-        Check("值里含冒号的 Cookie 头被识别并去重",
-              !HasHeader(cmdColon, "cookie:"), string.Join(" ", cmdColon));
-        Check("值里含冒号的 Cookie 头不影响 Referer",
-              HasHeader(cmdColon, "Referer: http://x/y"));
-
-        // 未指定 Cookie 来源时，header Cookie 必须照旧传（向后兼容）
-        var cmdPlain = BuildYtDlp(eng, "http://x/a.m3u8", "剧集", opt, ["Cookie: a=1; b=2", "Referer: http://r"])
-                       ?? throw new InvalidOperationException("未找到 yt-dlp");
-        Check("未指定 Cookie 来源时仍传 header Cookie",
-              HasHeader(cmdPlain, "Cookie: a=1; b=2"), string.Join(" ", cmdPlain));
-        Check("未指定 Cookie 来源时值里含冒号的 header 完整保留",
-              cmdPlain.Contains("Cookie: a=1; b=2"));
-        Check("未指定 Cookie 来源时不带 --cookies", !cmdPlain.Contains("--cookies"));
-        Check("未指定 Cookie 来源时不带 --cookies-from-browser", !cmdPlain.Contains("--cookies-from-browser"));
-
-        // 同时指定 Cookie 文件和浏览器 Cookie：两个参数都要传
-        var cmdBoth = BuildYtDlp(eng, "http://x/a.m3u8", "剧集",
-                                 opt with { CookieFile = @"C:\tmp\c.txt", CookieBrowser = "edge" },
-                                 ["Cookie: a=b"])
-                      ?? throw new InvalidOperationException("未找到 yt-dlp");
-        Check("同时指定时 --cookies 存在",
-              cmdBoth.Contains("--cookies") &&
-              cmdBoth[cmdBoth.IndexOf("--cookies") + 1] == @"C:\tmp\c.txt", string.Join(" ", cmdBoth));
-        Check("同时指定时 --cookies-from-browser 存在",
-              cmdBoth.Contains("--cookies-from-browser") &&
-              cmdBoth[cmdBoth.IndexOf("--cookies-from-browser") + 1] == "edge", string.Join(" ", cmdBoth));
-        Check("同时指定时 header Cookie 仍被去重",
-              !HasHeader(cmdBoth, "cookie:"), string.Join(" ", cmdBoth));
+        finally
+        {
+            Environment.SetEnvironmentVariable("APPDATA", oldAppData);
+            try { Directory.Delete(root, true); } catch { }
+        }
     }
 
     /// <summary>多种错误同时出现时，诊断输出仍要可读、有条理。</summary>
@@ -295,8 +316,8 @@ internal static class QaRegression
               tips.Distinct().Count() == tips.Count, string.Join(" | ", tips));
         Check("多种错误同时出现时提到签名过期",
               tips.Any(t => t.Contains("签名过期")));
-        Check("多种错误同时出现时提到 Cookie 文件",
-              tips.Any(t => t.Contains("Cookie 文件")));
+        Check("多种错误同时出现时指引到任务行补 Cookie",
+              tips.Any(t => t.Contains("任务行") && t.Contains("Cookie")));
         Check("多种错误同时出现时提到 N_m3u8DL-RE",
               tips.Any(t => t.Contains("N_m3u8DL-RE")));
         Check("诊断不把 cookie 弃用警告当成失败原因",
@@ -322,6 +343,6 @@ internal static class QaRegression
                                    List<string> headers, bool impersonate = true)
     {
         var m = typeof(Engine).GetMethod("BuildYtDlpCmd", BindingFlags.Instance | BindingFlags.NonPublic);
-        return (List<string>?)m!.Invoke(eng, new object?[] { url, name, o, headers, impersonate });
+        return (List<string>?)m!.Invoke(eng, new object?[] { url, name, o, headers, impersonate ? "chrome" : null });
     }
 }

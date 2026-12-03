@@ -7,6 +7,7 @@
 //   nofile RE 不产出文件 / cbc 解密失败 / notfound 无关的 404
 //   notfound_vid URL 含字面量 403 的无关 404 / notfound_cookie 带 cookie 弃用警告的无关 404
 //   expired 签名过期：第 1 轮报 CBC + 403 Forbidden: expired，第 2 轮成功
+//   re403append 只有带 --append-url-params 时才 403（参数贴错现场），去掉即成功
 //   slow 慢速下载（约 2.5 秒，用于「下载中删任务」场景）
 var mode = Environment.GetEnvironmentVariable("FAKE_MODE") ?? "normal";
 
@@ -31,6 +32,25 @@ if (args.Contains("--help"))
         "--use-ffmpeg-concat-demuxer",
     })
         Console.WriteLine($"  {f} <value>");
+    return 0;
+}
+
+if (args.Contains("--list-impersonate-targets"))
+{
+    // 复刻真实 yt-dlp 的表格（来自官方 yt-dlp.exe 的实测输出），用来验证
+    // Fingerprint.ChooseTarget 会按 UA 家族 / 平台 / 主版本挑目标。
+    Console.WriteLine("[info] Available impersonate targets");
+    Console.WriteLine("Client          OS           Source");
+    Console.WriteLine("--------------------------------------");
+    Console.WriteLine("Chrome-133      Macos-15     curl_cffi");
+    Console.WriteLine("Chrome-136      Macos-15     curl_cffi");
+    Console.WriteLine("Chrome-131      Android-14   curl_cffi");
+    Console.WriteLine("Chrome-152      Windows-10   curl_cffi");
+    Console.WriteLine("Chrome-116      Windows-10   curl_cffi");
+    Console.WriteLine("Edge-101        Windows-10   curl_cffi");
+    Console.WriteLine("Firefox-133     Macos-14     curl_cffi");
+    Console.WriteLine("Firefox-147     Windows-10   curl_cffi");
+    Console.WriteLine("Safari-17.0     Macos-14     curl_cffi");
     return 0;
 }
 
@@ -158,11 +178,43 @@ if (hasTemplate)
         return 0;
     }
     Directory.CreateDirectory(Path.GetDirectoryName(template)!);
-    File.WriteAllBytes(ReplaceExt(template, "mp4"), new byte[4096]);
+    var finalPath = ReplaceExt(template, "mp4");
+    File.WriteAllBytes(finalPath, new byte[4096]);
+    if (Environment.GetEnvironmentVariable("FAKE_LEAVE_PART") == "1")
+    {
+        var part = finalPath + ".part";
+        File.WriteAllBytes(part, new byte[100]);
+        File.SetLastWriteTime(part, DateTime.Now.AddSeconds(-5));
+    }
     return 0;
 }
 
 // ---------- N_m3u8DL-RE 模式 ----------
+if (mode == "re403append" && args.Contains("--append-url-params"))
+{
+    // 复刻 2026-12-03 22:34 现场的另一半：清单 URL 带 auth_key，分片是裸相对路径 seg000.ts。
+    // 加了 --append-url-params 后，RE 会把清单的签名贴到分片/KEY 上，而按路径逐条签名的 CDN
+    // 只认「这条路径」的签名 → 403；去掉这个参数后同一批分片 200（本模式下方照常成功）。
+    Console.WriteLine("[WARN ] Response status code does not indicate success: 403 (Forbidden). retryCount: 0");
+    Console.WriteLine("[ERROR] 获取KEY失败，忽略读取.: Response status code does not indicate success: 403 (Forbidden).");
+    Console.WriteLine("Unhandled exception: System.Exception: Download first segment failed!");
+    return 1;
+}
+
+if (mode == "re403")
+{
+    // 复刻 2026-12-03 的真实现场：清单能取到，但 KEY 与分片全被 CDN 按 TLS 指纹拒绝。
+    // RE 走 .NET HttpClient，没有 impersonate 能力，这一层它自己无解 ——
+    // 引擎必须识别出「反爬拒绝」并自动改用 yt-dlp（本假下载器的 yt-dlp 分支照常成功）。
+    Console.WriteLine("[INFO ] 内容匹配: HTTP Live Streaming");
+    Console.WriteLine("[WARN ] Response status code does not indicate success: 403 (Forbidden). retryCount: 3");
+    Console.WriteLine("[ERROR] 获取KEY失败，忽略读取.: Response status code does not indicate success: 403 (Forbidden).");
+    Console.WriteLine("[WARN ] 检测到无法识别的加密方式，自动开启二进制合并");
+    Console.WriteLine("[ERROR] Vid 处理失败");
+    Console.WriteLine("Unhandled exception: System.Exception: Download first segment failed!");
+    return 1;
+}
+
 var name = ValueAfter(args, "--save-name");
 var dir = ValueAfter(args, "--save-dir");
 for (var i = 1; i <= 4; i++)
@@ -172,9 +224,24 @@ if (mode == "nofile")
     Console.WriteLine("[WARN ] something went wrong");
     return 1;
 }
+if (mode == "muxfail")
+{
+    // 复刻 RE 0.6.0 的真实坑：混流失败只打 ERROR : Mux failed，退出码仍是 0，
+    // 目录里可能只剩半成品甚至什么都没有 —— 引擎必须自己判失败。
+    Console.WriteLine("[INFO ] Done");
+    Console.WriteLine("[ERROR] Mux failed");
+    return 0;
+}
 if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
 var outPath = Path.Combine(dir ?? ".", (name ?? "output") + ".mp4");
 File.WriteAllBytes(outPath, new byte[2048]);
+// 模拟“成功但留下 .part”的现场：成功后清理逻辑必须把它删掉
+if (Environment.GetEnvironmentVariable("FAKE_LEAVE_PART") == "1")
+{
+    var part = outPath + ".part";
+    File.WriteAllBytes(part, new byte[100]);
+    File.SetLastWriteTime(part, DateTime.Now.AddSeconds(-5));
+}
 Console.WriteLine("[INFO ] Done");
 return 0;
 

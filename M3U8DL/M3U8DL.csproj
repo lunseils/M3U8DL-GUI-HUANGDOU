@@ -9,6 +9,8 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>M3U8DL</AssemblyName>
     <RootNamespace>M3U8DL</RootNamespace>
+    <!-- 详细日志抬头会写这个版本号：用户报障时先看它，就能确认跑的是不是修过的那一版 -->
+    <Version>1.1.0</Version>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationDefaultFont>Microsoft YaHei UI, 9pt</ApplicationDefaultFont>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>

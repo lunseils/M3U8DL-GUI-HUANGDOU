@@ -1,0 +1,73 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="popup.css">
+  <title>M3U8DL 推送器</title>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span class="mark">▶</span>
+      <span class="name">M3U8DL</span>
+    </div>
+    <div id="status" class="status unknown" title="程序连接状态">
+      <span class="dot"></span><span id="statusText">检测中…</span>
+    </div>
+  </header>
+
+  <!-- 「自动获取」是开关：不点它，插件不往列表里记任何东西（换站自动关闭）。 -->
+  <div class="page-head">
+    <div class="page-title" id="pageTitle">当前标签页</div>
+    <button id="clear" class="mini danger" title="清空这一页的记录（不动脚本面板，也不影响自动获取开关）">清空本页记录</button>
+    <button id="autoGet" class="mini" title="点击后开始抓取当前页面发出的 m3u8">自动获取</button>
+  </div>
+  <div class="page-sub" id="pageSub" hidden></div>
+
+  <main id="list" class="list">
+    <div class="empty">还没有获取链接<br><span>点右上角「自动获取」开始抓这一页</span></div>
+  </main>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <section class="batch" id="scriptBox">
+    <div class="batch-head">
+      <span class="batch-title">脚本</span>
+      <span id="scriptInfo" class="batch-info">正在识别站点…</span>
+      <!-- 脚本选择：默认自动匹配（config/ 里的文件名 ↔ 站名 / 域名），认错时手动换一份 -->
+      <select id="scriptPick" class="site-pick" title="选择用哪份脚本运行这一页">
+        <option value="auto">自动匹配</option>
+      </select>
+    </div>
+
+    <div class="batch-actions">
+      <button id="scriptRun" class="primary small" disabled>运行脚本抓取</button>
+      <button id="panelToggle" class="mini ghost" hidden>显示脚本面板</button>
+    </div>
+
+    <div class="batch-progress" id="scriptProg" hidden>
+      <div class="bar"><i id="barFill"></i></div>
+      <div class="batch-msg">
+        <span id="scriptText"></span>
+        <button id="scriptStop" class="mini danger" hidden>停止</button>
+      </div>
+    </div>
+
+    <p class="batch-hint" id="scriptHint" hidden></p>
+  </section>
+
+  <!-- 只在「推送」这一步出现：抓取是独立动作，程序没开也不该拦着用户抓。 -->
+  <div class="wake-bar" id="wakeBar" hidden>
+    <span id="wakeText">程序未启动</span>
+    <button id="wakeBtn" class="mini">打开主程序并推送</button>
+  </div>
+
+  <footer>
+    <label class="select-all"><input type="checkbox" id="selectAll" checked> 全选</label>
+    <button id="delSel" class="mini" hidden>删除选中</button>
+    <button id="push" class="primary">推送到程序</button>
+  </footer>
+
+  <script src="popup.js"></script>
+</body>
+</html>

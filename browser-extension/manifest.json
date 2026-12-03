@@ -1,0 +1,66 @@
+﻿{
+  "manifest_version": 3,
+  "name": "M3U8DL 推送器",
+  "version": "3.3.3",
+  "description": "脚本驱动：按网站名 / 域名自动匹配 config/ 里的油猴脚本（内置 GM API 兼容层，不需要另装油猴），注入页面并点它的「开始」（脚本面板默认隐藏，进度在弹窗里看），把抓到的 m3u8 洗净去重、按集号推给本机 M3U8 下载器；页面上点「自动获取」后才用 webRequest + 页面 Hook 收录当前页的播放地址。",
+  "permissions": [
+    "webRequest",
+    "storage",
+    "cookies",
+    "tabs",
+    "scripting"
+  ],
+  "host_permissions": [
+    "<all_urls>",
+    "http://127.0.0.1/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["page-hook.js"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_about_blank": true,
+      "world": "MAIN"
+    },
+    {
+      "matches": ["<all_urls>"],
+      "js": ["bridge.js"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_about_blank": true
+    },
+    {
+      "matches": ["<all_urls>"],
+      "js": ["page-agent.js"],
+      "run_at": "document_idle",
+      "all_frames": true,
+      "match_about_blank": true
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["config/*.js", "config/index.json", "gm-shim.js"],
+      "matches": ["<all_urls>"]
+    }
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "M3U8DL 推送器",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}

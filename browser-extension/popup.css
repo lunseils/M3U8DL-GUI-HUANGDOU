@@ -1,0 +1,398 @@
+﻿:root {
+  --bg: #18181b;
+  --surface: #202024;
+  --line: #2c2c31;
+  --text: #e8e8ea;
+  --dim: #9a9aa3;
+  --muted: #6e6e78;
+  --accent: #22d3ee;
+  --ok: #4ade80;
+  --warn: #fbbf24;
+  --danger: #f87171;
+}
+
+* { box-sizing: border-box; }
+
+/* 组件里用了 display:flex，会盖掉 hidden 的默认 display:none */
+[hidden] { display: none !important; }
+
+body {
+  width: 392px;
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 13px/1.5 "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.brand { display: flex; align-items: center; gap: 8px; }
+.mark {
+  display: grid;
+  place-items: center;
+  width: 22px; height: 22px;
+  border-radius: 6px;
+  background: linear-gradient(140deg, #22d3ee, #0ea5b7);
+  color: #06282e;
+  font-size: 10px;
+}
+.name { font-weight: 600; letter-spacing: .3px; }
+
+.status {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 11px; color: var(--dim);
+}
+.status .dot {
+  width: 7px; height: 7px; border-radius: 50%;
+  background: var(--muted);
+}
+.status.online .dot { background: var(--ok); box-shadow: 0 0 0 3px rgba(74, 222, 128, .14); }
+.status.offline .dot { background: var(--danger); }
+.status.unknown .dot { background: var(--warn); }
+
+/* 顶部一行：标题 + 清空 + 自动获取。
+   两个按钮都是「对这一页」的动作，所以并排、同高、常亮 —— 不靠 hover 才知道能点，
+   弹窗里没有第二处入口能补救。 */
+.page-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 14px 6px;
+}
+
+.page-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--dim);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+.page-head button.mini {
+  flex: none;
+  padding: 4px 9px;
+  font-size: 11px;
+  line-height: 16px;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+
+/* 清空：危险动作，红色系压住 —— 显眼但不抢「自动获取」的注意力 */
+#clear {
+  color: var(--danger);
+  border-color: rgba(248, 113, 113, .4);
+  background: rgba(248, 113, 113, .07);
+}
+#clear:hover:not(:disabled) {
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, .7);
+  background: rgba(248, 113, 113, .14);
+}
+
+/* 自动获取：常亮一档（未开也看得见），开着时填实成实心 ——
+   「待点」和「正在抓」是两种状态，不能都靠同一个灰按钮去猜 */
+#autoGet {
+  color: var(--accent);
+  border-color: rgba(34, 211, 238, .45);
+  background: rgba(34, 211, 238, .08);
+}
+#autoGet:hover:not(:disabled) {
+  color: #67e8f9;
+  border-color: rgba(34, 211, 238, .7);
+}
+#autoGet.on {
+  color: #052b31;
+  background: var(--accent);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
+/* 页面副标题：站点、识别到的集数、有没有油猴脚本 —— 一行说清「这页是什么情况」 */
+.page-sub {
+  padding: 0 14px 6px;
+  font-size: 10px;
+  color: var(--muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+.list {
+  max-height: 300px;
+  overflow-y: auto;
+  padding: 2px 8px 8px;
+}
+
+.item {
+  display: flex; gap: 8px;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+.item:hover { background: var(--surface); border-color: var(--line); }
+.item input { margin-top: 3px; accent-color: var(--accent); }
+
+.item .body { min-width: 0; flex: 1; }
+.item .row1 {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 12px; color: var(--text);
+}
+.item .nm { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item .tag {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: rgba(34, 211, 238, .12);
+  color: var(--accent);
+  font-size: 10px;
+}
+.item .tag.mp4 { background: rgba(148, 163, 184, .14); color: #94a3b8; }
+/* 集号：一眼能对上「这是第几集」。来自一键抓取的那条略亮一点，跟页面嗅到的区分开 */
+.item .tag.ep { background: rgba(148, 163, 184, .14); color: var(--muted); font-variant-numeric: tabular-nums; }
+.item .tag.ep.from-batch { background: rgba(34, 211, 238, .18); color: var(--accent); }
+.item .url {
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--muted);
+  word-break: break-all;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.item .flags { margin-top: 4px; display: flex; gap: 8px; font-size: 10px; color: var(--muted); }
+.item .flags .on { color: var(--ok); }
+
+/* 已经推给程序的那条压低存在感：默认不勾，但还看得见、随时能勾回来 */
+.item.is-pushed .nm { color: var(--dim); }
+.item.is-pushed .url { opacity: .55; }
+
+/* 行尾的「×」：常显（每个任务都要能单独删），悬停更明确 */
+.item .del {
+  flex: none;
+  align-self: flex-start;
+  width: 20px; height: 20px;
+  padding: 0;
+  line-height: 18px;
+  font-size: 14px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--muted);
+  opacity: .7;
+  cursor: pointer;
+}
+.item:hover .del { opacity: .9; }
+.item .del:hover { color: var(--danger); border-color: rgba(248, 113, 113, .45); }
+
+.empty {
+  padding: 34px 10px;
+  text-align: center;
+  color: var(--dim);
+  font-size: 12px;
+}
+.empty span { color: var(--muted); font-size: 11px; }
+
+.toast {
+  margin: 0 10px 8px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  font-size: 12px;
+  background: rgba(74, 222, 128, .1);
+  color: var(--ok);
+  border: 1px solid rgba(74, 222, 128, .25);
+}
+.toast.err {
+  background: rgba(248, 113, 113, .1);
+  color: var(--danger);
+  border-color: rgba(248, 113, 113, .28);
+}
+
+footer {
+  display: flex; align-items: center; gap: 10px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
+}
+
+/* 「程序没开」的提示条：只在推送这一步冒出来，抓取过程中不打扰。
+   用琥珀色而不是红色 —— 抓取已经成功了，这不是错误，只是还差最后一下。 */
+.wake-bar {
+  display: flex; align-items: center; gap: 8px;
+  margin: 8px 14px;
+  padding: 8px 10px;
+  border: 1px solid rgba(251, 191, 36, .30);
+  background: rgba(251, 191, 36, .09);
+  border-radius: 8px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text);
+}
+.wake-bar span { flex: 1; min-width: 0; }
+.wake-bar button { flex: none; white-space: nowrap; }
+.wake-bar.busy { opacity: .75; }
+.select-all { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--dim); }
+.select-all input { accent-color: var(--accent); }
+
+button {
+  font: inherit;
+  border: none;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: opacity .12s ease, background .12s ease;
+}
+button:disabled { opacity: .45; cursor: default; }
+
+button.primary {
+  margin-left: auto;
+  padding: 7px 16px;
+  background: var(--accent);
+  color: #052b31;
+  font-weight: 600;
+}
+button.primary:hover:not(:disabled) { background: #38dcf5; }
+
+button.ghost {
+  padding: 5px 12px;
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--dim);
+  font-size: 12px;
+}
+button.ghost:hover { color: var(--text); border-color: var(--muted); }
+
+::-webkit-scrollbar { width: 8px; }
+::-webkit-scrollbar-thumb { background: #34343a; border-radius: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+
+/* ---------------- 批量抓取 ---------------- */
+
+.batch {
+  border-top: 1px solid var(--line);
+  padding: 10px 14px 12px;
+  background: linear-gradient(180deg, rgba(34, 211, 238, .045), transparent 62%);
+}
+
+.batch-head { display: flex; align-items: center; gap: 8px; }
+.batch-title { font-size: 12px; font-weight: 600; }
+.batch-info {
+  flex: 1; min-width: 0;
+  font-size: 11px; color: var(--dim);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.batch-info b { color: var(--accent); font-weight: 600; }
+
+button.mini {
+  flex: none;
+  padding: 3px 8px;
+  font-size: 11px;
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--dim);
+}
+button.mini:hover:not(:disabled) { color: var(--text); border-color: var(--muted); }
+button.mini.danger:hover:not(:disabled) { color: var(--danger); border-color: rgba(248, 113, 113, .5); }
+/* 「重抓这 N 集」：有失败集时唯一的下一步，给点存在感 */
+button.mini.retry { color: var(--accent); border-color: rgba(34, 211, 238, .35); }
+button.mini.retry:hover:not(:disabled) { background: rgba(34, 211, 238, .1); border-color: rgba(34, 211, 238, .6); }
+
+.batch-row { display: flex; align-items: center; gap: 8px; margin-top: 9px; }
+
+.range {
+  display: flex; align-items: center; gap: 4px;
+  font-size: 11px; color: var(--dim);
+}
+.batch input[type="number"] {
+  width: 54px;
+  padding: 3px 6px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--text);
+  font: inherit; font-size: 12px;
+  text-align: center;
+}
+.batch input[type="number"]:focus { outline: none; border-color: rgba(34, 211, 238, .6); }
+
+/* 脚本选择：和右侧信息同一行，宽度按内容，长站名省略 */
+.site-pick {
+  flex: none;
+  max-width: 132px;
+  padding: 3px 4px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--dim);
+  font: inherit; font-size: 11px;
+  cursor: pointer;
+}
+.site-pick:hover:not(:disabled) { color: var(--text); border-color: var(--muted); }
+.site-pick:focus { outline: none; border-color: rgba(34, 211, 238, .6); color: var(--text); }
+/* 手动指定过脚本时点亮：看得出「现在不是自动识别」 */
+.site-pick.forced { color: var(--accent); border-color: rgba(34, 211, 238, .4); }
+
+.conc { display: flex; align-items: center; gap: 4px; font-size: 11px; color: var(--dim); }
+.conc select {
+  padding: 3px 4px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--text);
+  font: inherit; font-size: 12px;
+}
+
+button.primary.small { margin-left: auto; padding: 6px 12px; font-size: 12px; }
+
+/* 两个入口并排：主按钮（按偏好决定是脚本还是插件）+ 另一个降级成透明底 */
+.batch-actions { display: flex; align-items: center; gap: 8px; margin-top: 9px; }
+.batch-actions > button:first-child { margin-left: auto; }
+.batch-actions button.small { margin-left: 0; padding: 6px 12px; font-size: 12px; }
+.batch-actions button.ghost.small {
+  padding: 5px 10px;
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--dim);
+  border-radius: 7px;
+  cursor: pointer;
+}
+.batch-actions button.ghost.small:hover { color: var(--text); border-color: var(--muted); }
+
+.batch-progress { margin-top: 9px; }
+.bar { height: 5px; border-radius: 3px; background: #2a2a30; overflow: hidden; }
+.bar i {
+  display: block; height: 100%; width: 0;
+  background: linear-gradient(90deg, #22d3ee, #4ade80);
+  transition: width .25s ease;
+}
+/* 面板没报总集数时的「在跑」状态：流动条代替百分比，别编一个假的进度 */
+.bar i.indet {
+  width: 38%;
+  transition: none;
+  animation: barSlide 1.15s ease-in-out infinite;
+}
+@keyframes barSlide {
+  0%   { transform: translateX(-110%); }
+  100% { transform: translateX(300%); }
+}
+.batch-msg {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin-top: 6px;
+  font-size: 11px; color: var(--dim);
+}
+.batch-msg .warn { color: var(--warn); }
+.batch-msg .bad { color: var(--danger); }
+
+.batch-hint {
+  margin: 8px 0 0;
+  font-size: 11px; line-height: 1.6;
+  color: var(--warn);
+}
+
+/* 批量跑起来时把列表压矮，进度和列表都看得见 */
+body.batching .list { max-height: 170px; }
