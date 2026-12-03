@@ -146,7 +146,7 @@ internal sealed class BridgeServer : IDisposable
                 {
                     _detail($"拒绝来源不是扩展的请求：Origin={origin}");
                     // 不排空就直接 close，客户端还在写 body，收到的是连接重置而不是 403
-                    await DrainAsync(stream, contentLength, io).ConfigureAwait(false);
+                    await DrainAsync(stream, contentLength, leftover.Length, io).ConfigureAwait(false);
                     await WriteAsync(stream, 403, """{"ok":false,"error":"origin not allowed"}""", null, io);
                     return;
                 }
@@ -206,7 +206,7 @@ internal sealed class BridgeServer : IDisposable
                     return;
                 }
 
-                await DrainAsync(stream, contentLength, io).ConfigureAwait(false);
+                await DrainAsync(stream, contentLength, leftover.Length, io).ConfigureAwait(false);
                 await WriteAsync(stream, 404, """{"ok":false,"error":"not found"}""", allowOrigin, io);
             }
             catch (OperationCanceledException)
@@ -220,12 +220,17 @@ internal sealed class BridgeServer : IDisposable
         }
     }
 
-    /// <summary>把请求体读掉丢弃。拒绝请求前必须做：否则客户端写一半时连接被关，看到的是 RST 而不是我们的状态码。</summary>
-    static async Task DrainAsync(NetworkStream stream, int len, CancellationToken ct)
+    /// <summary>
+    /// 把请求体读掉丢弃。拒绝请求前必须做：否则客户端写一半时连接被关，看到的是 RST 而不是我们的状态码。
+    /// <paramref name="alreadyRead"/> 是读头时顺带读进来的 body 字节数 —— 这段已经在内存里了，
+    /// 若仍按 contentLength 全额去 socket 上等，会一直等到超时（客户端body早发完了）。
+    /// </summary>
+    static async Task DrainAsync(NetworkStream stream, int len, int alreadyRead, CancellationToken ct)
     {
         if (len <= 0) return;
         var buf = new byte[8192];
-        var left = Math.Min(len, MaxBody);
+        var left = Math.Min(len, MaxBody) - Math.Min(Math.Max(alreadyRead, 0), len);
+        if (left <= 0) return;
         try
         {
             while (left > 0)

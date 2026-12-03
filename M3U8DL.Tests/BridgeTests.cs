@@ -121,18 +121,20 @@ internal static class BridgeTests
         Check("未知路径返回 404", miss.Status == HttpStatusCode.NotFound, miss.Status.ToString());
 
         // 超大包：服务端读完头就判 413 并断开，客户端此时可能还在写 body，
-        // 拿到「连接被重置」也算正确拒绝 —— 关键是别把 300KB 收进来再处理。
+        // 拿到「连接被重置」也算正确拒绝 —— 关键是别把 1MB+ 收进来再处理。
+        // 注意上限是 BridgeServer.MaxBody = 1MB（为了容纳 100+ 集的三段式任务行，
+        // 每行可带几十个请求头），所以「超大」必须超过 1MB；300KB 现在属于合法请求。
         var bigRejected = false;
         try
         {
-            var big = Post(actual, "/tasks", new string('x', 300 * 1024), "text/plain", "chrome-extension://abcdefghijklmnop");
+            var big = Post(actual, "/tasks", new string('x', 1200 * 1024), "text/plain",
+                           "chrome-extension://abcdefghijklmnop");
             bigRejected = big.Status == HttpStatusCode.RequestEntityTooLarge;
         }
-        catch (HttpRequestException)
-        {
-            bigRejected = true;
-        }
-        Check("超大请求体被拒绝", bigRejected);
+        catch (HttpRequestException) { bigRejected = true; }
+        catch (IOException) { bigRejected = true; }
+        catch (TaskCanceledException) { bigRejected = true; }   // 服务端直接断开连接
+        Check("超大请求体被拒绝（>1MB）", bigRejected);
 
         server.Stop();
         Check("Stop 之后端口释放", server.Port == 0, server.Port.ToString());

@@ -990,11 +990,14 @@ internal static class Tests
                   optsGroup.Top == perfGroupBox.Top && optsGroup.Right <= perfGroupBox.Left,
                   $"{optsGroup?.Bounds} / {perfGroupBox?.Bounds}");
 
-            // 左栏被剧集队列独占：seriesGrid 必须落在窗口左半边
+            // 左栏被剧集队列独占：seriesGrid 必须落在窗口左半边。
+            // 注意用「窗口内相对坐标」而不是屏幕绝对坐标：窗口在屏幕上的位置随显示器 / 居中策略变化，
+            // 拿 RectangleToScreen().Left 去比 ClientSize.Width / 2 只在窗口贴着 (0,0) 时才成立。
             var seriesNow = (DataGridView)GetField(f, "seriesGrid")!;
+            var seriesInForm = f.PointToClient(seriesNow.PointToScreen(Point.Empty));
             Check("剧集队列占据左栏",
-                  seriesNow.RectangleToScreen(seriesNow.Bounds).Left < f.ClientSize.Width / 2,
-                  seriesNow.RectangleToScreen(seriesNow.Bounds).ToString());
+                  seriesInForm.X < f.ClientSize.Width / 2,
+                  $"在窗内 {seriesInForm}，窗口 {f.ClientSize}");
 
             // ---- 浮层里两组卡片是绝对定位的固定尺寸，拉高窗口不能变（否则会撑破内容区）----
             float sc = f.DeviceDpi / 96f;
@@ -1074,17 +1077,22 @@ internal static class Tests
             // 回归：「打开目录」原本是 96×32 的实心 Accent 孤块，比旁边 AutoSize 的
             // Ghost 按钮大一圈，还挡在主按钮该在的位置；「开始下载」则孤立地压左栏底部。
             var startBtn = (Button)GetField(f, "btnStart")!;
-            var bar = startBtn.Parent?.Parent; // btnStart → startHost → toolBar
+            // btnStart 现在嵌在 runRow（3 列：引擎开关 / 标签 / 按钮）里，比原来多一层：
+            //   btnStart → runRow → startHost → toolBar
+            // 仍然写「逐层找父控件」而不是硬编码层数，避免再包一层就全线失效。
+            var startHost = startBtn.Parent?.Parent;          // runRow → startHost
+            var bar = startHost?.Parent;                      // startHost → toolBar
             Check("开始下载按钮已移入工具栏", bar is not null && bar.Height == 44,
-                  $"{startBtn.Parent?.GetType().Name} h={bar?.Height}");
+                  $"{startHost?.Parent?.GetType().Name} h={bar?.Height}");
             if (bar is not null)
             {
                 var flow = bar.Controls.Cast<Control>().OfType<FlowLayoutPanel>().FirstOrDefault();
                 var acts = flow is null ? new List<Button>() : flow.Controls.Cast<Button>().ToList();
-                Check("工具栏动作按钮共 7 个", acts.Count == 7, acts.Count.ToString());
-                Check("按钮顺序：粘贴/复制/重试/删除/定位文件/打开目录/清空",
+                // 8 个：「清除缓存」上一轮从左栏设置区搬到了「清空全部任务」后面
+                Check("工具栏动作按钮共 8 个", acts.Count == 8, acts.Count.ToString());
+                Check("按钮顺序：粘贴/复制/重试/删除/定位/打开目录/清空/清除缓存",
                       string.Join("/", acts.Select(b => b.Text)) ==
-                      "粘贴/复制选中/重试失败/删除选中/定位文件/打开目录/清空全部任务",
+                      "粘贴/复制选中/重试失败/删除选中/定位文件/打开目录/清空全部任务/清除缓存",
                       string.Join("/", acts.Select(b => b.Text)));
                 // 需求：粘贴按钮必须排在「复制选中」之前
                 if (acts.Count >= 2)
@@ -1095,13 +1103,13 @@ internal static class Tests
                 // 宽度改成按文字实测（ButtonBase.PreferredSize 有 75px 假下限，会把「粘贴」这种
                 // 短按钮撑得和长按钮一样宽）。所以只锁「高度一致」+「都容得下自己的文字」。
                 var heights = acts.Select(b => b.Height).Distinct().ToList();
-                Check("七个动作按钮高度一致", heights.Count == 1, string.Join(",", heights));
+                Check("八个动作按钮高度一致", heights.Count == 1, string.Join(",", heights));
                 var tooNarrow = acts
                     .Where(b => b.Width < TextRenderer.MeasureText(b.Text, b.Font).Width + (int)(8 * sc))
                     .Select(b => $"{b.Text}:{b.Width}")
                     .ToList();
-                Check("七个动作按钮都容得下自己的文字", tooNarrow.Count == 0, string.Join(",", tooNarrow));
-                if (acts.Count == 7)
+                Check("八个动作按钮都容得下自己的文字", tooNarrow.Count == 0, string.Join(",", tooNarrow));
+                if (acts.Count == 8)
                 {
                     Check("「打开目录」不再比前面按钮大",
                           acts[4].Height == acts[3].Height &&
@@ -1120,8 +1128,13 @@ internal static class Tests
                     Check("「清空全部任务」保留危险色",
                           clearAct.ForeColor == Theme.Danger, clearAct.ForeColor.ToString());
                     Check("「清空全部任务」与前一个按钮拉开间距",
-                          clearAct.Left - acts[4].Right >= normalGap * 2,
-                          $"{clearAct.Left - acts[4].Right}px (普通间距 {normalGap}px)");
+                          clearAct.Left - acts[5].Right >= normalGap * 2,
+                          $"{clearAct.Left - acts[5].Right}px (普通间距 {normalGap}px)");
+                    // 「清除缓存」紧跟在「清空全部任务」后面，同属清理组（不是浏览组）
+                    var purgeAct = acts[7];
+                    Check("「清除缓存」紧跟在「清空全部任务」之后",
+                          purgeAct.Text == "清除缓存" && purgeAct.ForeColor == Theme.Danger,
+                          $"{purgeAct.Text}/{purgeAct.ForeColor}");
                 }
 
                 var centers = acts
@@ -1134,7 +1147,7 @@ internal static class Tests
                 flow!.PerformLayout();
                 // 用实测宽度求和，不用 PreferredSize：后者带 75px 下限，会把「粘贴」算成 75 宽
                 var need = flow.Controls.Cast<Control>().Sum(c => c.Width + c.Margin.Horizontal)
-                           + startBtn.Parent!.Width;
+                           + (startHost?.Width ?? 0);
                 // runner 的虚拟屏幕可能小于设计宽度（GitHub 托管机为 1024×768），主窗口会被系统
                 // 压窄，此时逐像素比较没有意义。先按「实际宽度 + 与最小宽度的差量」还原设计可宽，
                 // 守住设计约束；再在实际够宽时校验真实布局。最小窗口这轮从 1120 提到 1200。
@@ -1143,13 +1156,13 @@ internal static class Tests
                       need <= designBar, $"need={need} 设计可宽={designBar}");
                 if (bar.Width >= need)
                     Check("按钮流未侵入主按钮区域",
-                          flow.Right <= startBtn.Parent.Left,
-                          $"flowRight={flow.Right} startLeft={startBtn.Parent.Left} toolBar={bar.Width}");
+                          flow.Right <= (startHost?.Left ?? 0),
+                          $"flowRight={flow.Right} startLeft={startHost?.Left} toolBar={bar.Width}");
                 else
                     Console.WriteLine($"  ⏭ 跳过「按钮流未侵入主按钮区域」：工具栏 {bar.Width}px < 所需 {need}px" +
-                                      $"（屏幕 {Screen.PrimaryScreen!.Bounds.Width}px，窗口压不到 1280）");
+                                      $"（屏幕 {Screen.PrimaryScreen!.Bounds.Width}px，窗口压不到 1200）");
 
-                var host = startBtn.Parent!;
+                var host = startHost!;
                 Check("开始下载贴在宿主面板右侧且不越界",
                       startBtn.Right <= host.ClientSize.Width && host.Right == bar.ClientSize.Width,
                       $"btn={startBtn.Bounds} host={host.Bounds} hostClient={host.ClientSize} bar={bar.ClientSize}");
@@ -1586,7 +1599,9 @@ internal static class Tests
                     else
                     {
                         Check("粘贴 1 条任务", pasted == 1, pasted.ToString());
-                        Check("跳过注释与坏行", Log(f).Contains("缺少 | 分隔符"), Tail(Log(f)));
+                        // 任务行格式已改为三段式 name#url#完整请求，拒绝提示也随之变成
+                        // 「缺少分隔符（应为 name#url#完整请求）」
+                        Check("跳过注释与坏行", Log(f).Contains("缺少分隔符"), Tail(Log(f)));
                         var h = Queue(f)[0].Headers;
                         Check("请求头映射正确",
                               h.Contains("Referer: REF") && h.Contains("User-Agent: UA") &&
@@ -1598,7 +1613,12 @@ internal static class Tests
 
                         Copy(f);
                         if (TryClipboardGet(out var text))
-                            Check("复制回原始格式", text.Trim() == "剧集X|http://x/x.m3u8|REF|UA|CK|OR|CD", text);
+                            // 复制输出的是三段式任务行（与插件推送同一套格式）：名字#地址#完整请求，
+                            // 请求头之间用字面量 \n 连接。七段竖线是旧格式，读回来已经自动归一了。
+                            Check("复制回三段式任务行",
+                                  text.Trim() ==
+                                  @"剧集X#http://x/x.m3u8#Referer: REF\nUser-Agent: UA\nCookie: CK\nOrigin: OR\nx-cdn-auth: CD",
+                                  text);
                         else
                             Console.WriteLine("  ⚠ 复制后读不回剪贴板，本轮跳过复制格式断言");
                     }
