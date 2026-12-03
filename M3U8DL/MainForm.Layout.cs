@@ -147,7 +147,7 @@ internal sealed partial class MainForm : Form
         var toggleRowH = (int)Math.Round(34 * dpi);
         var perfRowH = (int)Math.Round(30 * dpi);
 
-        // ① 下载选项（6 个高频开关）：固定行高 + 行间 1px 分隔线 = 系统设置式的条目列表。
+        // ① 下载选项（5 个高频开关）：固定行高 + 行间 1px 分隔线 = 系统设置式的条目列表。
         optsGroup.Dock = DockStyle.Fill;
         optsGroup.Margin = new Padding(0, 0, 0, 10);
         optsGroup.Padding = new Padding(12, 6, 12, 8);
@@ -156,12 +156,12 @@ internal sealed partial class MainForm : Form
         var toggleHost = new TableLayoutPanel
         {
             Dock = DockStyle.Top,
-            ColumnCount = 2, RowCount = 11,
+            ColumnCount = 2, RowCount = 9,
             BackColor = Theme.Surface, Margin = Padding.Empty, Padding = Padding.Empty,
         };
         toggleHost.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, (int)Math.Round(48 * dpi)));
         toggleHost.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-        for (var r = 0; r < 11; r++)
+        for (var r = 0; r < 9; r++)
         {
             if (r % 2 == 1)
             {
@@ -175,12 +175,11 @@ internal sealed partial class MainForm : Form
         AddToggle(toggleHost, "useYtDlp", "使用 yt-dlp 引擎", true, 0);
         AddToggle(toggleHost, "skipExisting", "跳过已下载成品", true, 2);
         AddToggle(toggleHost, "concurrentDownload", "并发下载音视频", true, 4);
-        AddToggle(toggleHost, "noSystemProxy", "不使用系统代理", true, 6);
-        AddToggle(toggleHost, "onlyParseM3u8", "仅解析不下载", false, 8);
+        AddToggle(toggleHost, "onlyParseM3u8", "仅解析不下载", false, 6);
         // 批次结束后自动把「失败」任务重置并按轮数重跑；轮数就在下方「② 性能设置」最后一格（0 = 关闭）
-        AddToggle(toggleHost, "autoRetryFailed", "失败自动重试", true, 10);
+        AddToggle(toggleHost, "autoRetryFailed", "失败自动重试", true, 8);
         // Dock=Top 的控件高度不会自己收缩到内容高度，显式给出行高之和，卡片高度才能算准
-        toggleHost.Height = 6 * toggleRowH + 5;
+        toggleHost.Height = 5 * toggleRowH + 4;
         optsGroup.Controls.Add(toggleHost);
         // 卡片高度 = 标题占位（DisplayRectangle.Top，由字体高度决定）+ 内容高度 + 底部内边距
         optsGroup.Height = optsGroup.DisplayRectangle.Top + toggleHost.Height + optsGroup.Padding.Bottom;

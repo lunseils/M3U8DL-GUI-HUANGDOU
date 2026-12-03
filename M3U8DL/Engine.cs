@@ -375,7 +375,8 @@ internal sealed class Engine
                 cmd.Add("--add-header");
                 cmd.Add(h);
             }
-        if (o.NoSystemProxy) cmd.AddRange(["--proxy", ""]);
+        // 代理不由本程序实现：不传 --proxy，yt-dlp 只认 http_proxy/https_proxy 环境变量，
+        // 用户自行用 Clash 系统代理或旁路由即可
         if (o.NoMerge) cmd.Add("--keep-video");
         cmd.Add("--rm-cache-dir");
         return cmd;
@@ -889,8 +890,8 @@ internal sealed class Engine
             else
                 AddFlag("--no-log");
         }
-        AddBool("--use-system-proxy", !o.NoSystemProxy);
-
+        // 代理不由本程序实现：不下发 --use-system-proxy / --custom-proxy，
+        // RE 按自身默认（true）跟随系统代理，用户开 Clash 或走旁路由即可生效
         if (o.OnlyParseM3u8)
         {
             AddFlag("--skip-download");

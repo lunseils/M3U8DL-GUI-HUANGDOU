@@ -21,7 +21,7 @@ if (args.Contains("--help"))
     foreach (var f in new[]
     {
         "--save-name", "--save-dir", "--mux-import", "--no-date-info", "--no-log",
-        "--no-log-file", "--use-system-proxy", "--skip-download", "--del-after-done",
+        "--no-log-file", "--skip-download", "--del-after-done",
         "--live-real-time-merge", "--live-pipe-mux", "--skip-merge", "--binary-merge",
         "--concurrent-download", "--append-url-params", "--check-segments-count",
         "--thread-count", "--download-retry-count", "--http-request-timeout", "--max-speed",

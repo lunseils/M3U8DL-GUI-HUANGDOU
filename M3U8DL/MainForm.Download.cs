@@ -16,7 +16,6 @@ internal sealed partial class MainForm : Form
         MuxFile = txtMux.Text.Trim(),
         DelAfterMerge = C("delAfterMerge"),
         NoDateInName = C("noDateInName"),
-        NoSystemProxy = C("noSystemProxy"),
         OnlyParseM3u8 = C("onlyParseM3u8"),
         MuxWhileDownload = C("muxWhileDownload"),
         NoMerge = C("noMerge"),

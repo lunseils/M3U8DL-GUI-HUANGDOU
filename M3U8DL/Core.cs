@@ -30,7 +30,6 @@ internal sealed record Opt
     public string MuxFile { get; init; } = "";
     public bool DelAfterMerge { get; init; }
     public bool NoDateInName { get; init; }
-    public bool NoSystemProxy { get; init; }
     public bool OnlyParseM3u8 { get; init; }
     public bool MuxWhileDownload { get; init; }
     public bool NoMerge { get; init; }

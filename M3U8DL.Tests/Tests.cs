@@ -321,7 +321,6 @@ internal static class Tests
             RetryCount = 3,
             Timeout = 100,
             LimitSpeed = 500,
-            NoSystemProxy = true,
             NoMerge = true,
         };
         var findM = typeof(Engine).GetMethod("FindOnPath", BindingFlags.Static | BindingFlags.NonPublic);
@@ -337,7 +336,9 @@ internal static class Tests
         Check("yt-dlp 含超时", cmd.Contains("--socket-timeout") && cmd.Contains("100"));
         Check("yt-dlp 含限速", cmd.Contains("--limit-rate") && cmd.Contains("500K"));
         Check("yt-dlp 含请求头", cmd.Contains("--add-header"));
-        Check("yt-dlp 含禁代理", cmd.Contains("--proxy"));
+        // 代理不由本程序实现（用户自行用 Clash / 旁路由），命令里不应出现任何代理参数
+        Check("yt-dlp 不带代理参数",
+              !cmd.Any(a => a.Contains("proxy", StringComparison.OrdinalIgnoreCase)));
         Check("yt-dlp 含 --keep-video", cmd.Contains("--keep-video"));
         Check("yt-dlp 参数顺序正确（URL 在模板前）",
               cmd.IndexOf("http://x/a.m3u8") < cmd.IndexOf("-o"));
@@ -730,12 +731,20 @@ internal static class Tests
             // ---- 需求：开关行距紧凑（此前 Percent 行会把 6 行均分到整张卡片，窗口一高就散开）----
             float sc = f.DeviceDpi / 96f;
             var toggleHost = optsGroup?.Controls.Cast<Control>().OfType<TableLayoutPanel>().FirstOrDefault();
-            Check("下载选项用表格承载 6 个开关", toggleHost is not null,
-                  optsGroup?.Controls.Count.ToString() ?? "(null)");
+            var toggleCount = toggleHost?.Controls.OfType<ToggleSwitch>().Count() ?? 0;
+            Check("下载选项用表格承载 5 个开关", toggleHost is not null && toggleCount == 5,
+                  $"toggles={toggleCount}");
+            // 代理能力已整体移除：界面上不允许再残留任何与之相关的开关/文字
+            var proxyGhosts = AllControls(f)
+                .Where(c => c.Text.Contains("代理", StringComparison.Ordinal))
+                .Select(c => $"{c.GetType().Name}:{c.Text}")
+                .ToList();
+            Check("界面不再出现「不使用系统代理」等代理选项", proxyGhosts.Count == 0,
+                  string.Join(" | ", proxyGhosts));
             if (toggleHost is not null && optsGroup is not null)
             {
                 var rowHeights = toggleHost.GetRowHeights().Where(x => x > 1).Distinct().ToArray();
-                Check("6 个开关行高一致且紧凑（34 逻辑像素 ± 4）",
+                Check("5 个开关行高一致且紧凑（34 逻辑像素 ± 4）",
                       rowHeights.Length == 1 && Math.Abs(rowHeights[0] - 34 * sc) <= 4 * sc,
                       string.Join(",", rowHeights));
                 var expected = optsGroup.DisplayRectangle.Top + toggleHost.Height + optsGroup.Padding.Bottom;
