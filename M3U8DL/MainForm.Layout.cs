@@ -41,7 +41,7 @@ internal sealed partial class MainForm : Form
     readonly BadgeLabel badgeRight = new() { Pill = true, Diameter = 22 };
     readonly Panel emptyGridState = MakeEmptyState("还没有任务", "点工具栏「粘贴」，或把 .txt / .m3u8 拖进队列");
     // 「① 添加任务」卡片已整体取消（需求变更）：粘贴进右侧工具栏，选文件/手动输入进队列右键菜单。
-    readonly CardGroupBox optsGroup = new() { Text = "① 下载选项" };
+    readonly CardGroupBox optsGroup = new() { Text = "下载选项" };
 
     // ============================================================
     // 界面搭建

@@ -614,7 +614,8 @@ internal static class Tests
             Application.DoEvents();
             ForceDesignSize(f);
 
-            // ---- 设置浮层：按作用域分三组（通用 / RE 引擎 / yt-dlp 引擎）----
+            // ---- 设置浮层：五组（通用 / 下载选项 / 性能设置 / RE 引擎 / yt-dlp 引擎）----
+            // 下载选项与性能设置原本在左栏，现在整体并入浮层并排摆一行；左栏只剩剧集队列。
             // 浮层平时隐藏，Visible=false 会让所有子控件也读成不可见，所以先打开再校验。
             Call(f, "OpenSettings");
             Application.DoEvents();
@@ -624,21 +625,27 @@ internal static class Tests
                   optGroup?.Text ?? "(null)");
 
             var root = optGroup?.Parent;
-            var groups = root?.Controls.OfType<GroupBox>().OrderBy(g => g.Top).ToList() ?? [];
-            Check("设置浮层恰好三个分组", groups.Count == 3,
+            // 下载选项与性能设置并排（Top 相同），只按 Top 排会拿到不确定的次序，必须再按 Left 兜底
+            var groups = root?.Controls.OfType<GroupBox>()
+                              .OrderBy(g => g.Top).ThenBy(g => g.Left).ToList() ?? [];
+            Check("设置浮层恰好五个分组", groups.Count == 5,
                   string.Join(" | ", groups.Select(g => g.Text)));
-            Check("分组顺序为 通用 → RE → yt-dlp",
-                  groups.Count == 3 &&
+            Check("分组顺序为 通用 → 下载选项 → 性能设置 → RE → yt-dlp",
+                  groups.Count == 5 &&
                   groups[0].Text == "通用设置" &&
-                  groups[1].Text.StartsWith("RE 引擎设置") &&
-                  groups[2].Text == "yt-dlp 引擎设置",
+                  groups[1].Text == "下载选项" &&
+                  groups[2].Text == "性能设置" &&
+                  groups[3].Text.StartsWith("RE 引擎设置") &&
+                  groups[4].Text == "yt-dlp 引擎设置",
                   string.Join(" | ", groups.Select(g => g.Text)));
 
-            if (groups.Count == 3)
+            if (groups.Count == 5)
             {
                 var gGeneral = groups[0];
-                var gRe = groups[1];
-                var gYt = groups[2];
+                var gOpts = groups[1];
+                var gPerf = groups[2];
+                var gRe = groups[3];
+                var gYt = groups[4];
                 var txtWork = (TextBox)GetField(f, "txtWorkDir");
                 var txtExeNow = (TextBox)GetField(f, "txtExe");
                 var txtMuxBox = (TextBox)GetField(f, "txtMux");
@@ -658,6 +665,25 @@ internal static class Tests
                       !ChkText(gGeneral).Contains("分片并发") &&
                       !ChkText(gGeneral).Contains("边下边看"),
                       ChkText(gGeneral));
+
+                // 下载选项：原左栏 5 个开关去掉「使用 yt-dlp」，剩 4 个；引擎开关已在工具栏
+                Check("下载选项含 4 个开关",
+                      AllControls(gOpts).OfType<CheckBox>().Count() == 4, ChkText(gOpts));
+                Check("下载选项不再含 yt-dlp 引擎开关",
+                      !ChkText(gOpts).Contains("yt-dlp"), ChkText(gOpts));
+                Check("下载选项四类开关齐全",
+                      ChkText(gOpts).Contains("跳过已下载成品") &&
+                      ChkText(gOpts).Contains("并发下载音视频") &&
+                      ChkText(gOpts).Contains("仅解析不下载") &&
+                      ChkText(gOpts).Contains("失败自动重试"),
+                      ChkText(gOpts));
+
+                // 性能设置：6 行数值框（同时下载数 / 线程 / 重试 / 超时 / 限速 / 自动重试轮数）
+                Check("性能设置含 6 个数值框",
+                      AllControls(gPerf).OfType<NumericUpDown>().Count() == 6,
+                      AllControls(gPerf).OfType<NumericUpDown>().Count().ToString());
+                Check("性能设置与下载选项并排（同一行）", gOpts.Top == gPerf.Top,
+                      $"{gOpts.Top} vs {gPerf.Top}");
 
                 // RE：混流文件 + 7 个只在 RE 路径生效的开关
                 Check("RE 引擎设置含混流文件路径",
@@ -683,14 +709,20 @@ internal static class Tests
                       cmbFinger.Items[2]!.ToString()!.Contains("关闭"),
                       string.Join(" | ", cmbFinger.Items.Cast<object>()));
 
-                // 分组之间不许叠压，最后一组必须落在内容区内（否则最后一行被裁掉）
-                for (var i = 1; i < groups.Count; i++)
-                    Check($"分组「{groups[i].Text}」与上一组不重叠",
-                          groups[i].Top >= groups[i - 1].Bottom,
-                          $"{groups[i - 1].Bottom} -> {groups[i].Top}");
-                Check("最后一个分组未越出内容区",
-                      groups[^1].Top + groups[^1].Height <= root!.Height,
-                      $"bottom={groups[^1].Top + groups[^1].Height} host={root.Height}");
+                // 分组之间不许叠压，最后一组必须落在内容区内（否则最后一行被裁掉）。
+                // 下载选项与性能设置是并排的（Top 相同），逐对比 Bottom 会误判成重叠，
+                // 所以按「排」比较：同一排只取最小 Top，跟上一排的最大 Bottom 比。
+                var rowsOfGroups = groups.GroupBy(g => g.Top).OrderBy(r => r.Key).ToList();
+                for (var i = 1; i < rowsOfGroups.Count; i++)
+                {
+                    var prevBottom = rowsOfGroups[i - 1].Max(g => g.Bottom);
+                    var curTop = rowsOfGroups[i].Min(g => g.Top);
+                    Check($"第 {i + 1} 排分组与上一排不重叠", curTop >= prevBottom,
+                          $"{prevBottom} -> {curTop}");
+                }
+                Check("最后一排分组未越出内容区",
+                      rowsOfGroups[^1].Max(g => g.Bottom) <= root!.Height,
+                      $"bottom={rowsOfGroups[^1].Max(g => g.Bottom)} host={root.Height}");
 
                 // 每个控件都要完整落在所属分组可视范围内
                 foreach (var g in groups)
@@ -786,7 +818,7 @@ internal static class Tests
             var nudAuto = (NumericUpDown)GetField(f, "nudAutoRetry");
             var perfGroup = nudAuto.Parent?.Parent as GroupBox;
             Check("自动重试轮数框位于性能设置分组内",
-                  perfGroup is not null && perfGroup.Text == "② 性能设置", perfGroup?.Text ?? "(null)");
+                  perfGroup is not null && perfGroup.Text == "性能设置", perfGroup?.Text ?? "(null)");
             if (perfGroup is not null)
             {
                 var area = perfGroup.RectangleToScreen(perfGroup.DisplayRectangle);
@@ -942,31 +974,32 @@ internal static class Tests
                   !staleFields.Contains("dropZone") && !staleFields.Contains("manualInput"),
                   string.Join(",", staleFields.Where(n => n is "dropZone" or "manualInput")));
 
-            // ---- 左栏：下载选项占原添加任务的位置，性能设置接在它下面 ----
+            // ---- 左栏：只剩剧集队列；下载选项与性能设置已整体并入设置浮层 ----
             var optsGroup = GetField(f, "optsGroup") as GroupBox;
             var perfGroupBox = GetField(f, "perfGroup") as GroupBox;
-            Check("左栏①号卡片是下载选项", optsGroup?.Text == "① 下载选项", optsGroup?.Text ?? "(null)");
-            Check("下载选项卡片在左栏顶部",
-                  optsGroup is not null && optsGroup.Parent is not null &&
-                  optsGroup.RectangleToScreen(optsGroup.Bounds).Top < f.ClientSize.Height / 2,
-                  optsGroup is null ? "(null)" : optsGroup.RectangleToScreen(optsGroup.Bounds).ToString());
-            Check("性能设置卡片紧跟在下载选项下方",
-                  optsGroup is not null && perfGroupBox is not null &&
-                  perfGroupBox.RectangleToScreen(perfGroupBox.Bounds).Top >=
-                  optsGroup.RectangleToScreen(optsGroup.Bounds).Bottom,
-                  $"{optsGroup?.RectangleToScreen(optsGroup.Bounds)} / {perfGroupBox?.RectangleToScreen(perfGroupBox.Bounds)}");
-            Check("性能设置已从设置浮层移出（不在 compatHost 里）",
-                  perfGroupBox?.Parent?.GetType().Name == "TableLayoutPanel",
+            var compatNow = (Control)GetField(f, "compatHost")!;
+            Check("下载选项已并入设置浮层", optsGroup?.Parent == compatNow,
+                  optsGroup?.Parent?.GetType().Name ?? "(null)");
+            Check("性能设置已并入设置浮层", perfGroupBox?.Parent == compatNow,
                   perfGroupBox?.Parent?.GetType().Name ?? "(null)");
-            Check("性能设置标题带小圆标序号②", perfGroupBox?.Text == "② 性能设置",
+            Check("下载选项标题不再带序号", optsGroup?.Text == "下载选项", optsGroup?.Text ?? "(null)");
+            Check("性能设置标题不再带序号", perfGroupBox?.Text == "性能设置",
                   perfGroupBox?.Text ?? "(null)");
+            Check("下载选项与性能设置在浮层里并排",
+                  optsGroup is not null && perfGroupBox is not null &&
+                  optsGroup.Top == perfGroupBox.Top && optsGroup.Right <= perfGroupBox.Left,
+                  $"{optsGroup?.Bounds} / {perfGroupBox?.Bounds}");
 
-            // ---- 需求：开关行距紧凑（此前 Percent 行会把 6 行均分到整张卡片，窗口一高就散开）----
+            // 左栏被剧集队列独占：seriesGrid 必须落在窗口左半边
+            var seriesNow = (DataGridView)GetField(f, "seriesGrid")!;
+            Check("剧集队列占据左栏",
+                  seriesNow.RectangleToScreen(seriesNow.Bounds).Left < f.ClientSize.Width / 2,
+                  seriesNow.RectangleToScreen(seriesNow.Bounds).ToString());
+
+            // ---- 浮层里两组卡片是绝对定位的固定尺寸，拉高窗口不能变（否则会撑破内容区）----
             float sc = f.DeviceDpi / 96f;
-            var toggleHost = optsGroup?.Controls.Cast<Control>().OfType<TableLayoutPanel>().FirstOrDefault();
-            var toggleCount = toggleHost?.Controls.OfType<ToggleSwitch>().Count() ?? 0;
-            Check("下载选项用表格承载 5 个开关", toggleHost is not null && toggleCount == 5,
-                  $"toggles={toggleCount}");
+            var optChecks = optsGroup is null ? 0 : AllControls(optsGroup).OfType<CheckBox>().Count();
+            Check("下载选项用 4 个复选框承载 4 个开关", optChecks == 4, optChecks.ToString());
             // 代理能力已整体移除：界面上不允许再残留任何与之相关的开关/文字
             var proxyGhosts = AllControls(f)
                 .Where(c => c.Text.Contains("代理", StringComparison.Ordinal))
@@ -974,27 +1007,22 @@ internal static class Tests
                 .ToList();
             Check("界面不再出现「不使用系统代理」等代理选项", proxyGhosts.Count == 0,
                   string.Join(" | ", proxyGhosts));
-            if (toggleHost is not null && optsGroup is not null)
+            if (optsGroup is not null && perfGroupBox is not null)
             {
-                var rowHeights = toggleHost.GetRowHeights().Where(x => x > 1).Distinct().ToArray();
-                Check("5 个开关行高一致且紧凑（34 逻辑像素 ± 4）",
-                      rowHeights.Length == 1 && Math.Abs(rowHeights[0] - 34 * sc) <= 4 * sc,
-                      string.Join(",", rowHeights));
-                var expected = optsGroup.DisplayRectangle.Top + toggleHost.Height + optsGroup.Padding.Bottom;
-                Check("下载选项卡片高度贴合内容（底部无多余空白）",
-                      Math.Abs(optsGroup.Height - expected) <= 2,
-                      $"h={optsGroup.Height} expected={expected}");
-                // 拉高 240px：卡片高度必须纹丝不动，否则就是行高又被 Percent 抻开了
                 var beforeOpts = optsGroup.Height;
-                var beforePerf = perfGroupBox?.Height ?? 0;
+                var beforePerf = perfGroupBox.Height;
+                // 拉高 240px：卡片高度必须纹丝不动
                 f.Height += 240;
                 Application.DoEvents();
                 Check("拉高窗口后下载选项卡片高度不变", optsGroup.Height == beforeOpts,
                       $"{beforeOpts} → {optsGroup.Height}");
-                Check("拉高窗口后性能设置卡片高度不变", perfGroupBox?.Height == beforePerf,
-                      $"{beforePerf} → {perfGroupBox?.Height}");
+                Check("拉高窗口后性能设置卡片高度不变", perfGroupBox.Height == beforePerf,
+                      $"{beforePerf} → {perfGroupBox.Height}");
                 f.Height -= 240;
                 Application.DoEvents();
+                // 两组在浮层里互不叠压
+                Check("下载选项与性能设置不重叠", optsGroup.Right <= perfGroupBox.Left,
+                      $"{optsGroup.Right} / {perfGroupBox.Left}");
             }
 
             // ---- 需求：性能设置 6 行标签与输入框严格对齐 ----
@@ -1064,12 +1092,20 @@ internal static class Tests
                           acts[0].Text == "粘贴" && acts[1].Text == "复制选中",
                           $"{acts[0].Text}/{acts[1].Text}");
 
-                var sizes = acts.Select(b => $"{b.Width}x{b.Height}").Distinct().ToList();
-                Check("七个动作按钮尺寸完全一致", sizes.Count == 1, string.Join(",", sizes));
+                // 宽度改成按文字实测（ButtonBase.PreferredSize 有 75px 假下限，会把「粘贴」这种
+                // 短按钮撑得和长按钮一样宽）。所以只锁「高度一致」+「都容得下自己的文字」。
+                var heights = acts.Select(b => b.Height).Distinct().ToList();
+                Check("七个动作按钮高度一致", heights.Count == 1, string.Join(",", heights));
+                var tooNarrow = acts
+                    .Where(b => b.Width < TextRenderer.MeasureText(b.Text, b.Font).Width + (int)(8 * sc))
+                    .Select(b => $"{b.Text}:{b.Width}")
+                    .ToList();
+                Check("七个动作按钮都容得下自己的文字", tooNarrow.Count == 0, string.Join(",", tooNarrow));
                 if (acts.Count == 7)
                 {
                     Check("「打开目录」不再比前面按钮大",
-                          acts[4].Width == acts[3].Width && acts[4].Height == acts[3].Height,
+                          acts[4].Height == acts[3].Height &&
+                          acts[4].Width <= acts[3].Width + (int)(8 * sc),
                           $"{acts[4].Width}x{acts[4].Height} vs {acts[3].Width}x{acts[3].Height}");
                     Check("「打开目录」与前面按钮同为浅色描边样式",
                           acts[4].BackColor == acts[3].BackColor &&
@@ -1096,12 +1132,14 @@ internal static class Tests
 
                 // 最小窗口宽度下七个按钮不能挤到「开始下载」身上
                 flow!.PerformLayout();
-                var need = flow.PreferredSize.Width + startBtn.Parent!.Width;
+                // 用实测宽度求和，不用 PreferredSize：后者带 75px 下限，会把「粘贴」算成 75 宽
+                var need = flow.Controls.Cast<Control>().Sum(c => c.Width + c.Margin.Horizontal)
+                           + startBtn.Parent!.Width;
                 // runner 的虚拟屏幕可能小于设计宽度（GitHub 托管机为 1024×768），主窗口会被系统
-                // 压窄，此时逐像素比较没有意义。先按「实际宽度 + 与设计宽度的差量」还原设计可宽，
-                // 守住设计约束；再在实际够宽时校验真实布局。
-                var designBar = bar.Width + Math.Max(0, 1280 - f.ClientSize.Width);
-                Check("工具栏在 1280 设计宽度下容得下全部按钮",
+                // 压窄，此时逐像素比较没有意义。先按「实际宽度 + 与最小宽度的差量」还原设计可宽，
+                // 守住设计约束；再在实际够宽时校验真实布局。最小窗口这轮从 1120 提到 1200。
+                var designBar = bar.Width + Math.Max(0, 1200 - f.ClientSize.Width);
+                Check("工具栏在 1200 最小宽度下容得下全部按钮",
                       need <= designBar, $"need={need} 设计可宽={designBar}");
                 if (bar.Width >= need)
                     Check("按钮流未侵入主按钮区域",
