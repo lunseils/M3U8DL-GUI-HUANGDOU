@@ -69,8 +69,18 @@ $lockPath = Join-Path $Dest 'tools.lock.json'
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ('m3u8dl-tools-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Force -Path $tmp | Out-Null
 
-$headers = @{ 'User-Agent' = 'M3U8DL-GUI-HUANGDOU-build' }
-if ($env:GITHUB_TOKEN) { $headers['Authorization'] = "Bearer $env:GITHUB_TOKEN" }
+# 认证：CI 用 GITHUB_TOKEN / GH_TOKEN，本地退到 gh CLI 的已登录凭据。
+# 未认证的 REST API 只有 60 次/小时，一个 IP 上跑几次就会撞限流（CI 里表现为 403 rate limit）。
+$token = if ($env:GITHUB_TOKEN) { $env:GITHUB_TOKEN }
+         elseif ($env:GH_TOKEN) { $env:GH_TOKEN }
+         else {
+             try { (& gh auth token 2>$null | Select-Object -First 1) } catch { $null }
+         }
+$headers = @{
+    'User-Agent' = 'M3U8DL-GUI-HUANGDOU-build'
+    'Accept'     = 'application/vnd.github+json'
+}
+if ($token) { $headers['Authorization'] = "Bearer $token" }
 
 # 旧的 lock：用于「文件已在且没被改过就复用」与版本漂移提示
 $previous = if (Test-Path -LiteralPath $lockPath)
@@ -266,9 +276,10 @@ try
                 {
                     try
                     {
-                        $head = Invoke-WebRequest -Uri $srcUrl -Method Head -Headers $headers `
-                                                  -UseBasicParsing -TimeoutSec 60
-                        ([string]$head.Headers['ETag']).Trim('"').Substring(0, 8)
+                        $head = Invoke-WebRequest -Uri $srcUrl -Method Head -Headers $headers -UseBasicParsing -TimeoutSec 60
+                        # ETag 形如 W/"d962f1a…"：直接 Trim('"') 会留下 W/" 前缀，必须按十六进制串提取
+                        $etag = [string]$head.Headers['ETag']
+                        if ($etag -match '([0-9a-fA-F]{8,})') { $Matches[1].Substring(0, 8) } else { 'unknown' }
                     }
                     catch { 'unknown' }
                 }
