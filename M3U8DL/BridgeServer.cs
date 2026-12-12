@@ -21,7 +21,8 @@ internal readonly record struct BridgePush(string Text, string Title, int Total)
 /// 安全边界（不指望这个端口做鉴权，只挡住“任意网页顺手塞任务”）：
 /// <list type="bullet">
 ///   <item>只绑 127.0.0.1，不监听 0.0.0.0；</item>
-///   <item>校验 Origin 必须是扩展来源（chrome-extension:// / moz-extension://），网页伪造不了 Origin；</item>
+///   <item>校验 Origin：只认扩展来源（chrome-extension:// / moz-extension://）与真正的回环地址，
+///          任何公网域名一律 403 —— 否则一个普通网页就能往队列里塞任务；</item>
 ///   <item>请求体上限 256 KB、头部上限 8 KB、单连接 5 秒超时；</item>
 ///   <item>只认 GET /ping、POST /tasks、OPTIONS，其余 404。</item>
 /// </list>
@@ -45,6 +46,12 @@ internal sealed class BridgeServer : IDisposable
     readonly Func<BridgePush, (int Added, List<string> Skipped)> _ingest;
     readonly Action<string> _detail;
     readonly CancellationTokenSource _cts = new();
+    /// <summary>
+    /// 连接处理上限。旧实现每条连接都 Task.Run 且无上限：本机任意进程（或带缺陷的脚本）
+    /// 建上千连接，每个持有 1 MB body 缓冲与 10 秒 I/O 窗口，线程与内存线性上涨。
+    /// 饱和时直接拒绝，不排队 —— 排队的连接同样占着 socket 与缓冲。
+    /// </summary>
+    readonly SemaphoreSlim _connSlots = new(32, 32);
 
     TcpListener? _listener;
     Task? _loop;
@@ -109,7 +116,17 @@ internal sealed class BridgeServer : IDisposable
             catch (SocketException) { continue; }
 
             // 单连接互不影响：某个坏请求不能拖垮整个接收端
-            _ = Task.Run(() => HandleAsync(client, ct), CancellationToken.None);
+            if (!_connSlots.Wait(0))
+            {
+                // 饱和时立刻断开：客户端的 fetch 会失败并重试，比排队把内存耗光更可控
+                try { client.Dispose(); } catch { }
+                continue;
+            }
+            _ = Task.Run(async () =>
+            {
+                try { await HandleAsync(client, ct).ConfigureAwait(false); }
+                finally { try { _connSlots.Release(); } catch (ObjectDisposedException) { } }
+            }, CancellationToken.None);
         }
     }
 
@@ -175,6 +192,9 @@ internal sealed class BridgeServer : IDisposable
                     var len = contentLength;
                     if (len <= 0 || len > MaxBody)
                     {
+                        // 与 403/404 保持一致：先排空再回状态码，否则客户端还在写 body 时连接被关，
+                        // 它收到的是连接重置（RST），拿不到 413，插件侧只能报「推送失败」。
+                        await DrainAsync(stream, contentLength, leftover.Length, io).ConfigureAwait(false);
                         await WriteAsync(stream, 413, """{"ok":false,"error":"bad length"}""", allowOrigin, io);
                         return;
                     }
@@ -188,12 +208,22 @@ internal sealed class BridgeServer : IDisposable
                         read = Math.Min(leftover.Length, len);
                         Buffer.BlockCopy(leftover, 0, body, 0, read);
                     }
+                    var complete = true;
                     while (read < len)
                     {
                         // 用 io：body 传输同样要有上限，不能靠不限时的 ct 让慢客户端占住连接
                         var n = await stream.ReadAsync(body.AsMemory(read, len - read), io).ConfigureAwait(false);
-                        if (n <= 0) break;
+                        if (n <= 0) { complete = false; break; }
                         read += n;
+                    }
+                    if (!complete)
+                    {
+                        // 旧实现直接拿半截缓冲去解析：Content-Length 声明 4 KB、实收 2 KB 时，
+                        // 后 2 KB 是 byte[] 的默认零值，按 UTF-8 解出 \0 后仍能切出一条「任务行」，
+                        // 于是队列里出现 URL 被截断的任务，失败原因却是 404/超时，根本查不到传输问题。
+                        _detail($"请求体不完整：Content-Length={len}，实收={read}，已拒绝入队");
+                        await WriteAsync(stream, 400, """{"ok":false,"error":"incomplete body"}""", allowOrigin, io);
+                        return;
                     }
                     var text = Encoding.UTF8.GetString(body, 0, read);
                     var push = ParseBody(text, headers.GetValueOrDefault("content-type", ""));
@@ -285,13 +315,31 @@ internal sealed class BridgeServer : IDisposable
         return map;
     }
 
-    /// <summary>扩展来源 + 本地调试页；空 Origin（curl/PowerShell）放行，方便排查。</summary>
-    static bool OriginAllowed(string origin) =>
-        origin.Length == 0 ||
-        origin.StartsWith("chrome-extension://", StringComparison.OrdinalIgnoreCase) ||
-        origin.StartsWith("moz-extension://", StringComparison.OrdinalIgnoreCase) ||
-        origin.StartsWith("http://127.0.0.1", StringComparison.OrdinalIgnoreCase) ||
-        origin.StartsWith("http://localhost", StringComparison.OrdinalIgnoreCase);
+    /// <summary>
+    /// 来源校验：扩展来源 + 真正的回环地址；空 Origin（curl/PowerShell）放行，方便排查。
+    /// </summary>
+    /// <remarks>
+    /// 旧实现用 <c>StartsWith("http://localhost")</c> 做前缀匹配，<c>http://localhost.evil.com</c>、
+    /// <c>http://127.0.0.1.evil.com</c> 都能命中 —— 一个普通网页就能往本机队列塞任务。
+    /// 这里改成「解析成 Uri 后判 IsLoopback」，不做任何域名前后缀推断。
+    /// </remarks>
+    static bool OriginAllowed(string origin)
+    {
+        // 空 Origin 意味着「不是浏览器发起的」，与网页跨源是两件事，保留给命令行排查
+        if (origin.Length == 0) return true;
+
+        if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri)) return false;
+
+        if (uri.Scheme.Equals("chrome-extension", StringComparison.OrdinalIgnoreCase) ||
+            uri.Scheme.Equals("moz-extension", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        if (!uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
+            !uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        return uri.IsLoopback;
+    }
 
     /// <summary>
     /// body 既接受纯文本（一行一条 7 字段），也接受
@@ -346,6 +394,7 @@ internal sealed class BridgeServer : IDisposable
         {
             200 => "OK",
             204 => "No Content",
+            400 => "Bad Request",
             403 => "Forbidden",
             404 => "Not Found",
             413 => "Payload Too Large",
@@ -356,7 +405,11 @@ internal sealed class BridgeServer : IDisposable
             sb.Append("Content-Type: application/json; charset=utf-8\r\n");
             sb.Append("Content-Length: ").Append(body.Length).Append("\r\n");
         }
-        sb.Append("Access-Control-Allow-Origin: ").Append(allowOrigin ?? "null").Append("\r\n");
+        // 只有「确实是浏览器扩展 / 回环页面」时才回 CORS 头。
+        // 旧实现无条件写 `Access-Control-Allow-Origin: null`（Origin 为空时），
+        // 那是一份既无用又不规范的头；真正的扩展请求一定带 Origin，不需要兜底值。
+        if (!string.IsNullOrEmpty(allowOrigin))
+            sb.Append("Access-Control-Allow-Origin: ").Append(allowOrigin).Append("\r\n");
         sb.Append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n");
         sb.Append("Access-Control-Allow-Headers: Content-Type\r\n");
         // Chrome 121+ 的 Private Network Access：扩展页面访问 127.0.0.1 会先发预检，
@@ -377,5 +430,6 @@ internal sealed class BridgeServer : IDisposable
     {
         Stop();
         try { _cts.Dispose(); } catch { }
+        try { _connSlots.Dispose(); } catch { }
     }
 }

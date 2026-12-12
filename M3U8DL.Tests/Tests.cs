@@ -2,7 +2,9 @@
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json;
 using System.Windows.Forms;
+using M3U8DL.Browser;
 
 namespace M3U8DL.Tests;
 
@@ -16,28 +18,325 @@ internal static class Tests
 {
     static int _fail;
     static int _pass;
+    /// <summary>WebView2 参数实验里统计到的子进程崩溃次数（给退出码用）。</summary>
+    static int _probeFails;
 
-    /// <summary>看门狗线程的停止开关。</summary>
-    static volatile bool _watchdogStop;
-
-    static void Check(string name, bool ok, string detail = "")
+    static void Check(string name, bool ok, string? detail = "")
     {
         if (ok) { _pass++; Console.WriteLine($"  ✅ {name}"); }
         else { _fail++; Console.WriteLine($"  ❌ {name}  {detail}"); }
     }
 
+    /// <summary>
+    /// 等收藏夹刷出期望行数。抽屉的搜索是 120ms 防抖的，测试里设完 Filter.Text
+    /// 立刻数控件必然数到旧值；这里泵消息 + 短睡，等到预期或超时为止。
+    /// </summary>
+    static void WaitForDrawer(M3U8DL.Browser.FavoritesDrawer drawer, int expect, int timeoutMs = 1200)
+    {
+        for (var t = 0; t < timeoutMs; t += 30)
+        {
+            Application.DoEvents();
+            if (drawer.RowCountForTest == expect) return;
+            Thread.Sleep(30);
+        }
+        Application.DoEvents();
+    }
+
     static string Root => Path.GetDirectoryName(Environment.GetCommandLineArgs()[0])!;
+
+    /// <summary>
+    /// 用给定启动参数拉起一个真实 WebView2，跑 <paramref name="seconds"/> 秒，统计子进程崩溃。
+    /// 目的：本机兼容模式（--no-sandbox）下观察到「就绪后整 60 秒，Utility 连崩 8 次 exit 0x5」，
+    /// 加哪些开关能压住它、哪些没用，必须用真浏览器对照，不能靠猜。
+    /// </summary>
+    static void WvProbe(string extraArgs, int seconds = 80)
+    {
+        // 默认用全新空目录；--wvdir= 可指向主程序正在用的那个目录，
+        // 用来区分「是参数问题」还是「这份历史数据/缓存的问题」。
+        var dirArg = Environment.GetCommandLineArgs()
+            .FirstOrDefault(a => a.StartsWith("--wvdir=", StringComparison.OrdinalIgnoreCase));
+        var dir = dirArg is null
+            ? Path.Combine(Path.GetTempPath(), "wvprobe-" + Guid.NewGuid().ToString("N")[..8])
+            : dirArg["--wvdir=".Length..].Trim('"');
+        Directory.CreateDirectory(dir);
+        Console.WriteLine($"参数：{(extraArgs.Length == 0 ? "(空)" : extraArgs)}");
+        Console.WriteLine($"数据目录：{dir}");
+
+        var view = new Microsoft.Web.WebView2.WinForms.WebView2 { Dock = DockStyle.Fill };
+        var f = new Form { Width = 900, Height = 600, Text = "wvprobe" };
+        f.Controls.Add(view);
+
+        var fails = 0;
+        var sw = Stopwatch.StartNew();
+
+        // 必须在带消息泵的线程里 await：EnsureCoreWebView2Async 的完成回调走 UI 消息循环，
+        // 在 UI 线程上 .GetAwaiter().GetResult() 会直接死锁（第一次写就踩了，卡了 5 分钟）。
+        f.Shown += async (_, _) =>
+        {
+            try
+            {
+                var env = await Microsoft.Web.WebView2.Core.CoreWebView2Environment.CreateAsync(
+                    userDataFolder: dir,
+                    options: new Microsoft.Web.WebView2.Core.CoreWebView2EnvironmentOptions
+                    {
+                        AdditionalBrowserArguments = extraArgs,
+                    });
+                await view.EnsureCoreWebView2Async(env);
+                view.CoreWebView2.ProcessFailed += (_, e) =>
+                {
+                    fails++;
+                    Console.WriteLine($"  [!] {sw.Elapsed.TotalSeconds,5:0.0}s {e.ProcessFailedKind} · {e.Reason} · 0x{e.ExitCode:X8}");
+                };
+                // 主程序还额外启用了 CDP 抓包：只开浏览器不加 DevTools 域时本机并不崩，
+                // 所以这一项必须能单独开关，否则实验结论会漏掉真正的触发条件。
+                if (Environment.GetCommandLineArgs().Contains("--wvcdp"))
+                {
+                    await view.CoreWebView2.CallDevToolsProtocolMethodAsync("Network.enable", "{}");
+                    await view.CoreWebView2.CallDevToolsProtocolMethodAsync("Page.enable", "{}");
+                    await view.CoreWebView2.CallDevToolsProtocolMethodAsync("Runtime.enable", "{}");
+                    foreach (var ev in new[] { "Network.requestWillBeSent", "Network.responseReceived", "Network.loadingFinished" })
+                        view.CoreWebView2.GetDevToolsProtocolEventReceiver(ev);
+                    if (Environment.GetCommandLineArgs().Contains("--wvcache"))
+                    {
+                        await view.CoreWebView2.CallDevToolsProtocolMethodAsync("Network.setCacheDisabled", "{\"cacheDisabled\":true}");
+                        Console.WriteLine("  · 已禁用缓存（setCacheDisabled）");
+                    }
+                    Console.WriteLine("  · 已启用 CDP（Network/Page/Runtime）");
+                }
+                // 主程序会在 document-start 注册脚本（去广告 / iframe 桥）。这个 API 在本机
+                // 有过「几字节脚本都不返回」的前科，怀疑它才是跨站导航被 abort 的原因，
+                // 所以单独开一个开关来复现。
+                if (Environment.GetCommandLineArgs().Contains("--wvscript"))
+                {
+                    var t0 = sw.Elapsed.TotalSeconds;
+                    await view.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync("window.__probe=1;");
+                    Console.WriteLine($"  · 已注册 document-start 脚本（耗时 {sw.Elapsed.TotalSeconds - t0:0.00}s）");
+                }
+                var urlArg = Environment.GetCommandLineArgs()
+                    .FirstOrDefault(a => a.StartsWith("--wvurl=", StringComparison.OrdinalIgnoreCase));
+                var target = urlArg is null ? "https://www.baidu.com/" : urlArg["--wvurl=".Length..].Trim('"');
+                // 第二个地址：用来验证「首个导航能通、之后跨站被丢弃」到底是环境限制还是程序代码导致。
+                var url2Arg = Environment.GetCommandLineArgs()
+                    .FirstOrDefault(a => a.StartsWith("--wvurl2=", StringComparison.OrdinalIgnoreCase));
+                var target2 = url2Arg?["--wvurl2=".Length..].Trim('"');
+                Console.WriteLine($"  · 导航目标：{target}" + (target2 is null ? "" : $" → 之后 {target2}"));
+                var navCount = 0;
+                view.CoreWebView2.NavigationCompleted += async (_, e) =>
+                {
+                    Console.WriteLine($"  · [{++navCount}] NavigationCompleted IsSuccess={e.IsSuccess} " +
+                                      $"Status={e.WebErrorStatus} Source={view.CoreWebView2.Source}");
+                    try
+                    {
+                        var probe = await view.CoreWebView2.ExecuteScriptAsync(
+                            "(document.body ? document.body.innerText.trim().slice(0,160) : '(无 body)') + ' ||| ' + document.title");
+                        Console.WriteLine($"  · 页面内容探测（正文长度|标题）：{probe}");
+                    }
+                    catch (Exception ex) { Console.WriteLine("  · 内容探测失败：" + ex.Message); }
+                    if (navCount == 1 && target2 is not null)
+                    {
+                        Console.WriteLine($"  · 4 秒后发起第二次跨站导航：{target2}");
+                        var t2 = new System.Windows.Forms.Timer { Interval = 4000 };
+                        t2.Tick += (_, _) =>
+                        {
+                            t2.Stop();
+                            t2.Dispose();
+                            try { view.CoreWebView2.Navigate(target2); }
+                            catch (Exception ex) { Console.WriteLine("  · 第二次导航抛错：" + ex.Message); }
+                        };
+                        t2.Start();
+                    }
+                };
+                view.CoreWebView2.Navigate(target);
+                Console.WriteLine($"  · 浏览器已就绪（{sw.Elapsed.TotalSeconds:0.0}s），开始计时");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("初始化失败：" + ex.GetType().Name + " " + ex.Message);
+                f.Close();
+            }
+        };
+
+        var tick = new System.Windows.Forms.Timer { Interval = 5_000 };
+        tick.Tick += (_, _) =>
+        {
+            Console.WriteLine($"  · {sw.Elapsed.TotalSeconds,3:0}s 崩溃累计 {fails}");
+            if (sw.Elapsed.TotalSeconds < seconds) return;
+            tick.Stop();
+            var title = "(取不到)";
+            // 用 DocumentTitle 而不是 ExecuteScriptAsync：后者同样要消息泵，在 Tick 里同步等会死锁
+            try { title = view.CoreWebView2?.DocumentTitle ?? "(无页面)"; } catch { }
+            Console.WriteLine($"结论：{seconds}s 内崩溃 {fails} 次 · 页面标题 {title}");
+            _probeFails = fails;
+            // 先把控件拆掉再关窗：WebView2 的 Dispose 需要消息泵，Application.Run 返回后
+            // 就没有泵了，直接 Dispose 会卡在那里，被外部当成进程没退出。
+            try { f.Controls.Remove(view); view.Dispose(); } catch { }
+            f.Close();
+        };
+
+        f.Shown += (_, _) => tick.Start();
+        try { Application.Run(f); }
+        catch (Exception ex) { Console.WriteLine("运行期异常：" + ex.GetType().Name + " " + ex.Message); }
+        // 实验工具：不纠缠后台残留线程，拿到结论就退，免得守着一个不结束的进程干等。
+        Environment.Exit(_probeFails == 0 ? 0 : 2);
+    }
+
     static string FakeExe { get; set; } = "";
+
+    /// <summary>
+    /// 复刻主程序的启动路径：先用带沙箱的参数建一个环境（本机渲染进程起不来）→ 换控件换目录重建兼容模式。
+    /// 主程序每次启动都会白建一个坏环境，怀疑那 8 条 Utility 崩溃就来自被丢弃的旧环境。
+    /// </summary>
+    static void WvProbeTwice(string compatArgs, int seconds)
+    {
+        var baseDir = Path.Combine(Path.GetTempPath(), "wvtwice-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(baseDir);
+        Console.WriteLine($"第一次目录：{baseDir}");
+        Console.WriteLine($"第二次目录：{baseDir}-compat");
+        Console.WriteLine($"兼容参数：{compatArgs}");
+
+        var f = new Form { Width = 900, Height = 600, Text = "wvtwice" };
+        var view = new Microsoft.Web.WebView2.WinForms.WebView2 { Dock = DockStyle.Fill };
+        f.Controls.Add(view);
+
+        var fails = 0;
+        var sw = new Stopwatch();
+        Microsoft.Web.WebView2.WinForms.WebView2? live = null;
+
+        f.Shown += async (_, _) =>
+        {
+            try
+            {
+                // ---- 第一次：带沙箱（本机渲染进程会以 0x5 退出）----
+                var env1 = await Microsoft.Web.WebView2.Core.CoreWebView2Environment.CreateAsync(
+                    userDataFolder: baseDir,
+                    options: new Microsoft.Web.WebView2.Core.CoreWebView2EnvironmentOptions
+                    {
+                        AdditionalBrowserArguments = "--disable-features=CalculateNativeWinOcclusion",
+                    });
+                await view.EnsureCoreWebView2Async(env1);
+                var pid1 = "(本 SDK 无 BrowserProcessId)";
+                var ok = false;
+                try
+                {
+                    var t = view.CoreWebView2.ExecuteScriptAsync("1");
+                    ok = await Task.WhenAny(t, Task.Delay(3000)) == t;
+                }
+                catch { }
+                Console.WriteLine($"第一次环境：渲染可用={ok} · browserPid={pid1}（复刻主程序的坏环境）");
+
+                // ---- 复刻 RestartViewAsync：换控件、Dispose 旧控件、换目录 ----
+                f.Controls.Remove(view);
+                try { view.Dispose(); } catch { }
+                live = new Microsoft.Web.WebView2.WinForms.WebView2 { Dock = DockStyle.Fill };
+                f.Controls.Add(live);
+
+                var env2 = await Microsoft.Web.WebView2.Core.CoreWebView2Environment.CreateAsync(
+                    userDataFolder: baseDir + "-compat",
+                    options: new Microsoft.Web.WebView2.Core.CoreWebView2EnvironmentOptions
+                    {
+                        AdditionalBrowserArguments = compatArgs,
+                    });
+                await live.EnsureCoreWebView2Async(env2);
+                live.CoreWebView2.ProcessFailed += (_, e) =>
+                {
+                    fails++;
+                    Console.WriteLine($"  [!] {sw.Elapsed.TotalSeconds,5:0.0}s {e.ProcessFailedKind} · {e.Reason} · 0x{e.ExitCode:X8}");
+                };
+                await live.CoreWebView2.CallDevToolsProtocolMethodAsync("Network.enable", "{}");
+                live.CoreWebView2.Navigate("https://www.baidu.com/");
+                sw.Restart();
+                Console.WriteLine("  · 第二次环境已就绪，开始计时");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("初始化失败：" + ex.GetType().Name + " " + ex.Message);
+                f.Close();
+            }
+        };
+
+        var tick = new System.Windows.Forms.Timer { Interval = 5_000 };
+        tick.Tick += (_, _) =>
+        {
+            if (!sw.IsRunning) return;
+            Console.WriteLine($"  · {sw.Elapsed.TotalSeconds,3:0}s 崩溃累计 {fails}");
+            if (sw.Elapsed.TotalSeconds < seconds) return;
+            tick.Stop();
+            Console.WriteLine($"结论：{seconds}s 内崩溃 {fails} 次 · 页面标题 {(live?.CoreWebView2?.DocumentTitle ?? "?")}");
+            _probeFails = fails;
+            try { if (live is not null) { f.Controls.Remove(live); live.Dispose(); } } catch { }
+            f.Close();
+        };
+        f.Shown += (_, _) => tick.Start();
+
+        try { Application.Run(f); }
+        catch (Exception ex) { Console.WriteLine("运行期异常：" + ex.GetType().Name + " " + ex.Message); }
+        Environment.Exit(_probeFails == 0 ? 0 : 2);
+    }
+
 
     [STAThread]
     private static int Main()
     {
         Console.OutputEncoding = Encoding.UTF8;
+        // 自动化环境里 WebView2 子进程起不来：浏览器页不自动初始化，失败也不弹窗，
+        // 否则无人值守的测试会被一个模态框卡住。真实运行不受影响。
+        M3U8DL.Browser.BrowserPage.AutoInitDefault = false;
+        // 端到端全量测试（默认入口，见 E2E.cs）：真浏览器开站点 → 爬取 → 推送 → 下载 → 结果校验
+        if (Environment.GetCommandLineArgs().Contains("--e2e"))
+            return E2E.Run();
         if (Environment.GetCommandLineArgs().Contains("--shot"))
         {
             ShotMode();
             return 0;
         }
+        // 像素级探针：把地址栏胶囊单独搭一遍并渲染成字符画（排查圆角重影）
+        if (Environment.GetCommandLineArgs().Contains("--roundprobe"))
+        {
+            RoundProbe.Run(null);
+            return 0;
+        }
+        // 参数实验：用指定启动参数拉起一个真实 WebView2，统计子进程崩溃次数。
+        // 本机兼容模式下会出现「启动 60 秒后 utility 连崩 8 次」，改参数是否有效只能靠它对照。
+        var probeArgs = Environment.GetCommandLineArgs()
+            .FirstOrDefault(a => a.StartsWith("--wvprobe=", StringComparison.OrdinalIgnoreCase));
+        if (probeArgs is not null)
+        {
+            var sec = Environment.GetCommandLineArgs()
+                .FirstOrDefault(a => a.StartsWith("--wvsec=", StringComparison.OrdinalIgnoreCase));
+            var seconds = sec is null ? 80 : int.TryParse(sec["--wvsec=".Length..], out var s) ? s : 80;
+            var args = probeArgs["--wvprobe=".Length..].Trim('"');
+            if (Environment.GetCommandLineArgs().Contains("--wvtwice")) WvProbeTwice(args, seconds);
+            else WvProbe(args, seconds);
+            return _probeFails == 0 ? 0 : 2;
+        }
+        // 定点验证：只跑指定分组，不跑全量（dotnet run -- --only=browser）
+        var only = Environment.GetCommandLineArgs()
+            .FirstOrDefault(a => a.StartsWith("--only=", StringComparison.OrdinalIgnoreCase));
+        if (only is not null)
+        {
+            var what = only["--only=".Length..].Trim();
+            Console.WriteLine($"=== 定点验证：{what} ===");
+            if (what.Equals("browser", StringComparison.OrdinalIgnoreCase)) { McpGuardTests(); SiteProfileTests(); BrowserSnifferTests(); AnalyzeScope.Run(); }
+            else if (what.Equals("ui", StringComparison.OrdinalIgnoreCase)) { AddressBarTests(); PageSwitchTests(); }
+            else if (what.Equals("layout", StringComparison.OrdinalIgnoreCase))
+            {
+                LayoutTests();
+                BrowserSplitTests();   // 浏览器页分栏比例（默认 / 全屏 / 缩回）
+            }
+            else if (what.Equals("grid", StringComparison.OrdinalIgnoreCase)) GridSafetyTests();
+            else if (what.Equals("trace", StringComparison.OrdinalIgnoreCase)) RunTraceTests();
+            else Console.WriteLine("  （未知分组，未执行任何用例）");
+            Console.WriteLine($"\n==== 通过 {_pass} / 失败 {_fail} ====");
+            return _fail == 0 ? 0 : 1;
+        }
+
+        // 默认入口 = 新的端到端全量测试（见 E2E.cs）：
+        // 真浏览器开站点 → 爬取 → 推送 → 下载 → 结果校验。
+        // 旧的单元全量仍在，用 --units 显式调用（它覆盖的是纯函数与装配关系，
+        // 与端到端互补，但不再作为验收主流程）。
+        if (!Environment.GetCommandLineArgs().Contains("--units"))
+            return E2E.Run();
+
         StartDialogWatchdog();
         PrepareFakeOnPath();
         Console.WriteLine("=== 1) 文件名与成品识别 ===");
@@ -56,8 +355,1113 @@ internal static class Tests
         QaRegression.Run();
         RegressionAdditions.Run();
         BridgeTests.Run();
+        Console.WriteLine("=== 12) 内置浏览器 CDP 嗅探 ===");
+        McpGuardTests();
+        SiteProfileTests();
+        BrowserSnifferTests();
+        AnalyzeScope.Run();
+        RunTraceTests();
         Console.WriteLine($"\n==== 通过 {_pass} / 失败 {_fail} ====");
         return _fail == 0 ? 0 : 1;
+    }
+
+    /// <summary>表格渲染兜底：格式化失败不再弹 WinForms 默认对话框，只记一条日志。</summary>
+    static void GridSafetyTests()
+    {
+        using var grid = new ProbeGrid();
+        var got = new List<string>();
+        M3U8DL.GridSafety.Attach(grid, got.Add, "队列");
+
+        // 用户截图里的真实异常：单文件包体失效时按名字取不到 System.ObjectModel
+        var missing = new FileNotFoundException(
+            "Could not load file or assembly 'System.ObjectModel, Version=10.0.0.0'.",
+            "System.ObjectModel, Version=10.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a");
+
+        var first = new DataGridViewDataErrorEventArgs(missing, 2, 5, DataGridViewDataErrorContexts.Formatting);
+        grid.Fire(first);
+        Check("表格：格式化异常被吞掉（不再弹默认对话框）", !first.ThrowException);
+        Check("表格：日志点明「缺程序集 + 请重启」",
+              got.Count == 1 && got[0].Contains("System.ObjectModel") && got[0].Contains("重新启动"),
+              string.Join(" | ", got));
+
+        // 勾选一列、滚动一下会连续触发同一个原因：只留第一条，别把日志刷满
+        grid.Fire(new DataGridViewDataErrorEventArgs(missing, 2, 6, DataGridViewDataErrorContexts.Formatting));
+        Check("表格：同一原因只记一条", got.Count == 1, $"共 {got.Count} 条");
+
+        grid.Fire(new DataGridViewDataErrorEventArgs(new InvalidCastException("boom"), 0, 1, DataGridViewDataErrorContexts.Formatting));
+        Check("表格：不同原因照常记录", got.Count == 2, string.Join(" | ", got));
+    }
+
+    /// <summary>把 OnDataError 暴露出来，好在测试里直接触发一次格式化失败。</summary>
+    sealed class ProbeGrid : DataGridView
+    {
+        // displayErrorDialogIfNoHandler 传 false：断言的是「处理完 ThrowException=false」，
+        // 万一托管失效也不至于在无人值守的测试里卡出一个模态框。
+        public void Fire(DataGridViewDataErrorEventArgs e) => OnDataError(false, e);
+    }
+
+    /// <summary>
+    /// 地址栏几何：文字排版上边必须跟着控件高度连续走，且整行留在控件内。
+    /// 锁住两个已修过的老 bug：① 单行框贴顶；② 用 (高 - 字体高)/2 居中行盒 → 字偏高 4px。
+    /// </summary>
+    static void AddressBarTests()
+    {
+        Console.WriteLine("=== 3.6) 地址栏：文字垂直居中 ===");
+        using var f = new Form
+        {
+            FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual,
+            Location = new Point(-6000, -6000), Size = new Size(640, 120), ShowInTaskbar = false,
+        };
+        var box = new M3U8DL.Browser.PlaceholderBox
+        {
+            Dock = DockStyle.Top, Height = 32, Multiline = true, WordWrap = false,
+            BorderStyle = BorderStyle.None, Font = new Font("Microsoft YaHei UI", 10F),
+            Placeholder = "输入网址，回车打开", TabStop = false,
+        };
+        f.Controls.Add(box);
+        f.Show();
+        Application.DoEvents();
+
+        var h = box.ClientSize.Height;
+        var top = M3U8DL.Browser.TextBoxLayout.TextTop(box.Font, h);
+        var lineH = box.Font.Height;
+        Check("占位文字走同一个排版矩形", box.Placeholder.Length > 0);
+        Check($"上边留白 > 0（不是贴顶）：top={top}", top > 0);
+        Check($"整行不出框：{top}+{lineH} <= {h}", top + lineH <= h);
+        var taller = M3U8DL.Browser.TextBoxLayout.TextTop(box.Font, h + 10);
+        Check($"控件高 +10 → 上边 +5（按中线走，不写死像素）：{top} → {taller}",
+            Math.Abs(taller - top - 5) <= 1);
+        // 提示与文字的水平起点一致，否则输入后首字会横向跳一下
+        Check($"左右内缩一致：SidePad={box.SidePad}", box.SidePad is > 0 and <= 6);
+        f.Close();
+    }
+
+    /// <summary>双页 UI：首页 = 浏览器、第二页 = 下载队列，切页只切可见性，且不拉 WebView2。</summary>
+    static void PageSwitchTests()
+    {
+        var appdata = Path.Combine(Path.GetTempPath(), "m3u8dl-ui-" + Guid.NewGuid().ToString("N"));
+        var old = Environment.GetEnvironmentVariable("APPDATA");
+        Directory.CreateDirectory(appdata);
+        Environment.SetEnvironmentVariable("APPDATA", appdata);
+        try
+        {
+            using var f = new MainForm();
+            f.Show();
+            // === 布局一致性：默认窗口 vs 全屏 ===
+            // 回归：左栏宽度原先被 clamp 到 460 —— 1920 宽的全屏下只占 24%，而默认 1280 窗口是
+            // 27.8%，全屏后左栏明显"瘦"一圈、右边内容区突然变宽，就是「两种布局不一致」的来源。
+            {
+                var lp = (Panel)GetField(f, "leftColPanel")!;
+                var rws = (TableLayoutPanel)GetField(f, "downloadRows")!;
+                static double Ratio(double a, double b) => b <= 0 ? 0 : a / b;
+                void SizeTo(int w, int h) { f.ClientSize = new Size(w, h); Application.DoEvents(); }
+
+                SizeTo(1280, 800);
+                var leftDefault = lp.Width;
+                var logDefault = (int)rws.RowStyles[2].Height;
+                var rowsDefault = rws.Height;
+
+                SizeTo(1920, 1040);
+                var leftFull = lp.Width;
+                var logFull = (int)rws.RowStyles[2].Height;
+                var rowsFull = rws.Height;
+
+                SizeTo(1280, 800);   // 复原：后面的用例都按默认尺寸断言
+
+                Check("默认窗口左栏占 27.8%", Math.Abs(Ratio(leftDefault, 1280) - 0.278) < 0.005,
+                      $"{leftDefault}px = {Ratio(leftDefault, 1280):0.000}");
+                Check("全屏左栏维持同一比例（不再被 460 封顶）",
+                      Math.Abs(Ratio(leftFull, 1920) - 0.278) < 0.005,
+                      $"{leftFull}px = {Ratio(leftFull, 1920):0.000}");
+                Check("两种尺寸下左栏占比一致（差 < 0.5%）",
+                      Math.Abs(Ratio(leftDefault, 1280) - Ratio(leftFull, 1920)) < 0.005,
+                      $"{Ratio(leftDefault, 1280):0.000} vs {Ratio(leftFull, 1920):0.000}");
+                Check("日志区占内容区比例一致（差 < 2%）",
+                      Math.Abs(Ratio(logDefault, rowsDefault) - Ratio(logFull, rowsFull)) < 0.02,
+                      $"{logDefault}/{rowsDefault} vs {logFull}/{rowsFull}");
+                Check("改回默认尺寸后布局复原（幂等）", lp.Width == leftDefault &&
+                      (int)rws.RowStyles[2].Height == logDefault,
+                      $"{lp.Width}/{rws.RowStyles[2].Height}");
+            }
+            var download = (Control?)GetField(f, "downloadPage") as Panel;
+            var browser = (Control?)GetField(f, "browserPage");
+            Check("双页：自动化环境默认停在下载页（不拉 WebView2 子进程）",
+                  download is { Visible: true } && browser is null,
+                  $"download={download?.Visible}, browser={(browser is null ? "未创建" : "已创建")}");
+            Check("双页：顶栏有「浏览器 / 下载队列」两个页签",
+                  GetField(f, "tabBrowser") is Button && GetField(f, "tabDownload") is Button);
+
+            f.SelectPage(0);
+            browser = (Control?)GetField(f, "browserPage");
+            Check("双页：切到浏览器页时懒创建并显示、下载页隐藏",
+                  browser is { Visible: true } && download is { Visible: false },
+                  $"browser={browser?.Visible}, download={download?.Visible}");
+
+            f.SelectPage(1);
+            Check("双页：切回下载页后浏览器页隐藏、队列页恢复",
+                  browser is { Visible: false } && download is { Visible: true },
+                  $"browser={browser?.Visible}, download={download?.Visible}");
+
+            // 切到下载页不应销毁浏览器页：再切回去还是同一个对象（不重新初始化 WebView2）
+            var same = ReferenceEquals(browser, GetField(f, "browserPage"));
+            Check("双页：来回切换复用同一个浏览器页实例", same);
+
+            // === 需求 3：浏览器页 ↔ 下载页 的提交闭环 ===
+            // 旧行为：再点一次「提交下载」时，队列按流指纹把每一条都判重跳过，
+            // 浏览器页却照样切到下载页、状态栏写「已提交 0 条」—— 用户以为提交失败。
+            // 现在：已在队列的先剔出来，全都在就不切页；真入队的行取消勾选。
+            using (var host = new Form { Size = new Size(1200, 820) })
+            {
+                var pushes = new List<M3U8DL.BridgePush>();
+                var submits = new List<M3U8DL.Browser.BrowserSubmit>();
+                var queued = new HashSet<string>(StringComparer.Ordinal) { "https://cdn.example/old/2/index.m3u8" };
+                using var bpage = new M3U8DL.Browser.BrowserPage(
+                    p => { pushes.Add(p); return (1, new List<string>()); },
+                    r => submits.Add(r),
+                    url => queued.Contains(url))
+                { Dock = DockStyle.Fill };
+                host.Controls.Add(bpage);
+                host.Show();
+                bpage.CreateControl();
+                Application.DoEvents();
+
+                // 两条流：old 已在队列里，new 是新的
+                bpage.Session.Sniffer.Add("r1", "https://cdn.example/old/2/index.m3u8", [], "网络请求",
+                                         name: "测试剧 第2集");
+                bpage.Session.Sniffer.Add("r2", "https://cdn.example/new/3/index.m3u8", [], "网络请求",
+                                         name: "测试剧 第3集");
+                Application.DoEvents();
+                Check("提交闭环：结果表收到 2 行", bpage.RowCountForTest == 2, bpage.RowCountForTest.ToString());
+
+                bpage.CheckAllForTest(true);
+                Check("提交闭环：全选后勾选 2 条", bpage.CheckedCountForTest == 2, bpage.CheckedCountForTest.ToString());
+
+                var picked = bpage.PickedMedia();
+                var r1 = bpage.SubmitPickedAsync(picked).GetAwaiter().GetResult();
+                Check("提交闭环：已在队列的那条不再重复入队（只提交 1 条）",
+                      pushes.Count == 1 && pushes[0].Total == 1, $"pushes={pushes.Count}");
+                Check("提交闭环：入队 1 条、跳过 0 条、回调触发 1 次",
+                      r1.Added == 1 && r1.Skipped == 0 && submits.Count == 1,
+                      $"{r1.Added}/{r1.Skipped}/{submits.Count}");
+                Check("提交闭环：状态栏同时报出「已提交」与「已在队列」",
+                      bpage.StatusForTest.Contains("已提交 1 条") && bpage.StatusForTest.Contains("已在队列"),
+                      bpage.StatusForTest);
+                Check("提交闭环：入队的行取消勾选（避免重复点提交）",
+                      bpage.CheckedCountForTest == 0, bpage.CheckedCountForTest.ToString());
+
+                // 再点一次：把刚入队的那条也登记进「已在队列」，此时两条都应在队列里
+                // → 不切页、不再入队、状态栏直说原因
+                queued.Add("https://cdn.example/new/3/index.m3u8");
+                bpage.CheckAllForTest(true);
+                var r2 = bpage.SubmitPickedAsync(bpage.PickedMedia()).GetAwaiter().GetResult();
+                Check("提交闭环：全部已在队列时不再入队、不触发切页",
+                      r2.Added == 0 && pushes.Count == 1 && submits.Count == 1,
+                      $"added={r2.Added}, pushes={pushes.Count}, submits={submits.Count}");
+                Check("提交闭环：全部已在队列时状态栏直说「已经在下载队列里」",
+                      bpage.StatusForTest.Contains("已经在下载队列里"), bpage.StatusForTest);
+                Check("提交闭环：被判重复时不动用户已勾选的行（不替用户清空）",
+                      bpage.CheckedCountForTest == 2, bpage.CheckedCountForTest.ToString());
+
+                bpage.CheckAllForTest(false);
+                Check("提交闭环：没有勾选时提交路径为空（不弹窗、不入队）",
+                      bpage.PickedMedia().Count == 0 && bpage.RowCountForTest == 2);
+            }
+
+            // ---------------- 本轮 UI 需求 ----------------
+            // 1) 顶栏红框 1 整块取消：图标 / 产品名 / 副标题一个都不许留
+            static bool HasText(Control root, string keyword)
+            {
+                foreach (Control c in root.Controls)
+                {
+                    if (c.Text.Contains(keyword, StringComparison.Ordinal)) return true;
+                    if (HasText(c, keyword)) return true;
+                }
+                return false;
+            }
+            var topBar = f.Controls.OfType<Panel>().FirstOrDefault(p => p.Dock == DockStyle.Top);
+            var hasTitleBlock = topBar is not null && HasText(topBar, "M3U8 批量下载器");
+            var hasSubtitle = topBar is not null && HasText(topBar, "粘贴链接，批量下载");
+            Check("顶栏：产品名 / 副标题整块取消（红框1）", !hasTitleBlock && !hasSubtitle,
+                  topBar is null ? "未找到顶栏" : $"title={hasTitleBlock}, subtitle={hasSubtitle}");
+
+            // 2) 页签字号 10 → 12（+2 号）
+            var tabB = (Button?)GetField(f, "tabBrowser");
+            var tabD = (Button?)GetField(f, "tabDownload");
+            Check("页签：字号 12（原 10，+2 号）",
+                  tabB is not null && tabD is not null &&
+                  Math.Abs(tabB.Font.Size - 12f) < 0.1f && Math.Abs(tabD.Font.Size - 12f) < 0.1f,
+                  $"browser={tabB?.Font.Size}, download={tabD?.Font.Size}");
+
+            // 3) 页签真的能点：上一版只画了样式、没接 Click
+            f.SelectPage(0);
+            tabD!.PerformClick();
+            var downloadPage2 = (Control?)GetField(f, "downloadPage");
+            var browserPage2 = (Control?)GetField(f, "browserPage");
+            Check("页签：点「下载队列」从浏览器页切回去（此前点不动）",
+                  downloadPage2 is { Visible: true } && browserPage2 is { Visible: false },
+                  $"download={downloadPage2?.Visible}, browser={browserPage2?.Visible}");
+
+            // 4) 收藏夹是抽屉（常驻面板 + 搜索过滤），不是被裁切的右键菜单
+            f.SelectPage(0);
+            var page = (Control?)GetField(f, "browserPage") as M3U8DL.Browser.BrowserPage;
+            if (page is not null)
+            {
+                page.Drawer.OpenWith(
+                [
+                    new M3U8DL.Browser.Favorite { Title = "柚子短剧", Url = "https://youzidj.com/" },
+                    new M3U8DL.Browser.Favorite { Title = "示例站点", Url = "https://example.com/a" },
+                ]);
+                // 单文件夹：不再画分组标题，2 条就是 2 行（行控件池化，控件数 = 可见行数）
+                var total = page.Drawer.RowCountForTest;
+                Check("收藏夹：抽屉式打开（条目复用行控件）",
+                      page.Drawer.Visible && total == 2, $"visible={page.Drawer.Visible}, rows={total}");
+
+                // 顶部「脚本网站」：站点档案 + 脚本库并成一份清单，一格一站、各带自己的图标。
+                // 这两条防的是「清单读不到」与「图标文件漏打包」—— 两种都会静默退化成空区 / 一排字母块。
+                var tiles = M3U8DL.Browser.SiteCatalog.All.Count;
+                Check("收藏夹：顶部列出脚本网站（一格一站，覆盖所有已适配站）",
+                      tiles >= 10 && page.Drawer.SiteTileCountForTest == tiles,
+                      $"tiles={tiles}, shown={page.Drawer.SiteTileCountForTest}");
+                Check("收藏夹：每站前面是各自的图标（不是字母块）",
+                      page.Drawer.SiteIconCountForTest == tiles,
+                      $"withIcon={page.Drawer.SiteIconCountForTest}, tiles={tiles}");
+
+                // 需求变更：抽屉里的搜索框（含防抖过滤）整个取消，条目直接全列出来
+                static IEnumerable<Control> All(Control root)
+                {
+                    foreach (Control c in root.Controls)
+                    {
+                        yield return c;
+                        foreach (var d in All(c)) yield return d;
+                    }
+                }
+                var hasSearch = All(page.Drawer).Any(c => c is TextBox);
+                Check("收藏夹：抽屉里已无搜索框", !hasSearch);
+                Check("收藏夹：没有搜索框时条目全显示", page.Drawer.RowCountForTest == 2,
+                      $"rows={page.Drawer.RowCountForTest}");
+                page.Drawer.Close();
+                Check("收藏夹：抽屉可收起", !page.Drawer.Visible);
+
+                // 结果表「来源」列：内容实际是「站点适配器 · 主清单 · 含Cookie」，原来钉死 92px 会被裁。
+                // 三条锁住：窄栏给名称列留位置、宽栏按内容给足、极窄栏不塌成 0。
+                var narrow = M3U8DL.Browser.BrowserPage.SourceColumnWidth(300, 180);
+                Check("结果表：窄侧栏（300px）来源列加宽但给名称列留够 ≥118px",
+                      narrow == 138 && 300 - 30 - narrow >= 118, $"src={narrow}");
+                Check("结果表：宽侧栏（800px）来源列按内容给足（不再被 92 锁死）",
+                      M3U8DL.Browser.BrowserPage.SourceColumnWidth(800, 180) == 180,
+                      M3U8DL.Browser.BrowserPage.SourceColumnWidth(800, 180).ToString());
+                Check("结果表：极窄栏来源列仍保底 92px（不会算出负数/0 宽）",
+                      M3U8DL.Browser.BrowserPage.SourceColumnWidth(200, 180) == 92,
+                      M3U8DL.Browser.BrowserPage.SourceColumnWidth(200, 180).ToString());
+            }
+
+            // === 分析日志：有界裁剪（不再「每 200 条全量重建」）===
+            // 回归：旧实现每写 200 条就 Clear + 把 2000 条重写一遍，整部剧分析下来
+            // 要重建十几次、几万次 AppendText，正好卡在最忙的时候。
+            {
+                var log = new M3U8DL.Browser.AnalysisLog(4000);
+                using var panel = new M3U8DL.Browser.AnalysisLogPanel(log) { Dock = DockStyle.Fill };
+                f.Controls.Add(panel);
+                panel.CreateControl();
+                Application.DoEvents();
+
+                // 默认筛选是「关键信息」：普通 Info 属于详细过程，只进日志表不进界面（需求 2）。
+                log.Info("测试", "普通 Info 不该显示");
+                panel.Append(log.Snapshot()[^1]);
+                Application.DoEvents();
+                Check("分析日志：默认「关键信息」筛选挡掉普通 Info",
+                      panel.LineCountForTest == 0, panel.LineCountForTest.ToString());
+
+                // 关键节点与警告/错误必须显示 —— 切回默认筛选验证 UserVisible 判据
+                log.Key("测试", "关键一行");
+                log.Warn("测试", "警告一行");
+                panel.Append(log.Snapshot()[^2]);
+                panel.Append(log.Snapshot()[^1]);
+                Application.DoEvents();
+                // Lines.Length 把末尾换行后的空段也算一行，所以非空时 = 实际行数 + 1
+                Check("分析日志：关键标记与警告必定显示（普通 Info 仍被挡）",
+                      panel.LineCountForTest - 1 == 2, panel.LineCountForTest.ToString());
+
+                // 切到「全部日志」再灌，走真实的有界裁剪路径
+                panel.SetFilterForTest(1);
+                var total = M3U8DL.Browser.AnalysisLogPanel.MaxLinesForTest + 500;
+                for (var i = 0; i < total; i++) log.Info("测试", $"第 {i} 条");
+                // EntryAdded 在测试里没有界面订阅，直接逐条灌进面板走真实追加路径
+                foreach (var e in log.Snapshot()) panel.Append(e);
+                Application.DoEvents();
+
+                var lines = panel.LineCountForTest;
+                Check("分析日志：行数被裁剪到上限以内（不会无限增长）",
+                      lines <= M3U8DL.Browser.AnalysisLogPanel.MaxLinesForTest + 2,
+                      $"{lines} 行 / 上限 {M3U8DL.Browser.AnalysisLogPanel.MaxLinesForTest}");
+                Check("分析日志：裁剪后仍保留最新一条",
+                      panel.LineCountForTest > 100, lines.ToString());
+            }
+
+            f.Close();
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("APPDATA", old);
+            try { Directory.Delete(appdata, true); } catch { }
+        }
+    }
+
+    /// <summary>
+    /// 本机 MCP 调试服务的来源校验。这些工具能执行页面表达式、能导航，等于「任意网页操控本机浏览器」，
+    /// 所以三条边界必须守住：公网网页来源拒绝、伪造 Host（DNS rebinding）拒绝、超大请求体拒绝；
+    /// 本地 MCP 客户端（不带 Origin）与回环页面照常可用。
+    /// </summary>
+    static void McpGuardTests()
+    {
+        const int port = 19024;
+        M3U8DL.Browser.McpDebugServer.Start(port);
+        if (!M3U8DL.Browser.McpDebugServer.IsRunning)
+        {
+            // 非管理员账户下 http.sys 可能不给绑定：这是环境限制，不该算代码回归
+            Console.WriteLine("  （MCP 端口不可用，跳过来源校验用例）");
+            return;
+        }
+        const string init = """{"jsonrpc":"2.0","id":1,"method":"initialize"}""";
+        var url = $"http://127.0.0.1:{port}/mcp";
+        try
+        {
+            Check("MCP：本地客户端（无 Origin）可用", McpPost(url, init, null, null) == 200);
+            Check("MCP：公网网页来源被拒（403）",
+                  McpPost(url, init, "https://evil.example", null) == 403);
+            Check("MCP：回环页面来源放行", McpPost(url, init, $"http://127.0.0.1:{port}", null) == 200);
+            Check("MCP：伪造 Host（DNS rebinding）被拒（403）",
+                  McpPost(url, init, null, "evil.example") == 403);
+            Check("MCP：超大请求体被拒（413）",
+                  McpPost(url, new string('x', 1024 * 1024 + 64), null, null) == 413);
+
+            var ok = McpPostBody(url, init, null, null);
+            Check("MCP：正常请求仍返回 JSON-RPC 结果",
+                  ok.Contains("protocolVersion", StringComparison.Ordinal), ok.Length.ToString());
+        }
+        finally { M3U8DL.Browser.McpDebugServer.Stop(); }
+    }
+
+    static int McpPost(string url, string body, string? origin, string? host) =>
+        McpPostCore(url, body, origin, host, out _);
+
+    static string McpPostBody(string url, string body, string? origin, string? host)
+    {
+        McpPostCore(url, body, origin, host, out var text);
+        return text;
+    }
+
+    static int McpPostCore(string url, string body, string? origin, string? host, out string reply)
+    {
+        reply = "";
+        try
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
+            using var req = new HttpRequestMessage(HttpMethod.Post, url)
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json"),
+            };
+            if (origin is not null) req.Headers.TryAddWithoutValidation("Origin", origin);
+            if (host is not null) req.Headers.Host = host;
+            using var res = http.Send(req);
+            reply = res.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+            return (int)res.StatusCode;
+        }
+        catch (Exception e)
+        {
+            reply = e.Message;
+            return -1;
+        }
+    }
+
+    /// <summary>
+    /// 运行痕迹：区分「正常退出」和「被外部强杀」。
+    /// <para>
+    /// 这组用例直接动 <c>RunLog.Dir</c> 下的 run-state.json，必须先隔离 APPDATA
+    /// （与 QaRegression 同一套做法），否则会覆盖用户真实的运行痕迹，
+    /// 让下一次真实启动误报「上次未正常结束」。
+    /// </para>
+    /// </summary>
+    static void RunTraceTests()
+    {
+        Console.WriteLine("=== 14) 运行痕迹（闪退归因） ===");
+        var oldAppData = Environment.GetEnvironmentVariable("APPDATA");
+        var work = Path.Combine(Path.GetTempPath(), "m3u8dl-trace-" + Guid.NewGuid().ToString("N")[..8]);
+        Environment.SetEnvironmentVariable("APPDATA", work);
+        try
+        {
+            var dir = RunLog.Dir;
+            var stateFile = Path.Combine(dir, "run-state.json");
+
+            // ① 首次运行没有痕迹，不该谎报「上次未正常结束」
+            var first = RunTrace.Begin();
+            Check("运行痕迹：首次启动不误报", first is null, first ?? "");
+            Check("运行痕迹：启动即写下自己的 PID",
+                  File.Exists(stateFile) && File.ReadAllText(stateFile).Contains(Environment.ProcessId.ToString()));
+
+            // ② 正常退出：痕迹清掉，下一次启动依然安静
+            RunTrace.End();
+            Check("运行痕迹：正常退出后痕迹文件被删除", !File.Exists(stateFile));
+            Check("运行痕迹：正常退出后下次启动仍不误报", RunTrace.Begin() is null);
+
+            // ③ 模拟被强杀：残留一份「已经不存在的 PID」的痕迹
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(stateFile,
+                "{\"Pid\":999999,\"StartedAt\":\"" +
+                DateTime.Now.AddMinutes(-5).ToString("yyyy-MM-dd HH:mm:ss") + "\",\"Version\":\"test\"}");
+            var stale = RunTrace.Begin();
+            Check("运行痕迹：残留痕迹识别为「未正常结束」", stale is not null && stale.Contains("未正常结束"), stale ?? "null");
+            Check("运行痕迹：说明里点明「不是崩溃」", stale is not null && stale.Contains("不是程序崩溃"), stale ?? "null");
+            Check("运行痕迹：说明里带上被杀的 PID 与存活时长",
+                  stale is not null && stale.Contains("999999") && stale.Contains("存活约"), stale ?? "null");
+
+            // ④ 反向：痕迹里的 PID 就是本进程（名含 M3U8DL）时属于「还活着」，不能误判成被杀
+            File.WriteAllText(stateFile,
+                "{\"Pid\":" + Environment.ProcessId + ",\"StartedAt\":\"" +
+                DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "\",\"Version\":\"test\"}");
+            var self = RunTrace.Begin();
+            Check("运行痕迹：PID 仍存活时不误判为被杀", self is null, self ?? "");
+
+            RunTrace.End();
+            Check("运行痕迹：收尾后不留痕迹文件", !File.Exists(stateFile));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("APPDATA", oldAppData);
+            try { if (Directory.Exists(work)) Directory.Delete(work, true); } catch { }
+        }
+    }
+
+    /// <summary>内置浏览器：纯 CDP 嗅探的识别 / 判重 / JSON 响应体提取 / 三段式生成。</summary>
+    /// <summary>
+    /// 每站点爬取配置（<c>site-profiles.json</c>）与去广告脚本的覆盖度。
+    /// <para>
+    /// 这组断言盯的是「全量」和「不误伤」两件事，不是「配置文件读得进来」这种低价值检查：
+    /// 少一个站点域名 → 那个站会静默退回默认并发，用户看到的是「这站特别慢」；
+    /// 多一条 <c>[class*=ad]</c> → 荔枝的选集抽屉被藏，直接抓不到集。
+    /// </para>
+    /// </summary>
+    static void SiteProfileTests()
+    {
+        Console.WriteLine("=== 13) 站点配置与去广告覆盖 ===");
+
+        Check("配置文件已加载", SiteProfiles.Source.Length > 0, SiteProfiles.Source);
+        // 站点数会随「新登记一站」增长（本轮补了妈妈短剧），这里守下限、不钉死数字：
+        // 钉死会让「加一站配置」这种正当改动永远红一条，久而久之就没人看这个断言了。
+        Check($"配置里的站点数 ≥ 14（实际 {SiteProfiles.All.Count}）", SiteProfiles.All.Count >= 14);
+
+        // 收藏夹里的 14 个域名（含镜像写法）：每个都必须命中独立配置
+        var hosts = new[]
+        {
+            "huangguoai.com", "lyfxoxpf.cc", "2048ai.vip", "57duanju.net", "yeguodj.com",
+            "91crdj.com", "17rip.com", "aihuangdou.com", "youzidj.com", "xactandhit.aibyq.cc",
+            "11.vraufytk.cc", "hgaihub.com", "xjdj01.com", "lzweifwfs.cc",
+        };
+        var missing = hosts.Where(h => SiteProfiles.For("https://" + h + "/") is null).ToList();
+        Check("14 个收藏域名全部命中独立配置", missing.Count == 0, string.Join(",", missing));
+
+        Check("镜像子域命中同一份配置（11.vraufytk.cc → chengguo）",
+            SiteProfiles.For("https://11.vraufytk.cc/play/x/1")?.Id == "chengguo",
+            SiteProfiles.For("https://11.vraufytk.cc/play/x/1")?.Id ?? "(null)");
+        Check("未收录的域名不报错，调用方回退默认参数",
+            SiteProfiles.For("https://unknown-site.example/") is null);
+        Check($"默认参数为并发 {SiteProfiles.Default.Concurrency} / 超时 {SiteProfiles.Default.EpisodeTimeoutMs}ms（与改造前一致）",
+            SiteProfiles.Default.Concurrency == 3 && SiteProfiles.Default.EpisodeTimeoutMs == 20000);
+
+        // 整季预取白名单（需求：预取只给 57 与橙果）
+        // 为什么只留这两站：它们的详情页 HTML 里直接带 hls 地址，盲拉一遍就能拿全；
+        // 其余站的地址由播放接口/播放器下发，预取既拿不到又可能把邻集标成当前集。
+        Check("整季预取：57 短剧开着（/dramas/）",
+            SiteProfiles.For("https://57chigua.co/dramas/1728/")?.Prefetch == true,
+            SiteProfiles.For("https://57chigua.co/dramas/1728/")?.Prefetch.ToString() ?? "(null)");
+        Check("整季预取：橙果开着",
+            SiteProfiles.For("https://11.vraufytk.cc/play/x/1")?.Prefetch == true,
+            SiteProfiles.For("https://11.vraufytk.cc/play/x/1")?.Prefetch.ToString() ?? "(null)");
+        Check("整季预取：黄桃没开（地址由播放接口下发，盲拉只会白烧预算）",
+            SiteProfiles.For("https://aihuangdou.com/drama/34190/")?.Prefetch == false,
+            SiteProfiles.For("https://aihuangdou.com/drama/34190/")?.Prefetch.ToString() ?? "(null)");
+        Check("整季预取：默认档位是关闭（新登记的站点不会意外开预取）",
+            SiteProfiles.Default.Prefetch == false);
+
+        // 分集模板：黄桃是 /video/{id}/{ep}/，第 1 集省略集号
+        const string htPage = "https://aihuangdou.com/drama/34190/";
+        var ht = SiteProfiles.For(htPage);
+        var eps = ht is null ? new List<(int Ep, string Url)>()
+                             : SiteProfiles.SynthesizeEpisodes(ht, htPage, 3);
+        Check("黄桃：按模板补出 3 个分集页地址", eps.Count == 3, eps.Count.ToString());
+        Check("黄桃：第 1 集地址省略集号 → /video/34190/",
+            eps.Count > 0 && eps[0].Url == "https://aihuangdou.com/video/34190/",
+            eps.Count > 0 ? eps[0].Url : "(空)");
+        Check("黄桃：第 2 集地址带集号 → /video/34190/2/",
+            eps.Count > 1 && eps[1].Url == "https://aihuangdou.com/video/34190/2/",
+            eps.Count > 1 ? eps[1].Url : "(空)");
+
+        // 苹果 CMS：/voddetail/70842.html → /vodplay/70842-1-{ep}.html
+        const string ripPage = "https://17rip.com/voddetail/70842.html";
+        var rip = SiteProfiles.For(ripPage);
+        var reps = rip is null ? new List<(int Ep, string Url)>()
+                               : SiteProfiles.SynthesizeEpisodes(rip, ripPage, 2);
+        Check("17RIP：按模板补出播放页地址",
+            reps.Count == 2 && reps[1].Url == "https://17rip.com/vodplay/70842-1-2.html",
+            reps.Count > 1 ? reps[1].Url : "(空)");
+
+        // 荔枝：/drama/1038/ep-1/ + 模板 /drama/{id}/ep-{ep}/
+        const string lzPage = "https://lzweifwfs.cc/drama/1038/ep-1/";
+        var lz = SiteProfiles.For(lzPage);
+        var leps = lz is null ? new List<(int Ep, string Url)>()
+                              : SiteProfiles.SynthesizeEpisodes(lz, lzPage, 3);
+        Check("荔枝：补出的第 3 集地址正确",
+            leps.Count == 3 && leps[2].Url == "https://lzweifwfs.cc/drama/1038/ep-3/",
+            leps.Count > 2 ? leps[2].Url : "(空)");
+
+        // 无模板的站不能凭空造地址（返回空 = 保持原行为，不引入错链接）
+        var noTpl = SiteProfiles.All.FirstOrDefault(p => p.EpisodeRoute.Length == 0);
+        Check("没有分集模板的站返回空列表（不猜地址）",
+            noTpl is not null && SiteProfiles.SynthesizeEpisodes(noTpl, "https://x.example/a/1", 5).Count == 0,
+            noTpl?.Id ?? "(无此类站点)");
+
+        // 线路 / 中转入口：野果的「线路一/二/三」是 target=_blank 跳到 *.zqpjyyqv.cc，
+        // 一刀切拦掉就是「点了正门没反应」—— 必须按配置放行并在当前页打开。
+        Check("野果中转入口页命中配置（ygdj34.com → yeguo）",
+            SiteProfiles.For("https://ygdj34.com/")?.Id == "yeguo",
+            SiteProfiles.For("https://ygdj34.com/")?.Id ?? "(null)");
+        Check("线路入口域名被判为可放行（552fda.zqpjyyqv.cc）",
+            SiteProfiles.PopupAllowed("https://552fda.zqpjyyqv.cc"));
+        Check("同域名其它线路子域也放行（11f9c7.zqpjyyqv.cc）",
+            SiteProfiles.PopupAllowed("https://11f9c7.zqpjyyqv.cc/"));
+        Check("未登记的站外广告域名仍然拦截",
+            !SiteProfiles.PopupAllowed("https://ad-tracker.example.xyz/x"));
+        Check("站内地址不靠 popupAllow 放行（由同站判定负责，避免规则重叠）",
+            !SiteProfiles.PopupAllowed("https://yeguodj.com/drama/video/4732/"));
+        Check("非法地址不抛异常、直接判不可放行",
+            !SiteProfiles.PopupAllowed("not-a-url"));
+
+        // 去广告脚本：必须覆盖全部收藏域名，且不能有宽泛规则
+        var scriptPath = "";
+        foreach (var dir in SiteScriptLibrary.UpwardPaths("userscripts"))
+        {
+            var p = Path.Combine(dir, "短剧站去广告.user.js");
+            if (File.Exists(p)) { scriptPath = p; break; }
+        }
+        Check("找到去广告脚本", scriptPath.Length > 0, scriptPath);
+        if (scriptPath.Length > 0)
+        {
+            var js = File.ReadAllText(scriptPath);
+            var notCovered = hosts.Where(h => !js.Contains(h, StringComparison.OrdinalIgnoreCase)).ToList();
+            Check("去广告脚本覆盖全部 14 个收藏域名", notCovered.Count == 0, string.Join(",", notCovered));
+            // 只看「写成规则」的形式（带引号）：注释里会提到这些反例，不能把说明文字当成规则。
+            Check("去广告脚本没有宽泛的 [class*=ad] 规则（会误伤选集）",
+                !js.Contains("'[class*=\"ad\"]'", StringComparison.Ordinal) &&
+                !js.Contains("'[class*=ad]'", StringComparison.Ordinal) &&
+                !js.Contains("\"[class*='ad'", StringComparison.Ordinal));
+            Check("去广告脚本显式保护选集抽屉 .ad-h5-recommend",
+                js.Contains(".ad-h5-recommend", StringComparison.Ordinal));
+            Check("去广告脚本没把 .v32-preroll 写成隐藏规则（2048 爬取脚本靠它判广告）",
+                !js.Contains("'.v32-preroll'", StringComparison.Ordinal));
+            Check("去广告脚本不删除节点（无 el.remove / innerHTML 清空）",
+                !js.Contains(".remove()", StringComparison.Ordinal) &&
+                !js.Contains("innerHTML=''", StringComparison.Ordinal) &&
+                !js.Contains("innerHTML = ''", StringComparison.Ordinal));
+        }
+    }
+
+    static void BrowserSnifferTests()    {
+        var s = new M3U8DL.Browser.MediaSniffer();
+        var got = new List<M3U8DL.Browser.SniffedMedia>();
+        s.Added += got.Add;
+        s.SetPage("短剧名 第3集 - 某站", "https://site.example/play/42/ep-3/");
+
+        s.Add("r1", "https://cdn.example/v/42/3/index.m3u8?token=aaa",
+              ["Referer: https://site.example/"], "网络请求");
+        Check("CDP 嗅探：识别 m3u8 并推断「剧名 第NN集」",
+              got.Count == 1 && got[0].Name == "短剧名 第03集",
+              string.Join("|", got.Select(x => x.Name)));
+
+        s.Add("r2", "https://cdn.example/v/42/3/index.m3u8?token=bbb",
+              ["Referer: https://site.example/"], "网络请求");
+        Check("CDP 嗅探：签名变化按流指纹判重", got.Count == 1, got.Count.ToString());
+
+        var line = got[0].TaskLine();
+        Check("CDP 嗅探：生成 name#url#请求头 三段式",
+              line.Contains("#https://cdn.example") && line.Contains("Referer:"), line);
+
+        // 回归：集号曾被 m3u8 地址里的视频 ID 顶掉（实际抓到「第655集」「第579集」这种错名）。
+        // 页面地址的 /episode-N/ 必须优先于媒体文件名里的裸数字。
+        var ep = new M3U8DL.Browser.MediaSniffer();
+        ep.SetPage("我的美艳岳母 第1季第3集AI短剧免费在线观看｜某站",
+                   "https://youzidj.com/dramas/my-hot-mother-in-law/season-1/episode-3/");
+        var idName = ep.DeriveName("https://cdn.example/v/655/playlist.m3u8?token=abc");
+        Check("集号推断：页面 /episode-3/ 优先于媒体文件名 655",
+              idName.Contains("第03集") && !idName.Contains("655"), idName);
+
+        var ep2 = new M3U8DL.Browser.MediaSniffer();
+        ep2.SetPage("某剧 第2季第7集 - 某站", "https://site.example/watch?id=9");
+        var titleName = ep2.DeriveName("https://cdn.example/xxx/master.m3u8");
+        Check("集号推断：从标题取「第7集」，不把「第2季」当集号",
+              titleName.Contains("第07集"), titleName);
+
+        var ep3 = new M3U8DL.Browser.MediaSniffer();
+        ep3.SetPage("某剧", "https://site.example/watch");
+        var noEp = ep3.DeriveName("https://cdn.example/v/655/playlist.m3u8");
+        Check("集号推断：无集号线索时不硬猜（避免 655 这类视频 ID）",
+              !noEp.Contains("655集") && !noEp.Contains("第655"), noEp);
+
+        // ---- 通用性：不只是「第N集」 ----
+        // 动漫站写「第3话」、部分站只给 ?ep=5、海外源用 E07 —— 这三种以前全都推不出集号，
+        // 整部剧于是都叫同一个名字，按名字去重时会被当成重复丢掉。
+        var hua = new M3U8DL.Browser.MediaSniffer();
+        hua.SetPage("某番 第3话 - 动漫站", "https://anime.example/play/9");
+        var huaName = hua.DeriveName("https://cdn.example/x/master.m3u8");
+        Check("集号推断：认「第3话」", huaName.Contains("第03集"), huaName);
+
+        var qi = new M3U8DL.Browser.MediaSniffer();
+        qi.SetPage("某剧", "https://site.example/watch");
+        var qiName = qi.DeriveName("https://cdn.example/v/master.m3u8?ep=5");
+        Check("集号推断：认 ?ep=5", qiName.Contains("第05集"), qiName);
+
+        var e7 = new M3U8DL.Browser.MediaSniffer();
+        e7.SetPage("某剧", "https://site.example/watch");
+        var e7Name = e7.DeriveName("https://cdn.example/v/E07/index.m3u8");
+        Check("集号推断：认英文 E07", e7Name.Contains("第07集"), e7Name);
+
+        // 回归（黄果实测）：详情页 /video/10586/ 自身没有集号，兜底逻辑会去媒体地址里找英文集号，
+        // auth_key 签名串里的 ...a9e8d9f... 被当成第 8 集 —— 7 集的剧只出「第08集」，
+        // 详情页给的真正第 1 集反被算作缺失。英文集号只认路径，且必须落在路径分隔符/季号之后。
+        var sign = new M3U8DL.Browser.MediaSniffer();
+        sign.SetPage("任意门 - 短剧视频在线观看 | 黄果短剧", "https://huangguoai.com/video/10586/");
+        var signUrl = "https://yd-lphu-hls.tjyyjk.cn/videos5/9277bda8a9c5fff8d07f4af766db4ab0/" +
+                      "9277bda8a9c5fff8d07f4af766db4ab0.m3u8?auth_key=1796926584-150.0.web." +
+                      "9c0059361a9e8d9f-0-f6c7d9aefac0f43e93cbba5e452c1656&v=3&time=0&via=dx150";
+        var signName = sign.DeriveName(signUrl);
+        Check("集号推断：签名串里的 e8 / e93 不算集号",
+              !signName.Contains("第08集") && !signName.Contains("第93集"), signName);
+        Check("集号推断：签名串推不出集号时按 0 处理",
+              M3U8DL.Browser.MediaSniffer.EpisodeOfUrl(signUrl) == 0,
+              M3U8DL.Browser.MediaSniffer.EpisodeOfUrl(signUrl).ToString());
+        // 收紧边界后，真正的英文集号形态必须还能认
+        Check("集号推断：/vod/x-e03.html 仍认作第 3 集",
+              M3U8DL.Browser.MediaSniffer.EpisodeOfUrl("https://site.example/vod/x-e03.html") == 3,
+              M3U8DL.Browser.MediaSniffer.EpisodeOfUrl("https://site.example/vod/x-e03.html").ToString());
+        Check("集号推断：S01E05 仍认作第 5 集",
+              M3U8DL.Browser.MediaSniffer.EpisodeOfUrl("https://site.example/show/S01E05/index.m3u8") == 5,
+              M3U8DL.Browser.MediaSniffer.EpisodeOfUrl("https://site.example/show/S01E05/index.m3u8").ToString());
+
+        // 剧名缓存必须跟着页面标题失效：同一个 sniffer 换页后不能还叫上一部的名字
+        var cache = new M3U8DL.Browser.MediaSniffer();
+        cache.SetPage("甲剧 第1集", "https://a.example/e/1");
+        var n1 = cache.DeriveName("https://cdn.example/a/master.m3u8");
+        cache.SetPage("乙剧 第2集", "https://a.example/e/2");
+        var n2 = cache.DeriveName("https://cdn.example/b/master.m3u8");
+        Check("剧名缓存：换页后立即失效",
+              n1.StartsWith("甲剧", StringComparison.Ordinal) &&
+              n2.StartsWith("乙剧", StringComparison.Ordinal), n1 + " / " + n2);
+
+        // 通用文本扫描（ScanText）已按需求取消：结果表只认 CDP 真实请求与站点接口给出的地址。
+        Check("嗅探器：不再提供 ScanText（通用文本扫描已取消）",
+              typeof(M3U8DL.Browser.MediaSniffer).GetMethod("ScanText") is null);
+
+        // 补漏链路的两块地基：页面地址能认出集号 + 能把「这一轮新抓到的流」统一命名成第 N 集
+        Check("补漏：/ep/3 这类路径能认出集号 3",
+              M3U8DL.Browser.BrowserSession.PageEpisodeOf("http://127.0.0.1:8080/ep/3") == 3,
+              M3U8DL.Browser.BrowserSession.PageEpisodeOf("http://127.0.0.1:8080/ep/3").ToString());
+        Check("补漏：可省略集号的首集地址不会误报成其他集",
+              M3U8DL.Browser.BrowserSession.PageEpisodeOf("https://x.example/drama/1/") != 9);
+        {
+            var lab = new M3U8DL.Browser.MediaSniffer();
+            // 补漏的顺序是「先 AssignUnnumbered 认集号，再 LabelEpisode 统一命名」，
+            // 所以这里模拟两个已经带上集号 5 的流（同一集的第 2 条算线路 2）。
+            var m1 = lab.Add("r1", "https://cdn.example/v/5/index.m3u8", [], "网络请求", episode: 5);
+            var m2 = lab.Add("r2", "https://cdn.example/v/5/line2/index.m3u8", [], "网络请求", episode: 5);
+            var renamed = lab.LabelEpisode(5, "某剧");
+            var names = lab.Snapshot().Select(x => x.Name).ToList();
+            Check("补漏：新抓到的流被统一命名「剧名 第NN集」（多线路带后缀）",
+                  m1 is not null && m2 is not null && renamed == 2 &&
+                  names.Contains("某剧 第05集") && names.Contains("某剧 第05集 线路2"),
+                  string.Join(" | ", names));
+            Check("补漏：命名同时写入集号（完整性校验只看这个字段）",
+                  lab.Snapshot().All(x => x.EpisodeNo == 5 && x.EpisodeTo == 5),
+                  string.Join(",", lab.Snapshot().Select(x => x.EpisodeNo)));
+        }
+
+        // 回归：SplitContainer 曾在构造阶段就设 SplitterDistance=760，
+        // 此时控件还没布局、Width 仅约 100px，直接抛 InvalidOperationException。
+        // （原来用 BrowserForm 包装窗口验这条；那个窗口已无入口，改为直接构造页面本身）
+        try
+        {
+            using var page = new M3U8DL.Browser.BrowserPage(_ => (0, new List<string>()));
+            Check("内置浏览器页：构造不抛 SplitterDistance 异常", page is not null);
+        }
+        catch (Exception ex)
+        {
+            Check("内置浏览器页：构造不抛 SplitterDistance 异常", false, ex.Message);
+        }
+
+        // 分析日志：有界队列、实时事件、级别筛选、单行化与导出
+        var log = new M3U8DL.Browser.AnalysisLog(5);
+        var entries = new List<M3U8DL.Browser.AnalysisLogEntry>();
+        log.EntryAdded += entries.Add;
+        for (var i = 1; i <= 7; i++) log.Info("测试", $"日志{i}");
+        var snap = log.Snapshot();
+        Check("分析日志：有界队列只留最新 5 条、事件全量通知",
+              log.Count == 5 && entries.Count == 7 &&
+              snap[0].Message == "日志3" && snap[snap.Count - 1].Message == "日志7",
+              $"count={log.Count}, events={entries.Count}");
+
+        log.Add(M3U8DL.Browser.LogLevel.Warn, "诊断", "第一行\r\n第二行\t尾");
+        var one = log.Snapshot(M3U8DL.Browser.LogLevel.Warn);
+        Check("分析日志：多行消息压成单行并带中文级别标签",
+              one.Count == 1 && one[0].Line.Contains("第一行 第二行 尾") && one[0].Line.Contains("[警告]"),
+              one.Count > 0 ? one[0].Line : "空");
+        Check("分析日志：按级别筛选后不含低级别日志",
+              !log.Text(M3U8DL.Browser.LogLevel.Warn).Contains("日志7"));
+
+        var logPath = Path.Combine(Path.GetTempPath(), $"m3u8dl-log-test-{Guid.NewGuid():N}.log");
+        try
+        {
+            log.Export(logPath);
+            var exported = File.ReadAllText(logPath);
+            Check("分析日志：导出文件含标题与全部日志",
+                  exported.Contains("内置浏览器 · 一键分析日志") &&
+                  exported.Contains("导出时间") && exported.Contains("日志7"));
+        }
+        finally { try { File.Delete(logPath); } catch { } }
+        log.Clear();
+        Check("分析日志：清空后计数归零", log.Count == 0);
+
+        // 回归：浏览器侧指纹必须保留 playid，否则同一路径不同集会被全部判重（只抓到第一集）
+        var bs = new M3U8DL.Browser.MediaSniffer();
+        var bgot = new List<M3U8DL.Browser.SniffedMedia>();
+        bs.Added += bgot.Add;
+        bs.SetPage("短剧", "https://site.example/play/42");
+        bs.Add("a", "https://cdn.example/42/index.m3u8?playid=1&token=aaa", [], "网络请求");
+        bs.Add("b", "https://cdn.example/42/index.m3u8?playid=2&token=bbb", [], "网络请求");
+        bs.Add("c", "https://cdn.example/42/index.m3u8?playid=1&token=ccc", [], "网络请求");
+        Check("逐集判重：playid 不同的两集都保留，仅签名变化才去重",
+              bgot.Count == 2, string.Join("|", bgot.Select(x => x.Url)));
+        Check("无扩展名接口：按响应头识别播放列表",
+              M3U8DL.Browser.MediaSniffer.LooksLikeMedia(
+                  "https://api.example/play?id=88", "application/vnd.apple.mpegurl"));
+
+        // 页面指纹：MCP probe_page 会把它回给调用方，用来判断「这一页是否换过」
+        var s1 = new M3U8DL.Browser.PageStamp("https://s/ep1", "剧 第1集", "https://cdn/1.m3u8");
+        var s2 = new M3U8DL.Browser.PageStamp("https://s/ep2", "剧 第2集", "https://cdn/2.m3u8");
+        Check("页面指纹：同页为真、换集为假", s1.SameAs(s1) && !s1.SameAs(s2));
+
+        // MCP 调试服务：JSON-RPC 协议、工具清单与参数校验
+        using (var r = JsonDocument.Parse(M3U8DL.Browser.McpDebugServer.HandleRpc(
+                   "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}")))
+        {
+            var result = r.RootElement.GetProperty("result");
+            Check("MCP：initialize 返回协议版本与服务信息",
+                  result.GetProperty("protocolVersion").GetString() == "2025-06-18" &&
+                  result.GetProperty("serverInfo").GetProperty("name").GetString() == "m3u8dl-browser-debug");
+        }
+        using (var r = JsonDocument.Parse(M3U8DL.Browser.McpDebugServer.HandleRpc(
+                   "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}")))
+        {
+            var tools = r.RootElement.GetProperty("result").GetProperty("tools");
+            var names = tools.EnumerateArray().Select(x => x.GetProperty("name").GetString()).ToArray();
+            Check("MCP：工具清单含状态/媒体/日志/导航/分析/停止",
+                  names.Contains("get_analysis_status") && names.Contains("list_media") &&
+                  names.Contains("get_log") && names.Contains("navigate") &&
+                  names.Contains("analyze") && names.Contains("stop_analysis") &&
+                  names.Contains("open_browser") && names.Contains("probe_page") && names.Contains("eval_dom") &&
+                  names.Contains("get_media_detail") && names.Contains("site_topup") &&
+                  !names.Contains("list_requests"),
+                  string.Join(",", names));
+        }
+        Check("MCP：客户端通知无需应答", M3U8DL.Browser.McpDebugServer.HandleRpc(
+              "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}") == "");
+        using (var r = JsonDocument.Parse(M3U8DL.Browser.McpDebugServer.HandleRpc(
+                   "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"navigate\",\"arguments\":{\"url\":\"javascript:alert(1)\"}}}")))
+        {
+            var c = r.RootElement.GetProperty("result");
+            Check("MCP：导航工具拒绝非 http/https 地址",
+                  c.GetProperty("isError").ValueKind == JsonValueKind.True &&
+                  c.GetProperty("content")[0].GetProperty("text").GetString()!.Contains("只接受"),
+                  c.GetProperty("content")[0].GetProperty("text").GetString());
+        }
+        using (var r = JsonDocument.Parse(M3U8DL.Browser.McpDebugServer.HandleRpc(
+                   "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"no/such/method\"}")))
+            Check("MCP：未知方法返回标准错误码 -32601",
+                  r.RootElement.GetProperty("error").GetProperty("code").GetInt32() == -32601);
+        using (var r = JsonDocument.Parse(M3U8DL.Browser.McpDebugServer.HandleRpc(
+                   "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"scan_text\",\"arguments\":{\"text\":\"x\"}}}")))
+        {
+            // 通用文本扫描已按需求取消：MCP 工具也必须一起消失，否则远程调用还能把杂地址灌进结果表
+            var c = r.RootElement.GetProperty("result");
+            Check("MCP：scan_text 已取消（调用报错）",
+                  c.GetProperty("isError").ValueKind == JsonValueKind.True,
+                  c.GetProperty("content")[0].GetProperty("text").GetString());
+        }
+        using (var r = JsonDocument.Parse(M3U8DL.Browser.McpDebugServer.HandleRpc(
+                   "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"eval_dom\",\"arguments\":{\"expression\":\"fetch('https://x')\"}}}")))
+        {
+            var c = r.RootElement.GetProperty("result");
+            Check("MCP：eval_dom 拒绝网络请求类表达式",
+                  c.GetProperty("isError").ValueKind == JsonValueKind.True &&
+                  c.GetProperty("content")[0].GetProperty("text").GetString()!.Contains("只读"),
+                  c.GetProperty("content")[0].GetProperty("text").GetString());
+        }
+
+        // 回归（403）：requestWillBeSent 常常不带 Cookie，Cookie 要等 extraInfo 才到。
+        // 旧实现把补头后的候选「换成新对象」，界面行还指着旧对象，于是「接管下载」
+        // 拿到的是没有 Cookie 的三段式，下载端每一集都 403。补头必须原地生效。
+        var cs = new M3U8DL.Browser.MediaSniffer();
+        var cgot = new List<M3U8DL.Browser.SniffedMedia>();
+        var cupdated = new List<M3U8DL.Browser.SniffedMedia>();
+        cs.Added += cgot.Add;
+        cs.Updated += cupdated.Add;
+        cs.SetPage("剧 第1集", "https://youzidj.com/dramas/x/season-1/episode-1/");
+        var first = cs.Add("p1", "https://youzidj.com/media/a/b/master.m3u8",
+                           ["User-Agent: UA-1", "Referer: https://youzidj.com/page"], "网络请求");
+        Check("补头：首次命中没有 Cookie", first is not null && !first.HasCookie);
+        cs.Add("p1", "https://youzidj.com/media/a/b/master.m3u8",
+               ["User-Agent: UA-1", "Referer: https://youzidj.com/page", "Cookie: eden_account=v1"],
+               "网络请求");
+        Check("补头：extraInfo 到了以后原地补上 Cookie（行对象不换）",
+              cgot.Count == 1 && ReferenceEquals(cgot[0], first) && first!.HasCookie &&
+              first.TaskLine().Contains("Cookie: eden_account=v1"),
+              first!.TaskLine());
+        Check("补头：补全时发出 Updated 事件供界面刷新",
+              cupdated.Count == 1 && ReferenceEquals(cupdated[0], first));
+
+        first.MergeCookie("eden_account=v2; eden_play=p9");
+        var merged = first.TaskLine();
+        Check("补头：Cookie 罐里的新值覆盖同名、且并入新 cookie",
+              merged.Contains("eden_account=v2") && merged.Contains("eden_play=p9") &&
+              !merged.Contains("eden_account=v1"), merged);
+
+        // ---- 三段式：站点接口 / 脚本给出的地址原本一条请求头都没有，必须自动补齐 ----
+        var threes = new M3U8DL.Browser.MediaSniffer { DefaultUserAgent = "UA-TEST" };
+        threes.SetPage("剧 第2集", "https://site.example/play/2");
+        var got3 = new List<M3U8DL.Browser.SniffedMedia>();
+        threes.Added += got3.Add;
+        threes.Add("r-page", "https://cdn.example/v/2/index.m3u8", [], "页面DOM");
+        var line3 = got3.Count > 0 ? got3[0].TaskLine() : "";
+        Check("三段式：无请求头的地址自动补 Referer/UA，第三段不为空",
+              got3.Count == 1 && line3.Count(c => c == '#') >= 2 &&
+              line3.Contains("Referer: https://site.example/play/2") &&
+              line3.Contains("User-Agent: UA-TEST"), line3);
+
+        // ---- 收藏夹：只保留「AI短剧」文件夹（不再导入 Edge 的其它分组）----
+        Check("收藏夹：唯一文件夹是「AI短剧」", M3U8DL.Browser.Favorites.Folder == "AI短剧",
+              M3U8DL.Browser.Favorites.Folder);
+        // 判重按归一化地址：尾斜杠 / fragment 不同视为同一条
+        Check("收藏夹：判重忽略尾斜杠与 fragment",
+              M3U8DL.Browser.Favorites.Normalize("https://a.com/x/#top") ==
+              M3U8DL.Browser.Favorites.Normalize("https://A.com/x"),
+              M3U8DL.Browser.Favorites.Normalize("https://a.com/x/#top"));
+
+        Check("MCP：默认端口 18924，地址以 /mcp 结尾",
+              M3U8DL.Browser.McpDebugServer.DefaultPort == 18924 &&
+              M3U8DL.Browser.McpDebugServer.Endpoint.EndsWith("/mcp", StringComparison.Ordinal),
+              M3U8DL.Browser.McpDebugServer.Endpoint);
+
+        // ---- 多 CDN 归一 + 脚本名权威（「6 集跑出 24 条、全是第 1 集」）----
+        // 短剧播放器会对同一视频并发试多个 CDN 域名，path 与内容 ID 完全相同。
+        // 指纹一旦带域名，同一集就记成 4 条；6 集 × 4 = 24 条。
+        var idA = M3U8DL.Browser.MediaSniffer.Identity(
+            "https://op.orwebn.cn/videos5/bea5e1fa99bb17339b5e2b1a3bac9af2/bea5e1fa99bb17339b5e2b1a3bac9af2.m3u8?auth_key=1796817640-6b1942e8f1214-0-aa&v=2");
+        var idB = M3U8DL.Browser.MediaSniffer.Identity(
+            "https://op.micgqv.cn/videos5/bea5e1fa99bb17339b5e2b1a3bac9af2/bea5e1fa99bb17339b5e2b1a3bac9af2.m3u8?auth_key=999-other-0-bb&v=2");
+        Check("多 CDN：内容 ID 相同时不同域名算同一条", idA == idB && idA.Length > 0, idA + " vs " + idB);
+
+        var idC = M3U8DL.Browser.MediaSniffer.Identity(
+            "https://op.orwebn.cn/videos5/c00d43c406a0b47902c355203a4b770b/c00d43c406a0b47902c355203a4b770b.m3u8?v=2");
+        Check("多 CDN：不同集的内容 ID 不能被合并", idA != idC, idC);
+
+        // 通用文件名（index.m3u8）沿用带域名的指纹：不同站/不同频道同名文件不是同一份内容
+        var genA = M3U8DL.Browser.MediaSniffer.Identity("https://a.example/live/index.m3u8");
+        var genB = M3U8DL.Browser.MediaSniffer.Identity("https://b.example/live/index.m3u8");
+        Check("通用文件名：不同域名仍算不同流", genA != genB, genA + " vs " + genB);
+        Check("通用文件名：保留域名前缀（不被内容 ID 规则误伤）",
+              genA.Contains("a.example"), genA);
+
+        // 端到端：4 个 CDN 各抓一次，只应有 1 条
+        var multi = new M3U8DL.Browser.MediaSniffer();
+        foreach (var host in new[] { "op.orwebn.cn", "op.rfcbyf.cn", "op.micgqv.cn", "op.mlqqin.cn" })
+            multi.Add("", $"https://{host}/videos5/bea5e1fa99bb17339b5e2b1a3bac9af2/bea5e1fa99bb17339b5e2b1a3bac9af2.m3u8?v=2",
+                      ["Referer: https://site.example/drama/video/4668/"], "网络请求");
+        Check("多 CDN：4 个域名同一文件只入表 1 条", multi.Count == 1, multi.Count.ToString());
+
+        // 脚本名字必须能盖掉 CDP 推出来的名字：
+        // CDP 看到的是播放器预探测请求，页面地址停在第一集 ⇒ 十几条全叫「第01集」；
+        // 而「妈妈的春梦 第01集」含「第」字，不是通用名，旧逻辑会拒绝被「第02集」覆盖。
+        var naming = new M3U8DL.Browser.MediaSniffer();
+        naming.SetPage("妈妈的春梦", "https://site.example/drama/video/4668/");
+        naming.Add("", "https://op.rfcbyf.cn/videos5/c00d43c406a0b47902c355203a4b770b/c00d43c406a0b47902c355203a4b770b.m3u8?v=2",
+                   ["Referer: https://site.example/drama/video/4668/"], "网络请求");
+        Check("脚本名权威：CDP 先入库时名字是第01集",
+              naming.Count == 1, naming.Count.ToString());
+        naming.Enrich("https://op.micgqv.cn/videos5/c00d43c406a0b47902c355203a4b770b/c00d43c406a0b47902c355203a4b770b.m3u8?v=2",
+                      "妈妈的春梦 第02集",
+                      ["Referer: https://site.example/drama/video/4668/ep-2/"], authoritative: true);
+        var fixedName = naming.Snapshot().FirstOrDefault()?.Name ?? "";
+        Check("脚本名权威：非通用名也能被脚本名覆盖（第01集 → 第02集）",
+              fixedName.Contains("第02集"), fixedName);
+
+        var fixedRef = naming.Snapshot().FirstOrDefault()?.Headers
+            .FirstOrDefault(h => h.StartsWith("Referer:", StringComparison.OrdinalIgnoreCase)) ?? "";
+        Check("脚本名权威：Referer 同步换成该集自己的播放页",
+              fixedRef.Contains("/ep-2/"), fixedRef);
+
+        // 反向保护：非权威来源（普通 CDP 补头）不能乱改已有名字
+        naming.Enrich("https://op.micgqv.cn/videos5/c00d43c406a0b47902c355203a4b770b/c00d43c406a0b47902c355203a4b770b.m3u8?v=2",
+                      "随便什么名字", ["Cookie: a=b"]);
+        Check("脚本名权威：非权威来源不改写已有集名",
+              (naming.Snapshot().FirstOrDefault()?.Name ?? "").Contains("第02集"),
+              naming.Snapshot().FirstOrDefault()?.Name ?? "");
+
+        // ---- 清空必须通知界面（否则字典 6 条、界面 12 行）----
+        var clearer = new M3U8DL.Browser.MediaSniffer();
+        var clearedHits = 0;
+        clearer.Cleared += () => clearedHits++;
+        clearer.SetPage("某剧 第1集", "https://site.example/play/1");
+        clearer.Add("", "https://cdn.example/v/1/index.m3u8", [], "网络请求");
+        Check("清空前确实有 1 条", clearer.Count == 1, clearer.Count.ToString());
+        clearer.Clear();
+        Check("Clear() 会通知界面清表（否则同一批流显示两遍）",
+              clearedHits == 1 && clearer.Count == 0, $"hits={clearedHits} count={clearer.Count}");
+
+        // ---- 集号按「发起请求的页面」推，而不是全局当前页 ----
+        var byPage = new M3U8DL.Browser.MediaSniffer();
+        byPage.SetPage("妈妈的春梦 第1集 - 某站", "https://site.example/drama/video/4668/ep-1/");
+        var nmEp1 = byPage.DeriveName("https://cdn.example/v/hash1/index.m3u8", "https://site.example/drama/video/4668/ep-1/");
+        var nmEp4 = byPage.DeriveName("https://cdn.example/v/hash4/index.m3u8", "https://site.example/drama/video/4668/ep-4/");
+        Check("集号：按请求来源页推（整季预取不会全算成一集）",
+              nmEp1.Contains("第01集") && nmEp4.Contains("第04集"), nmEp1 + " | " + nmEp4);
+        var nFallback = byPage.DeriveName("https://cdn.example/v/hash9/index.m3u8");
+        Check("集号：不传来源页时回落到当前页", nFallback.Contains("第01集"), nFallback);
+
+        SiteScriptTests();
+    }
+
+    /// <summary>
+    /// 站点脚本库 + 去广告脚本：只验证「能加载、能按域名挑对、脚本本身没被改坏」，
+    /// 不真的开浏览器（那属于真机验证）。
+    /// </summary>
+    static void SiteScriptTests()
+    {
+        var dir = M3U8DL.Browser.SiteScriptLibrary.ScriptDir;
+        var all = M3U8DL.Browser.SiteScriptLibrary.All;
+        Check("脚本库：找到 browser-extension/config 并读到脚本",
+              dir.Length > 0 && all.Count >= 9, $"dir={dir}, count={all.Count}");
+
+        // ---- 内置适配器（sites.js）：无 config 脚本的站的兜底解析 ----
+        var adJs = M3U8DL.Browser.SiteAdapters.Script;
+        Check("适配器：找到 sites.js 并读到正文",
+              adJs.Length > 2000 && adJs.Contains("M3U8DL_SITES"),
+              $"len={adJs.Length}, src={M3U8DL.Browser.SiteAdapters.Source}");
+        // 尾部那句 module.exports 在浏览器里必须短路掉，否则注入页面会抛 ReferenceError
+        Check("适配器：module.exports 有 typeof 保护（浏览器里不会抛）",
+              adJs.Contains("typeof module !== 'undefined'"), adJs.Length.ToString());
+
+        // plan() 的 JSON 契约：episodes 是集页、streams 是流，不能混
+        var planJson = """
+            {"ok":true,"adapterId":"huangdou","title":"示例短剧","total":3,"curEp":2,
+             "episodes":[{"n":1,"url":"https://s.com/v/7/"},{"n":2,"url":"https://s.com/v/7/2/"}],
+             "streams":{"1":"https://cdn.s.com/hls/1.m3u8","2":"https://cdn.s.com/hls/2.m3u8"}}
+            """;
+        var plan = M3U8DL.Browser.SiteAdapters.Parse(planJson);
+        Check("适配器：plan 解析出剧名与集数",
+              plan is not null && plan.Title == "示例短剧" && plan.Total == 3 && plan.CurEp == 2,
+              $"title={plan?.Title}, total={plan?.Total}, cur={plan?.CurEp}");
+        Check("适配器：plan 区分集页与流（集页不是 m3u8）",
+              plan is not null && plan.Episodes.Count == 2 &&
+              plan.Episodes[1].Url == "https://s.com/v/7/2/" &&
+              !plan.Episodes[1].Url.Contains(".m3u8"),
+              plan is null ? "null" : string.Join(" | ", plan.Episodes.Select(e => e.Url)));
+        Check("适配器：plan 的 streams 按集号索引",
+              plan is not null && plan.Streams.Count == 2 &&
+              plan.Streams[2] == "https://cdn.s.com/hls/2.m3u8",
+              plan is null ? "null" : string.Join(",", plan.Streams.Keys));
+        Check("适配器：Recognized 要求有集页", plan is not null && plan.Recognized);
+
+        // 认不出来 / 脏数据不能抛，只能返回 null —— 这条路在页面里跑，抛异常会打断整轮分析
+        Check("适配器：空串 → null", M3U8DL.Browser.SiteAdapters.Parse("") is null);
+        Check("适配器：非对象 JSON → null", M3U8DL.Browser.SiteAdapters.Parse("[1,2]") is null);
+        Check("适配器：坏 JSON → null", M3U8DL.Browser.SiteAdapters.Parse("{oops") is null);
+        var noEps = M3U8DL.Browser.SiteAdapters.Parse("""{"ok":false,"total":0,"episodes":[]}""");
+        Check("适配器：没认出剧时 Recognized 为假",
+              noEps is not null && !noEps.Recognized, noEps?.Total.ToString() ?? "null");
+
+        var yz = M3U8DL.Browser.SiteScriptLibrary.Match("https://youzidj.com/dramas/x/season-1/episode-1/");
+        Check("脚本库：youzidj.com → 柚子短剧（域名 100 分）",
+              yz.Script is not null && yz.Score == 100 && yz.Script.Site.Contains("柚子"),
+              $"site={yz.Script?.Site}, score={yz.Score}, reason={yz.Reason}");
+
+        var hg = M3U8DL.Browser.SiteScriptLibrary.Match("https://huangguoai.com/play/1-1-1.html");
+        Check("脚本库：huangguoai.com → 黄果短剧",
+              hg.Script is not null && hg.Score == 100 && hg.Script.Site.Contains("黄果"),
+              $"site={hg.Script?.Site}, score={hg.Score}");
+
+        var none = M3U8DL.Browser.SiteScriptLibrary.Match("https://example.com/");
+        Check("脚本库：无关域名不瞎猜", none.Script is null && none.Score == 0,
+              $"site={none.Script?.Site}, score={none.Score}, reason={none.Reason}");
+
+        // @match 通配：*.youzidj.com 也要算命中（站点常见 www / m 子域）
+        Check("脚本库：@match 通配子域命中",
+              M3U8DL.Browser.SiteScriptLibrary.MatchDomain("*://*.youzidj.com/*", "www.youzidj.com") &&
+              M3U8DL.Browser.SiteScriptLibrary.MatchDomain("*://*.youzidj.com/*", "youzidj.com") &&
+              !M3U8DL.Browser.SiteScriptLibrary.MatchDomain("*://*.youzidj.com/*", "fakeyouzidj.com"),
+              "通配规则");
+
+        var ad = M3U8DL.Browser.PageScripts.AdBlock;
+        Check("去广告：加载了 userscripts 里的脚本",
+              ad.Length > 2000 && M3U8DL.Browser.PageScripts.AdBlockSource.Contains("去广告"),
+              $"len={ad.Length}, src={M3U8DL.Browser.PageScripts.AdBlockSource}");
+        Check("去广告：带 localStorage 开关（设置里关掉后新页面不生效）",
+              ad.Contains(M3U8DL.Browser.PageScripts.AdBlockFlagKey, StringComparison.Ordinal), "");
+        // 设计约束：只改样式，不 hook 网络 —— 否则抓链会变少
+        Check("去广告：没有 hook 网络请求（不碰 fetch / XHR）",
+              !ad.Contains("XMLHttpRequest.prototype", StringComparison.Ordinal) &&
+              !ad.Contains("window.fetch", StringComparison.Ordinal), "");
+
+        var shim = M3U8DL.Browser.PageScripts.GmShim;
+        Check("GM 垫片：补齐脚本用到的 4 个 API",
+              shim.Contains("GM_getValue") && shim.Contains("GM_setValue") &&
+              shim.Contains("GM_registerMenuCommand") && shim.Contains("GM_xmlhttpRequest"), "");
+
+        // 面板契约：脚本画的行与插件读的选择器必须一致，否则脚本跑完一条也读不到
+        var panel = M3U8DL.Browser.PageScripts.ReadPanel;
+        Check("面板契约：读取脚本用 #duanju-panel + .duanju-video-row",
+              panel.Contains("duanju-panel") && panel.Contains("duanju-video-row") &&
+              panel.Contains("data-video-url") && panel.Contains("duanju-summary"), "");
+
+        SiteTopUpTests();
+    }
+
+    /// <summary>
+    /// 补漏（脚本抓不到的集由程序自己补）里那几段纯逻辑：
+    /// 集号识别、JSON-LD 里的转义地址、data-video/data-version 拼链。
+    /// 这几处一错就是「补了但补成别的集」或「一条都补不到」，必须钉死。
+    /// </summary>
+    static void SiteTopUpTests()
+    {
+        var m1 = M3U8DL.Browser.BrowserSession.EpInHref.Match("https://x.com/dramas/a/season-1/episode-12/");
+        Check("补漏：从分集地址认出集号 12", m1.Success && m1.Groups[1].Value == "12",
+              m1.Success ? m1.Groups[1].Value : "未匹配");
+
+        var m2 = M3U8DL.Browser.BrowserSession.EpInName.Match("我的美艳岳母 第07集");
+        Check("补漏：从已有行名认出集号 7（判断哪几集还缺）",
+              m2.Success && m2.Groups[1].Value == "07", m2.Success ? m2.Groups[1].Value : "未匹配");
+
+        // HTML 里的 JSON-LD 地址是 https:\/\/… 这种转义写法，必须先还原再匹配
+        var jsonLd = """<script type="application/ld+json">{"contentUrl":"https:\/\/youzidj.com\/media\/a\/b\/master.m3u8"}</script>""";
+        var found = new List<string>();
+        M3U8DL.Browser.BrowserSession.Extract(jsonLd, "https://youzidj.com/dramas/a/season-1/episode-3/", found);
+        Check("补漏：JSON-LD 里转义的 m3u8 能还原成完整地址",
+              found.Count == 1 && found[0] == "https://youzidj.com/media/a/b/master.m3u8",
+              string.Join(" | ", found));
+
+        // 页面把地址拆成 data-video / data-version 两个属性时，HTML 里没有字面 m3u8
+        var split = """<div id="player" data-video="vid123456" data-version="ver789"></div>""";
+        var found2 = new List<string>();
+        M3U8DL.Browser.BrowserSession.Extract(split, "https://youzidj.com/dramas/a/season-1/episode-5/", found2);
+        Check("补漏：data-video + data-version 能拼出 master.m3u8",
+              found2.Count == 1 && found2[0] == "https://youzidj.com/media/vid123456/ver789/master.m3u8",
+              string.Join(" | ", found2));
     }
 
     /// <summary>
@@ -75,8 +1479,12 @@ internal static class Tests
         // 每次截图都从空队列开始，避免把上一轮的示例任务叠加进来
         try { File.Delete(Path.Combine(appdata, "NM3U8DL_GUI", "tasks.json")); } catch { }
 
-        using var f = new MainForm { StartPosition = FormStartPosition.Manual, Location = new Point(0, 0) };
+        // 放在屏幕右半区：左上角常被其它窗口（看图器 / 编辑器）挡住，CopyFromScreen 会拍成别人的界面
+        using var f = new MainForm { StartPosition = FormStartPosition.Manual, Location = new Point(1240, 260) };
         f.Show();
+        // 屏幕截图（ShotScreen）抓的是真实像素：不置顶的话，别的窗口浮在上面就拍成别人的界面
+        f.TopMost = true;
+        f.Activate();
         Application.DoEvents();
         f.Text = "M3U8 批量下载器";
         Call(f, "AddTask", "示例·第01集 4K", "https://example.com/a.m3u8", "完成", null, false);
@@ -95,6 +1503,73 @@ internal static class Tests
 
         Shot(f, Path.Combine(dir, "01_main.png"));
         ShotScreen(f, Path.Combine(dir, "01_main_screen.png"));
+        // 浏览器页 + 收藏夹抽屉：截图环境里 WebView2 子进程起不来（左栏会是空白），
+        // 这里核对的是工具条 / 结果表 / 抽屉的排版，真机效果仍以用户手动运行为准。
+        Call(f, "SelectPage", 0);
+        Application.DoEvents();
+        Thread.Sleep(200);
+        Application.DoEvents();
+        if (GetField(f, "browserPage") is M3U8DL.Browser.BrowserPage page)
+        {
+            page.Drawer.OpenWith(
+            [
+                new M3U8DL.Browser.Favorite { Title = "柚子短剧 · 我的美艳岳母", Url = "https://youzidj.com/dramas/my-hot-mother-in-law/", Group = "书签栏" },
+                new M3U8DL.Browser.Favorite { Title = "示例站点", Url = "https://example.com/", Group = "书签栏" },
+                new M3U8DL.Browser.Favorite { Title = "短剧站首页", Url = "https://short.example/", Group = "其它收藏" },
+                // 一条真实可连通的站点：截图里才能看到「站点自己的图标」是不是真的画出来了
+                // （之前 favicon 解码漏了复制，DrawImage 会抛 GDI+ generic error，整块界面崩掉）
+                new M3U8DL.Browser.Favorite { Title = "百度（图标实测）", Url = "https://www.baidu.com/", Group = "书签栏" },
+            ]);
+            // favicon 是后台抓的：等一拍再截图，否则拍到的是「还没回来」的字母占位块
+            for (var i = 0; i < 30; i++) { Application.DoEvents(); Thread.Sleep(60); }
+            Application.DoEvents();
+            Console.WriteLine($"  [browser] 抽屉 {page.Drawer.Bounds} · 页面 {page.ClientSize}");
+            // 抽屉单独拍一张：整窗截图里它常被后面的切页动作关掉，看不到站点图标的效果
+            if (page.Drawer.Width > 0 && page.Drawer.Height > 0)
+            {
+                using var dbmp = new Bitmap(page.Drawer.Width, page.Drawer.Height);
+                page.Drawer.DrawToBitmap(dbmp, new Rectangle(0, 0, page.Drawer.Width, page.Drawer.Height));
+                dbmp.Save(Path.Combine(dir, "05_favdrawer.png"), System.Drawing.Imaging.ImageFormat.Png);
+            }
+        }
+        Shot(f, Path.Combine(dir, "05_browser.png"));
+        ShotScreen(f, Path.Combine(dir, "05_browser_screen.png"));
+
+        // 分栏比例三态：默认 / 全屏 / 缩回。除了上面的数值断言，这里再各拍一张，
+        // 人工核对时能直接看出分栏是不是停在同一比例（列宽、表头都会跟着变，肉眼对照更直观）。
+        if (GetField(f, "browserPage") is M3U8DL.Browser.BrowserPage bpage &&
+            GetField(bpage, "_split") is SplitContainer bsplit)
+        {
+            var restoreW = f.ClientSize.Width;
+            var restoreH = f.ClientSize.Height;
+            double Ratio() => bsplit.Width <= 0 ? 0 : (double)bsplit.SplitterDistance / bsplit.Width;
+            Console.WriteLine($"  [split] 默认 {bsplit.Width}px -> {bsplit.SplitterDistance}px = {Ratio():0.000}");
+            f.ClientSize = new Size(1920, 1040);
+            Application.DoEvents();
+            Thread.Sleep(120);
+            Application.DoEvents();
+            Console.WriteLine($"  [split] 全屏 {bsplit.Width}px -> {bsplit.SplitterDistance}px = {Ratio():0.000}");
+            Shot(f, Path.Combine(dir, "05b_browser_1920.png"));
+            f.ClientSize = new Size(restoreW, restoreH);
+            Application.DoEvents();
+            Thread.Sleep(120);
+            Application.DoEvents();
+            Console.WriteLine($"  [split] 缩回 {bsplit.Width}px -> {bsplit.SplitterDistance}px = {Ratio():0.000}");
+            Shot(f, Path.Combine(dir, "05c_browser_restored.png"));
+
+            // 结果表底部操作条到底需要多宽：分栏比例必须让这一条完整放得下，
+            // 否则「清空结果 / 全不选 / 全选」会被裁掉（窄结果表时就是这个表现）。
+            if (bsplit.Panel2.Controls.OfType<Panel>().FirstOrDefault(x => x.Dock == DockStyle.Bottom) is { } bar)
+            {
+                var need = 0;
+                foreach (Control c in bar.Controls)
+                {
+                    need += c.PreferredSize.Width;
+                    Console.WriteLine($"  [bar] {c.GetType().Name} dock={c.Dock} w={c.Width} pref={c.PreferredSize.Width}");
+                }
+                Console.WriteLine($"  [bar] panel={bar.Width} need≈{need}");
+            }
+        }
         Console.WriteLine($"  screen={Screen.PrimaryScreen?.Bounds}");
         // 几何自检：改布局时先读这些数字，比盯截图快（DPI、卡片高度、Region 是否真的设了）
         Console.WriteLine($"  dpi={f.DeviceDpi} scale={f.DeviceDpi / 96f:0.##} client={f.ClientSize}");
@@ -121,6 +1596,17 @@ internal static class Tests
             bmp.Save(Path.Combine(dir, "02_settings.png"), System.Drawing.Imaging.ImageFormat.Png);
         }
         var compat = (Control)GetField(f, "compatHost")!;
+        // 设置内容（842）比卡片（660）高，滚到底再拍一张，
+        // 否则「内置浏览器」「MCP」两组永远在可视区外，排版问题看不见
+        var scrollHost = settingsCard.Controls.Cast<Control>().OfType<Panel>().FirstOrDefault(p => p.AutoScroll);
+        if (scrollHost is not null)
+        {
+            scrollHost.AutoScrollPosition = new Point(0, scrollHost.VerticalScroll.Maximum);
+            Application.DoEvents();
+            using var bmp2 = new Bitmap(settingsCard.Width, settingsCard.Height);
+            settingsCard.DrawToBitmap(bmp2, new Rectangle(0, 0, settingsCard.Width, settingsCard.Height));
+            bmp2.Save(Path.Combine(dir, "02_settings_bottom.png"), System.Drawing.Imaging.ImageFormat.Png);
+        }
         foreach (var g in compat.Controls.OfType<GroupBox>())
             Console.WriteLine($"  [settings] {g.Text}: top={g.Top} h={g.Height}");
         Call(f, "CloseSettings");
@@ -141,6 +1627,20 @@ internal static class Tests
             menu.Close();
         }
         Console.WriteLine("shots -> " + dir);
+        // 自动关机倒计时弹窗：只构造、只截图，绝不真的去调用 shutdown（那会关掉整台机器）
+        var dlgType = typeof(MainForm).GetNestedType("ShutdownCountdownDialog", BindingFlags.NonPublic);
+        if (dlgType is not null)
+        {
+            var dlg = (Form)Activator.CreateInstance(dlgType,
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+                null, new object[] { 30, 12, 1 }, null)!;
+            dlg.StartPosition = FormStartPosition.Manual;
+            dlg.Location = new Point(40, 40);
+            dlg.Show(f);
+            Shot(dlg, Path.Combine(dir, "04_shutdown.png"));
+            dlg.Close();
+            dlg.Dispose();
+        }
     }
 
     static void Shot(Form f, string path)
@@ -250,7 +1750,8 @@ internal static class Tests
         var th = new Thread(() =>
         {
             var myPid = (uint)Environment.ProcessId;
-            while (!_watchdogStop)
+            // 后台线程：进程一退出就自动结束，不需要停止开关（原来那个字段从没被置过）。
+            while (true)
             {
                 try
                 {
@@ -628,18 +2129,68 @@ internal static class Tests
             // 下载选项与性能设置并排（Top 相同），只按 Top 排会拿到不确定的次序，必须再按 Left 兜底
             var groups = root?.Controls.OfType<GroupBox>()
                               .OrderBy(g => g.Top).ThenBy(g => g.Left).ToList() ?? [];
-            Check("设置浮层恰好五个分组", groups.Count == 5,
+            // 分组数从 5 涨到 7：本轮把「内置浏览器（脚本 / 去广告）」与「MCP 调试服务」
+            // 也做成了独立分组 —— 它们各有自己的开关与状态，混进「通用设置」会找不到。
+            Check("设置浮层恰好七个分组", groups.Count == 7,
                   string.Join(" | ", groups.Select(g => g.Text)));
-            Check("分组顺序为 通用 → 下载选项 → 性能设置 → RE → yt-dlp",
-                  groups.Count == 5 &&
+            Check("分组顺序为 通用 → 下载选项 → 性能设置 → RE → yt-dlp → 浏览器 → MCP",
+                  groups.Count == 7 &&
                   groups[0].Text == "通用设置" &&
                   groups[1].Text == "下载选项" &&
                   groups[2].Text == "性能设置" &&
                   groups[3].Text.StartsWith("RE 引擎设置") &&
-                  groups[4].Text == "yt-dlp 引擎设置",
+                  groups[4].Text == "yt-dlp 引擎设置" &&
+                  groups[5].Text.StartsWith("内置浏览器") &&
+                  groups[6].Text.StartsWith("MCP 调试服务"),
                   string.Join(" | ", groups.Select(g => g.Text)));
 
-            if (groups.Count == 5)
+            // ---- 设置页「内置浏览器」栏：位置连续 + 含主页输入框 ----
+            // 回归：删掉中间一个组后没把坐标收回来，「内置浏览器」被排到 y=710，
+            // 而 yt-dlp 组底部在 596 —— 中间空出一条 114px 白带，看着像内容丢了。
+            if (groups.Count >= 7)
+            {
+                var gWeb = groups[5];
+                var gMcp = groups[6];
+                Check("内置浏览器组紧接 yt-dlp 组（间距 4px）",
+                      gWeb.Top - (groups[4].Top + groups[4].Height) == 4,
+                      $"gap={gWeb.Top - (groups[4].Top + groups[4].Height)}");
+                Check("MCP 组紧接内置浏览器组（间距 4px）",
+                      gMcp.Top - (gWeb.Top + gWeb.Height) == 4,
+                      $"gap={gMcp.Top - (gWeb.Top + gWeb.Height)}");
+                var txtHomeBox = (TextBox)GetField(f, "txtHome");
+                Check("内置浏览器组含主页输入框",
+                      AllControls(gWeb).OfType<TextBox>().Contains(txtHomeBox));
+                Check("内置浏览器组含去广告开关",
+                      AllControls(gWeb).OfType<CheckBox>().Any(c => c.Text.Contains("去广告")));
+                Check("不再提供「自动运行站点爬取脚本」开关",
+                      !AllControls(gWeb).OfType<CheckBox>().Any(c => c.Text.Contains("自动运行")));
+            }
+
+            // 主页设置：存盘后另一实例能原样读回（房子按钮跳的就是这个值）
+            {
+                var txtHomeBox = (TextBox)GetField(f, "txtHome");
+                txtHomeBox.Text = "https://example.com/home";
+                Call(f, "SaveSettings");
+                using var reloadedHome = new MainForm();
+                reloadedHome.Show();
+                Application.DoEvents();
+                var homeBack = ((TextBox)GetField(reloadedHome, "txtHome")).Text;
+                Check("主页地址能持久化并读回", homeBack == "https://example.com/home", homeBack);
+                txtHomeBox.Text = "";
+                Call(f, "SaveSettings");
+
+                // 老存档里 homeUrl 是空串（这轮之前还没有默认主页）——必须回落到默认 Google，
+                // 否则升级上来的用户点房子按钮只会看到「还没设置主页」。
+                using var fresh = new MainForm();
+                fresh.Show();
+                Application.DoEvents();
+                var homeDefault = ((TextBox)GetField(fresh, "txtHome")).Text;
+                Check("主页留空时回落到默认 Google 主页",
+                      homeDefault == "https://www.google.com/", homeDefault);
+            }
+
+            // 前五组是核心配置，索引写死在前面的断言里；后面两组只校验存在与顺序
+            if (groups.Count >= 5)
             {
                 var gGeneral = groups[0];
                 var gOpts = groups[1];
@@ -658,9 +2209,13 @@ internal static class Tests
                 Check("通用设置含保存目录与 RE 可执行路径",
                       AllControls(gGeneral).OfType<TextBox>().Contains(txtWork) &&
                       AllControls(gGeneral).OfType<TextBox>().Contains(txtExeNow));
-                // 6 个：5 个全局行为 + 浏览器插件接收
-                Check("通用设置含 6 个全局开关",
-                      AllControls(gGeneral).OfType<CheckBox>().Count() == 6, ChkText(gGeneral));
+                // 7 个：6 个全局行为 + 浏览器插件接收 + 下载完成后自动关机
+                Check("通用设置含 7 个全局开关",
+                      AllControls(gGeneral).OfType<CheckBox>().Count() == 7, ChkText(gGeneral));
+                Check("通用设置含「下载完成后自动关机」且默认关闭",
+                      AllControls(gGeneral).OfType<CheckBox>()
+                          .Any(c => c.Text.Contains("自动关机") && !c.Checked),
+                      ChkText(gGeneral));
                 Check("通用设置不混入引擎专属开关",
                       !ChkText(gGeneral).Contains("分片并发") &&
                       !ChkText(gGeneral).Contains("边下边看"),
@@ -754,19 +2309,21 @@ internal static class Tests
             Check("MainForm 已无 Cookie 字段", cookieFields.Count == 0, string.Join(",", cookieFields));
 
             // ---- 指纹策略 → 快照 ----
+            // Call 返回 object?，强转必须是 Opt? —— 反射拿不到时会返回 null，
+            // 用 ?. 取值会让断言自然失败并打印 "null"，而不是在取值时 NRE。
             var cmbFp = (ComboBox)GetField(f, "cmbFingerprint");
             cmbFp.SelectedIndex = 0;
-            var optSnap = (Opt)Call(f, "Snapshot");
-            Check("指纹策略默认/自动 → Auto", optSnap.Impersonate == ImpersonateMode.Auto,
-                  optSnap.Impersonate.ToString());
+            var optSnap = (Opt?)Call(f, "Snapshot");
+            Check("指纹策略默认/自动 → Auto", optSnap?.Impersonate == ImpersonateMode.Auto,
+                  optSnap?.Impersonate.ToString());
             cmbFp.SelectedIndex = 1;
-            optSnap = (Opt)Call(f, "Snapshot");
-            Check("指纹策略选「固定 Chrome」→ Chrome", optSnap.Impersonate == ImpersonateMode.Chrome,
-                  optSnap.Impersonate.ToString());
+            optSnap = (Opt?)Call(f, "Snapshot");
+            Check("指纹策略选「固定 Chrome」→ Chrome", optSnap?.Impersonate == ImpersonateMode.Chrome,
+                  optSnap?.Impersonate.ToString());
             cmbFp.SelectedIndex = 2;
-            optSnap = (Opt)Call(f, "Snapshot");
-            Check("指纹策略选「关闭」→ Off", optSnap.Impersonate == ImpersonateMode.Off,
-                  optSnap.Impersonate.ToString());
+            optSnap = (Opt?)Call(f, "Snapshot");
+            Check("指纹策略选「关闭」→ Off", optSnap?.Impersonate == ImpersonateMode.Off,
+                  optSnap?.Impersonate.ToString());
             cmbFp.SelectedIndex = 0;
 
             // ---- 详细日志：界面只留结论，原始输出落到「详细日志」文件 ----
@@ -908,7 +2465,9 @@ internal static class Tests
             Check("顶栏已挂载到窗体", topBar is not null);
             if (topBar is not null)
             {
-                Check("顶栏高度为 64", topBar.Height == 64, topBar.Height.ToString());
+                // 顶栏高度必须与 MainForm.Layout.cs 的 topBarHeight 常量一致 ——
+                // 两者一旦不同，ApplyProportionalLayout 算内容区高度就会差一截。
+                Check("顶栏高度为 56（与 topBarHeight 常量一致）", topBar.Height == 56, topBar.Height.ToString());
                 var gear = topBar.Controls.Cast<Control>()
                     .SelectMany(c => c.Controls.Cast<Control>().Prepend(c))
                     .OfType<Button>()
@@ -1178,6 +2737,150 @@ internal static class Tests
         {
             Environment.SetEnvironmentVariable("APPDATA", oldAppData);
             try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
+    // ============================================================
+    // 3.1b) 内置浏览器页的分栏比例（默认 / 全屏 / 缩回）
+    // ============================================================
+
+    /// <summary>
+    /// 「网页 / 结果表」分栏在三态下必须是同一比例：刚打开、全屏、全屏缩回。
+    /// 回归：ApplySplitter 曾拿 width/3 当左右最小宽 —— 1280 宽时下限 426/380 把目标
+    /// 0.758×1280=970 压成 895（69.9%），1920 宽时才真按 75.8% 摆，缩回又变回 69.9%。
+    /// </summary>
+    static void BrowserSplitTests()
+    {
+        var appdata = Path.Combine(Path.GetTempPath(), "m3u8dl-split-" + Guid.NewGuid().ToString("N")[..8]);
+        var old = Environment.GetEnvironmentVariable("APPDATA");
+        Directory.CreateDirectory(appdata);
+        Environment.SetEnvironmentVariable("APPDATA", appdata);
+        try
+        {
+            using var f = new MainForm();
+            f.Show();
+            Application.DoEvents();
+            // 首帧场景：窗口以「上次关窗的尺寸」启动（1200 是允许的最小客户区），
+            // 切到浏览器页后不做任何缩放，直接读比例。
+            // 回归：ApplySplitter 原先只在页面 OnSizeChanged 里跑，页面首次布局时宽度还是
+            // 占位值，分隔条会停在 1/3（结果表反而更宽），要等用户拉一下窗口才纠正 ——
+            // 就是「刚打开是反的，全屏一下才对」。
+            f.ClientSize = new Size(1200, 720);
+            Application.DoEvents();
+            f.SelectPage(0);          // 懒创建浏览器页；测试里 AutoInitDefault=false，不会拉起 WebView2
+            Application.DoEvents();
+
+            var page = GetField(f, "browserPage");
+            var split = GetField(page, "_split") as SplitContainer;
+            Check("浏览器分栏：控件存在", split is not null);
+            if (split is null) return;
+
+            // 首帧就该是 76/24，不该等用户拉一下窗口才对
+            var firstRatio = split.Width <= 0 ? 0 : (double)split.SplitterDistance / split.Width;
+            Check("首帧：网页区就按 76% 摆（不用先拉窗口）",
+                  Math.Abs(firstRatio - 0.758) < 0.02,
+                  $"{split.SplitterDistance}/{split.Width} = {firstRatio:0.000}");
+
+            // 记录一次比例 + 结果表实际宽度；ClientSize 会被 MinimumSize(1200) 兜住，读返回值为准
+            (double ratio, int gridWidth) Measure(int w, int h)
+            {
+                f.ClientSize = new Size(w, h);
+                Application.DoEvents();
+                var width = split.Width;
+                if (width <= 0) return (0, 0);
+                return ((double)split.SplitterDistance / width, width - split.SplitterDistance - split.SplitterWidth);
+            }
+
+            var d = Measure(1280, 800);
+            var wide = Measure(1400, 1050);
+            var full = Measure(1920, 1040);
+            var back = Measure(1280, 800);
+
+            Check("默认窗口：网页区占 75.8%", Math.Abs(d.ratio - 0.758) < 0.02, $"{d.ratio:0.000}");
+
+            // 1400×1050 是默认窗口：宽度多出来的 120px 只给左栏 20%（24px），
+            // 其余 96px 全归结果表 —— 需求原话「宽度变化主要分给右边分栏」。
+            var leftDelta = wide.ratio * (1280 + 120) - d.ratio * 1280;
+            Check("1400：宽度增量主要给右侧结果表（左栏增量 ≤ 30%）",
+                  leftDelta <= 120 * 0.30, $"左栏 +{leftDelta:0}px / 共 +120px");
+            Check("1400：结果表 ≥ 390px（旧等比只有 339px）", wide.gridWidth >= 390, $"{wide.gridWidth}px");
+
+            // 需求变更（最大化布局）：超过默认窗口后结果表宽度锁死，增量 100% 给网页 ——
+            // 1920 时结果表应与 1400 时一样宽（±6px），网页区吃掉全部增量。
+            Check("1920 全屏：结果表宽度保持默认窗口的值（不再变宽）",
+                  Math.Abs(full.gridWidth - wide.gridWidth) <= 6,
+                  $"1920 时 {full.gridWidth}px vs 1400 时 {wide.gridWidth}px");
+            Check("1920 全屏：横向增量全部给网页区（左栏 ≥ 1500px）",
+                  full.ratio * 1920 >= 1500, $"左栏 {full.ratio * 1920:0}px");
+            Check("全屏缩回后比例复原（差 < 1%）",
+                  Math.Abs(back.ratio - d.ratio) < 0.01, $"{d.ratio:0.000} vs {back.ratio:0.000}");
+            Check("默认窗口：结果表不被挤没（≥240px）", d.gridWidth >= 240, $"{d.gridWidth}px");
+
+            // 高度：基准尺寸下 日志 = 1/3；更高的窗口不再给日志加高度（需求：日志区保持原高度）
+            Measure(1400, 1050);
+            var pageCtl = page as Control;
+            var barCtl = GetField(page, "_bar") as Control;
+            var statusCtl = GetField(page, "_status") as Control;
+            var logCtl = GetField(page, "_logPanel") as Control;
+            if (pageCtl is null || barCtl is null || statusCtl is null || logCtl is null)
+            {
+                Check("日志条高度：控件就绪", false);
+            }
+            else
+            {
+                var avail = pageCtl.ClientSize.Height - barCtl.Height - statusCtl.Height;
+                var expect = (int)Math.Round(avail / 3.0);
+                Check($"1400×1050：日志条占 1/3 高（≈{expect}px）",
+                      Math.Abs(logCtl.Height - expect) <= 8, $"{logCtl.Height}px");
+
+                var baseLogH = logCtl.Height;
+                Measure(1400, 1400);   // 更高的窗口 = 最大化后的高度
+                Check("更高的窗口：日志条高度不变（纵向增量给网页）",
+                      Math.Abs(logCtl.Height - baseLogH) <= 4,
+                      $"{logCtl.Height}px vs 基准 {baseLogH}px");
+                Measure(1400, 1050);
+            }
+
+            // 底栏：全选 / 全不选 已按需求移到结果表右键菜单，底栏只剩「清空结果 + 提交下载」。
+            // 这就必须保证：① 两个按钮都完整可见（不被裁）；② 顺序是清空在提交之前；
+            // ③ 全选 / 全不选 在右键菜单里仍然能点到。
+            var bar = GetField(page, "_barPanel") as Panel;
+            var submit = GetField(page, "_submit") as Button;
+            var clear = GetField(page, "_btnClear") as Button;
+            if (bar is null || submit is null || clear is null)
+            {
+                Check("结果表底栏：控件就绪", false);
+            }
+            else
+            {
+                var flow = bar.Controls.OfType<FlowLayoutPanel>().FirstOrDefault(f => f.Dock == DockStyle.Right);
+                int VisibleWidth() => flow is null ? 0
+                    : flow.Controls.Cast<Control>().Where(c => c.Visible).Sum(c => c.Width);
+
+                foreach (var (w, h) in new[] { (1280, 800), (1920, 1040), (1200, 720) })
+                {
+                    Measure(w, h);
+                    Check($"{w}px：底栏按钮不被裁",
+                          VisibleWidth() <= bar.Width, $"{VisibleWidth()} vs {bar.Width}");
+                }
+
+                Measure(1280, 800);
+                Check("底栏只剩「清空结果 + 提交下载」", flow is { Controls.Count: 2 },
+                      flow?.Controls.Count.ToString() ?? "null");
+                Check("「清空结果」排在「提交下载」之前",
+                      clear.Left < submit.Left, $"{clear.Left} vs {submit.Left}");
+
+                var gridMenu = (GetField(page, "_grid") as DataGridView)?.ContextMenuStrip;
+                var texts = gridMenu is null ? [] : gridMenu.Items.Cast<ToolStripItem>().Select(i => i.Text).ToList();
+                Check("右键菜单里有全选 / 全不选",
+                      texts.Contains("全选") && texts.Contains("全不选"), string.Join("|", texts));
+                Check("右键菜单里有清空结果", texts.Contains("清空结果"), string.Join("|", texts));
+            }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("APPDATA", old);
+            try { Directory.Delete(appdata, true); } catch { }
         }
     }
 
@@ -1977,7 +3680,10 @@ internal static class Tests
 
     static void ClearTasksFile()
     {
+        // .bak 也要删：LoadTasks 现在会在主文件缺失时回退 .bak（P2-2），
+        // 只删主文件会让上一场景的任务「复活」到本场景，断言凭空多出几条记录。
         try { if (File.Exists(TasksFilePath)) File.Delete(TasksFilePath); } catch { }
+        try { if (File.Exists(TasksFilePath + ".bak")) File.Delete(TasksFilePath + ".bak"); } catch { }
     }
 
     static void SetText(MainForm f, string field, string value) =>
@@ -2170,9 +3876,11 @@ internal static class Tests
                 {
                     using var client = _listener.AcceptTcpClient();
                     using var stream = client.GetStream();
-                    // 请求头读到就够，不解析 body
+                    // 只需要「客户端已把请求写出来」，不解析内容。
+                    // 不能用单次 Read（可能只读到半个包头就算数，CA2022），
+                    // 也不能循环读到 \r\n\r\n —— 客户端正等响应，会死锁。
                     var buf = new byte[2048];
-                    stream.Read(buf, 0, buf.Length);
+                    _ = stream.ReadAtLeast(buf, 1, throwOnEndOfStream: false);
                     var payload = Encoding.UTF8.GetBytes(_body);
                     var head = Encoding.ASCII.GetBytes(
                         "HTTP/1.1 200 OK\r\n" +

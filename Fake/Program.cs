@@ -9,6 +9,8 @@
 //   expired 签名过期：第 1 轮报 CBC + 403 Forbidden: expired，第 2 轮成功
 //   re403append 只有带 --append-url-params 时才 403（参数贴错现场），去掉即成功
 //   slow 慢速下载（约 2.5 秒，用于「下载中删任务」场景）
+//   http 真下载：真的按 URL 取清单与分片、拼接后落盘（供端到端测试校验真实字节）。
+//        其余模式一律只造固定长度的假文件，测不了「下载结果对不对」。
 var mode = Environment.GetEnvironmentVariable("FAKE_MODE") ?? "normal";
 
 if (args.Contains("--version"))
@@ -170,6 +172,17 @@ if (hasTemplate)
         for (var i = 0; i <= 100; i += 25)
             Console.WriteLine($"PROGRESS|{i}.0%|{i}|100|{(i + 1) * 512 * 1024}");
     }
+    // 真下载：真的把清单与分片取回来拼成文件。
+    // 端到端测试要断言的不只是「状态=完成」，还包括落盘字节数与内容摘要 ——
+    // 只造固定长度假文件的话，任何「下载链路其实没跑通」的回归都能混过去。
+    if (mode == "http")
+    {
+        var httpOut = ReplaceExt(template, "mp4");
+        var httpErr = RealDownload(args.Length > 0 ? args[0] : "", httpOut);
+        if (httpErr is not null) { Console.WriteLine("ERROR: " + httpErr); return 1; }
+        Console.WriteLine("[info] done");
+        return 0;
+    }
     if (mode == "partial")
     {
         var partDir = Path.GetDirectoryName(template)!;
@@ -234,6 +247,17 @@ if (mode == "muxfail")
 }
 if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
 var outPath = Path.Combine(dir ?? ".", (name ?? "output") + ".mp4");
+if (mode == "http")
+{
+    var reErr = RealDownload(args.Length > 0 ? args[0] : "", outPath);
+    if (reErr is not null)
+    {
+        Console.WriteLine("[ERROR] " + reErr);
+        return 1;
+    }
+    Console.WriteLine("[INFO ] Done");
+    return 0;
+}
 File.WriteAllBytes(outPath, new byte[2048]);
 // 模拟“成功但留下 .part”的现场：成功后清理逻辑必须把它删掉
 if (Environment.GetEnvironmentVariable("FAKE_LEAVE_PART") == "1")
@@ -287,4 +311,60 @@ static string ReplaceExt(string template, string ext)
     if (idx >= 0) stem = stem[..idx] + ext;
     else stem = Path.ChangeExtension(stem, "." + ext);
     return Path.Combine(dir, stem);
+}
+
+/// <summary>
+/// 真下载一个 HLS 清单（或直链）到 <paramref name="outPath"/>。
+/// 返回 null = 成功；否则返回一行错误原因（由调用方按各自引擎的格式打印）。
+/// <para>
+/// 只做端到端测试需要的那一小撮事：取清单 → 逐片取回 → 按顺序拼接。
+/// 不解析 EXT-X-KEY / EXT-X-MAP —— 测试站点用的是明文分片，多写只会给「假下载器」增加
+/// 与真实引擎不同的行为，反而掩盖问题。
+/// </para>
+/// </summary>
+static string? RealDownload(string url, string outPath)
+{
+    if (string.IsNullOrWhiteSpace(url)) return "no url";
+    try
+    {
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+
+        // 清单可能不大，但直接 GET 成字符串最省事；分片则必须按字节处理。
+        var body = http.GetByteArrayAsync(url).GetAwaiter().GetResult();
+        var isManifest = url.Contains(".m3u8", StringComparison.OrdinalIgnoreCase) ||
+                         System.Text.Encoding.UTF8.GetString(body, 0, Math.Min(body.Length, 16))
+                             .Contains("#EXTM3U", StringComparison.Ordinal);
+
+        var output = new List<byte>(body.Length * 3);
+        if (!isManifest)
+        {
+            output.AddRange(body);
+        }
+        else
+        {
+            var baseUri = new Uri(url);
+            var text = System.Text.Encoding.UTF8.GetString(body);
+            var segments = 0;
+            foreach (var raw in text.Split('\n'))
+            {
+                var line = raw.Trim();
+                if (line.Length == 0 || line[0] == '#') continue;
+                var segUrl = new Uri(baseUri, line).ToString();
+                output.AddRange(http.GetByteArrayAsync(segUrl).GetAwaiter().GetResult());
+                segments++;
+                Console.WriteLine($"PROGRESS|{Math.Min(99, segments * 20)}.0%|{segments}|5|524288");
+            }
+            if (segments == 0) return "manifest has no segment";
+        }
+
+        var dir = Path.GetDirectoryName(outPath);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        File.WriteAllBytes(outPath, output.ToArray());
+        return null;
+    }
+    catch (Exception e)
+    {
+        return e.GetType().Name + ": " + e.Message;
+    }
 }

@@ -95,9 +95,22 @@ internal static class CookieJar
     internal static IEnumerable<string> Domains(string host)
     {
         yield return host;
+
+        if (System.Net.IPAddress.TryParse(host, out _)) yield break;   // IP 没有父子域可言
+
         var parent = ParentDomain(host);
         if (parent is not null && !string.Equals(parent, host, StringComparison.OrdinalIgnoreCase))
+        {
             yield return "." + parent;
+            yield break;
+        }
+
+        // 两级域名（example.com）本身就是可注册域，ParentDomain 会按「已经是父域」返回 null。
+        // 但 cdn.example.com 这类子域同样要带上 Cookie —— 只写 example.com 时 cookiejar 的
+        // domain 匹配不含子域，表现为 CDN 上的 KEY / 分片 403 或解密失败。补一条带前导点的父域。
+        // 单标签主机（localhost）与 IP 不走这里，避免生成 ".localhost" 这种无意义条目。
+        if (host.Count(c => c == '.') == 1)
+            yield return "." + host;
     }
 
     // 常见二级后缀：只取最后两段会把 example.co.uk 变成 co.uk，反而把 Cookie 发给全英国站点。

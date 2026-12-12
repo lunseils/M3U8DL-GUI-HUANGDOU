@@ -82,7 +82,9 @@ internal sealed partial class MainForm : Form
     {
         try
         {
-            if (!File.Exists(TasksFile)) return;
+            // 主文件被误删 / 被杀软隔离 / 被同步工具短暂移走时，旁边往往还躺着一份完好的 .bak。
+            // 旧实现在这里直接 return，把 ReadTasksFile 里已有的 .bak 回退逻辑堵死了。
+            if (!File.Exists(TasksFile) && !File.Exists(TasksFile + ".bak")) return;
             // 必须与 SaveTasks 使用同一套 JsonOpts：camelCase 命名策略。
             // 否则默认大小写敏感匹配会把 camelCase 字段名绑不到 PascalCase 属性上，导致任务全部丢失。
             var data = ReadTasksFile(out var fromBak);

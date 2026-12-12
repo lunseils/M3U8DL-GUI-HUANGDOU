@@ -21,6 +21,15 @@ internal sealed class Engine
 
     static readonly Encoding Gbk;
 
+    /// <summary>yt-dlp（Python 3）的输出编码：UTF-8，不能用 GBK 解。</summary>
+    /// <remarks>
+    /// 用 GBK 解 UTF-8 的中文会得到「瓒呰兘鍔涘… 绗?1闆?」这种乱码——
+    /// 日志里的片名、Destination、错误提示全部不可读，排障时等于瞎子。
+    /// Python 3.14 起标准流默认 UTF-8，所以 yt-dlp 一律按 UTF-8 读；
+    /// N_m3u8DL-RE 是 .NET 老程序，仍旧按 GBK 读，两者不能混。
+    /// </remarks>
+    static readonly Encoding Utf8 = new UTF8Encoding(false);
+
     static Engine()
     {
         // 启用 GBK 等传统代码页：N_m3u8DL-RE 的中文日志必须按 GBK 解码。
@@ -119,8 +128,14 @@ internal sealed class Engine
     /// <summary>
     /// 已确认「RE 被 CDN 按 TLS 指纹拒绝、yt-dlp 能过」的媒体域名。
     /// 只记域名而不是全局开关：换一部剧（换站）后仍然先给 RE 机会。
+    /// <para>
+    /// 必须是<b>集合 + 锁</b>：Engine 是单实例，一批任务会并发跑（并发数可调到 8），
+    /// 原来只存一个字符串，A 站写进去、B 站一覆盖，A 的捷径就丢了；更糟的是某条任务
+    /// 走捷径失败后会把它置 null，把别的任务刚记下的结论一起清掉。
+    /// </para>
     /// </summary>
-    string? _reRejectedHost;
+    readonly HashSet<string> _reRejectedHosts = new(StringComparer.OrdinalIgnoreCase);
+    readonly object _rejectGate = new();
 
     /// <summary>
     /// 已确认「<c>--append-url-params</c> 会被判签名不符」的媒体域名。
@@ -132,8 +147,22 @@ internal sealed class Engine
     /// <summary>本次实例是否做清单预检。</summary>
     readonly bool _preflight;
 
-    /// <summary>当前任务的清单预检结果（直播标记、403 正文证据）；无预检时为 null。</summary>
-    volatile M3U8ProbeResult? _probe;
+    /// <summary>
+    /// 当前任务的清单预检结果（直播标记、403 正文证据）；无预检时为 null。
+    /// <para>
+    /// <b>必须是 AsyncLocal</b>，不能是普通字段：一批任务并发跑时共用同一个 Engine 实例，
+    /// 普通字段会被后来的任务覆盖 —— 于是 A 任务的「直播判定 / 分片是否自带签名」用的是
+    /// B 任务那一页的结论，表现为随机漏掉 <c>--live-real-time-merge</c> 或多加
+    /// <c>--append-url-params</c>（后者必 403）。AsyncLocal 随每个任务的 await 链走，互不干扰。
+    /// </para>
+    /// </summary>
+    readonly AsyncLocal<M3U8ProbeResult?> _probeLocal = new();
+
+    M3U8ProbeResult? _probe
+    {
+        get => _probeLocal.Value;
+        set => _probeLocal.Value = value;
+    }
 
     /// <summary>
     /// 可用的 impersonate 目标缓存。故意做成静态：同一台机器上 yt-dlp 很少换，
@@ -314,6 +343,16 @@ internal sealed class Engine
         // 的时间段不是有效期）。这里只在 Origin 与媒体域名不同域时移除，同域保留。
         headers = ScopeMediaHeaders(url, headers, _log);
 
+        // 短时播放凭证：这类站点的清单地址要靠播放接口下发的 Cookie（实测 15 分钟有效）。
+        // 插件推送用的是「抓取那一刻」的 Cookie，用户抓完剧隔十几分钟才点下载时必然过期 ——
+        // 表现就是每集都 403、而浏览器里刚刚还能播。所以真正请求清单之前，先用任务行里
+        // 已有的长期 Cookie 换一张新凭证；换不到就按原样继续，不影响别的站点。
+        if (PlaybackRefresh.EndpointFor(url) is not null)
+        {
+            var refreshed = await PlaybackRefresh.TryAsync(url, headers, _log, _detail);
+            if (refreshed is not null) headers = refreshed;
+        }
+
         _probe = await ProbeManifestAsync(url, headers, o);
         if (o.UseYtDlp && !o.OnlyParseM3u8)
             return await YtDlpAsync(url, saveName, o, headers, taskId, startedAt);
@@ -321,15 +360,14 @@ internal sealed class Engine
         // 同一站点确认过「RE 被 CDN 按指纹拒绝、yt-dlp 能过」之后，本批后续集数直接走 yt-dlp。
         // 否则整部剧每集都要先白跑一遍 RE（失败前要重试 3 次，5~10 秒），30 集就是好几分钟纯浪费。
         var host = HostOf(url);
-        if (host.Length > 0 && !o.OnlyParseM3u8 &&
-            string.Equals(_reRejectedHost, host, StringComparison.OrdinalIgnoreCase))
+        if (host.Length > 0 && !o.OnlyParseM3u8 && IsReRejected(host))
         {
             Decision($"本批次已确认 {host} 的 CDN 拒绝 RE（TLS 指纹），直接走 yt-dlp。");
             if (await YtDlpAsync(url, saveName, o with { UseYtDlp = true }, headers, taskId, startedAt,
                                  allowReFallback: false))
                 return true;
-            // 捷径没成（yt-dlp 临时抽风 / 被删）：忘掉记忆，往下老老实实再试 RE
-            _reRejectedHost = null;
+            // 捷径没成（yt-dlp 临时抽风 / 被删）：忘掉这个站点的记忆，往下老老实实再试 RE
+            ForgetReRejected(host);
             if (!_isRunning()) return false;
         }
 
@@ -385,12 +423,32 @@ internal sealed class Engine
                              allowReFallback: false))
         {
             // 只记站点：换一部剧（换站）后仍然先给 RE 机会，不能一次失败就永久降级
-            _reRejectedHost = host;
+            RememberReRejected(host);
             return true;
         }
 
         Decision("❌ RE 与 yt-dlp 两个引擎都没能下载成功，请按上面的建议核对任务行里的 Referer / Cookie / UA");
         return false;
+    }
+
+    /// <summary>该站点是否已被本批次确认「RE 会被 CDN 按指纹拒绝」。线程安全。</summary>
+    bool IsReRejected(string host)
+    {
+        if (host.Length == 0) return false;
+        lock (_rejectGate) return _reRejectedHosts.Contains(host);
+    }
+
+    void RememberReRejected(string host)
+    {
+        if (host.Length == 0) return;
+        lock (_rejectGate) _reRejectedHosts.Add(host);
+    }
+
+    /// <summary>只忘掉这一个站点（别的站的结论不能因为这一条任务失败而被一起清掉）。</summary>
+    void ForgetReRejected(string host)
+    {
+        if (host.Length == 0) return;
+        lock (_rejectGate) _reRejectedHosts.Remove(host);
     }
 
     /// <summary>URL 的 host（解析不了返回空串）。</summary>
@@ -448,7 +506,7 @@ internal sealed class Engine
     /// </summary>
     public void ResetEnginePreference()
     {
-        _reRejectedHost = null;
+        lock (_rejectGate) _reRejectedHosts.Clear();
         lock (_noAppendHosts) _noAppendHosts.Clear();
     }
 
@@ -1324,8 +1382,8 @@ internal sealed class Engine
 
         try
         {
-            using var proc = StartProc(cmd, Gbk, taskId, workingDir: o.WorkDir);
-            var exitCode = await ReadProcAsync(proc, line =>
+            using var proc = StartProc(cmd, Utf8, taskId, workingDir: o.WorkDir);
+            var exitCode = await RunProcGuardedAsync(proc, line =>
             {
                 var s = line.TrimEnd();
                 if (s.Length == 0) return;
@@ -1383,8 +1441,20 @@ internal sealed class Engine
                 }
                 if (s.Contains("PROGRESS|", StringComparison.Ordinal)) return;   // 解析不了的进度帧别刷屏
 
-                _detail($"[yt-dlp] {s}");
+                _detail($"[yt-dlp] {RedactText(s)}");
                 allLines.Add(s);
+                // 系统级「批量删除确认」守卫（safe-delete）：yt-dlp 在合并前清理分片时会一次删掉
+                // 几十个 .part-Frag 文件，守卫在阈值处打断进程 → 任务几秒就失败、反复重来，
+                // 日志里只剩一条谁都看不懂的 JSON 警告。这里必须翻译成人话并**立即终止**：
+                // 重试一万次也不会通过，真正要改的是那条安全策略或保存目录白名单。
+                if (s.Contains("SAFE_DELETE", StringComparison.Ordinal))
+                {
+                    errLines.Add("SAFE_DELETE_BULK_CONFIRM_REQUIRED: 批量删除被系统安全策略拦截");
+                    _log("⚠ 分片清理被系统安全策略拦截（safe-delete）：yt-dlp 删除临时分片时被打断，任务无法完成。");
+                    _log("💡 这不是站点地址或下载器的问题，重试无效：请关闭该「批量删除确认」策略，"
+                         + "或把保存目录加入白名单，再重试本任务。");
+                    try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+                }
                 // 大小写不敏感：不同 yt-dlp 版本可能输出 "ERROR:" / "Error:"
                 if (s.Contains("ERROR", StringComparison.OrdinalIgnoreCase) || s.StartsWith("WARNING"))
                     errLines.Add(s);
@@ -1393,7 +1463,7 @@ internal sealed class Engine
                 if (s.Contains("consider loading cookies", StringComparison.OrdinalIgnoreCase) ||
                     s.Contains("cookies as a header", StringComparison.OrdinalIgnoreCase))
                     cookieScopeWarn = true;
-            });
+            }, TaskWatchdogMs(o));
 
             var output = string.Join('\n', allLines);
             if (!_isRunning())
@@ -1627,7 +1697,7 @@ internal sealed class Engine
         try
         {
             using var proc = StartProc(cmd, Gbk, taskId, workingDir: o.WorkDir);
-            var exitCode = await ReadProcAsync(proc, line =>
+            var exitCode = await RunProcGuardedAsync(proc, line =>
             {
                 var s = line.TrimEnd();
                 if (s.Length == 0) return;
@@ -1694,8 +1764,8 @@ internal sealed class Engine
                     if (residue.Length == 0) return;
                 }
                 tail.Add(s, isProgress);
-                _detail($"[RE] {s}");
-            });
+                _detail($"[RE] {RedactText(s)}");
+            }, TaskWatchdogMs(o));
 
             if (!_isRunning())
             {
@@ -1855,51 +1925,121 @@ internal sealed class Engine
         return p;
     }
 
+    /// <summary>
+    /// 任务级看门狗：<see cref="Opt.Timeout"/> 只翻译成 <c>--http-request-timeout</c> /
+    /// <c>--socket-timeout</c>，约束的是单次 HTTP 请求；引擎整体卡死（DNS 卡住、ffmpeg 挂起、
+    /// 站点返回无限流）时没有任何东西会终止它，TerminateAll 只在用户点「停止」时触发。
+    /// 下限 10 分钟，避免大文件 / 慢站点被误杀；Opt.Timeout 的 3 倍作为动态上限。
+    /// </summary>
+    static int TaskWatchdogMs(Opt o) => Math.Max(10 * 60_000, o.Timeout * 3_000);
+
+    /// <summary>
+    /// 包一层墙钟看门狗。<paramref name="watchdogMs"/> 到点仍未结束时杀掉整个进程树并返回 -2，
+    /// 调用方已按「退出码异常」处理；若成品其实已落盘，RunOneTaskAsync 仍会按完成处理。
+    /// </summary>
+    async Task<int> RunProcGuardedAsync(Process proc, Action<string> onLine, int watchdogMs)
+    {
+        var run = ReadProcAsync(proc, onLine);
+        if (await Task.WhenAny(run, Task.Delay(watchdogMs)) == run) return await run;
+
+        try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+        await Task.WhenAny(run, Task.Delay(KillWaitMs + 1000));
+        // 已经放弃等待读取任务，但要把它可能抛出的异常标记为已观察，避免 TaskScheduler 未观察异常
+        _ = run.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+        _log($"⚠ 任务超过 {watchdogMs / 60_000} 分钟未结束，已强制终止（疑似引擎卡死）");
+        return -2;
+    }
+
     /// <summary>读取 stdout/stderr，合并成一条行流；返回退出码。</summary>
+    /// <remarks>
+    /// 旧实现串行执行「读完 stdout → 等进程退出」，有两条各自独立的永久挂起路径：
+    /// <list type="number">
+    /// <item>回调抛异常会打断 <c>while (ReadLineAsync())</c>，stdout 再没人读；子进程写满 64 KB
+    /// 管道后阻塞在 Write，永远不会退出，<c>WaitForExitAsync</c> 就等不到头。</item>
+    /// <item>yt-dlp / RE 调起的 ffmpeg 继承了 stdout 句柄时，父进程退出后 EOF 也不来，
+    /// 读取循环死在 ReadLineAsync 上。</item>
+    /// </list>
+    /// 两者在界面上都一样：进度停住、任务永久「下载中」、并发槽被占满。现在改成：
+    /// 回调异常就地隔离；stdout/stderr 各自独立泵；进程退出与管道 EOF 并发等待，
+    /// 管道先结束时给进程 2 秒宽限再杀进程树，退出后最多再给管道 2 秒排空。
+    /// </remarks>
     async Task<int> ReadProcAsync(Process proc, Action<string> onLine)
     {
         var stderrLines = new List<string>();
+
+        // 回调异常绝不能让读循环退出：管道一停读，子进程就会写满缓冲并永久阻塞。
+        void Emit(string line)
+        {
+            try { onLine(line); }
+            catch (Exception e)
+            {
+                try { _detail($"输出回调异常（已隔离）：{e.GetType().Name} {e.Message}"); } catch { }
+            }
+        }
+
         var errTask = Task.Run(async () =>
         {
             try
             {
                 var stderr = proc.StandardError;
-                if (stderr is not null)
-                    while (await stderr.ReadLineAsync() is { } line)
-                        lock (stderrLines)
-                        {
-                            // 与 stdout 的 tail 一致只留最后 200 行：长直播任务里
-                            // 无界 List 会随运行时长持续增长，这是实打实的内存泄漏。
-                            stderrLines.Add(line);
-                            while (stderrLines.Count > 200) stderrLines.RemoveAt(0);
-                        }
+                if (stderr is null) return;
+                while (await stderr.ReadLineAsync() is { } line)
+                    lock (stderrLines)
+                    {
+                        // 与 stdout 的 tail 一致只留最后 200 行：长直播任务里
+                        // 无界 List 会随运行时长持续增长，这是实打实的内存泄漏。
+                        stderrLines.Add(line);
+                        while (stderrLines.Count > 200) stderrLines.RemoveAt(0);
+                    }
             }
             catch { }
         });
 
-        try
+        var stdoutDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stdoutTask = Task.Run(async () =>
         {
             try
             {
                 var stdout = proc.StandardOutput;
-                if (stdout is not null)
-                    while (await stdout.ReadLineAsync() is { } line)
+                if (stdout is null) return;
+                while (await stdout.ReadLineAsync() is { } line)
+                {
+                    Emit(line);
+                    if (!_isRunning())
                     {
-                        onLine(line);
-                        if (!_isRunning())
-                        {
-                            try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
-                        }
+                        try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
                     }
+                }
             }
             catch { }
+            finally { stdoutDone.TrySetResult(); }
+        });
 
-            try { await proc.WaitForExitAsync(); } catch { }
-            try { await errTask.WaitAsync(TimeSpan.FromSeconds(3)); } catch { }
+        try
+        {
+            var exitTask = proc.WaitForExitAsync();
+
+            // 不能先等 stdout EOF 再等进程退出：ffmpeg 这类孙进程持有管道句柄时 EOF 永不到来，
+            // 旧写法会把「父进程其实早就退出了」误判成「任务还在跑」。
+            await Task.WhenAny(exitTask, stdoutDone.Task);
+
+            if (!exitTask.IsCompleted)
+            {
+                // stdout 已结束但进程没退：说明是孤儿进程在占着管道，给 2 秒宽限后杀掉，绝不把槽位留给它。
+                if (await Task.WhenAny(exitTask, Task.Delay(2000)) != exitTask)
+                {
+                    try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+                    await Task.WhenAny(exitTask, Task.Delay(KillWaitMs));
+                }
+            }
+
+            // 进程已退但管道仍被孙进程占着：最多再等 2 秒，之后交给 using 释放流。
+            await Task.WhenAny(stdoutTask, Task.Delay(KillWaitMs));
+            await Task.WhenAny(errTask, Task.Delay(500));
 
             lock (stderrLines)
                 foreach (var l in stderrLines)
-                    onLine("⚠ " + l);
+                    Emit("⚠ " + l);
 
             return proc.HasExited ? proc.ExitCode : -1;
         }
@@ -1928,6 +2068,42 @@ internal sealed class Engine
             return string.Concat(arg.AsSpan(0, i + 1), " ***");
         return ReUrlSecret.Replace(arg, "$1***");
     }
+
+    /// <summary>
+    /// 写详细日志时用一个地址的掩码版本。
+    /// 播放地址里常带 <c>auth_key</c> / <c>token</c> / <c>signature</c>，这些是「在有效期内可用的凭证」——
+    /// 原样落进 %APPDATA% 的文本日志，等于把别人几分钟内可用的下载权限留在了磁盘上。
+    /// </summary>
+    public static string RedactUrl(string url) => RedactArg(url ?? "");
+
+    /// <summary>
+    /// 任意一行引擎输出 → 可落盘的脱敏文本。
+    /// <para>
+    /// 为什么需要它：<see cref="RedactArg"/> 只处理「整条就是一个头 / 一个地址」的情况，
+    /// 而 RE / yt-dlp 的原始输出是自由文本，常见形态是
+    /// <c>GET https://cdn/x.m3u8?auth_key=…</c>、<c>Cookie: SESSION=…</c>、
+    /// <c>"headers": {"Authorization": "Bearer …"}</c>。以前这些行原样写进
+    /// <c>%APPDATA%\NM3U8DL_GUI\Logs\*.log</c>，等于把还在有效期内的播放凭证落到了磁盘上。
+    /// </para>
+    /// <para>
+    /// 只做「值替换」这种保守处理，不改变行结构（进度解析、错误关键字匹配都在落盘之前完成）。
+    /// </para>
+    /// </summary>
+    public static string RedactText(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return "";
+        var s = ReUrlSecret.Replace(text, "$1***");
+        s = ReInlineSecret.Replace(s, "$1***");
+        return s;
+    }
+
+    /// <summary>
+    /// 自由文本里的敏感头：<c>Cookie: xxx</c> / <c>"Authorization": "xxx"</c> / <c>-H 'Cookie: xxx'</c>。
+    /// 匹配到行尾或引号为止，够覆盖引擎/调试输出，又不会误吞后续内容。
+    /// </summary>
+    static readonly Regex ReInlineSecret = new(
+        @"((?:cookie|authorization|proxy-authorization|x-cdn-auth|x-auth-token)\s*[""']?\s*[:=]\s*[""']?)([^""'\r\n]+)",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     public static string Quote(IEnumerable<string> cmd)
     {

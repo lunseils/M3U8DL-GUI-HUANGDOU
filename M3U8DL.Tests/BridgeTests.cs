@@ -26,6 +26,8 @@ internal static class BridgeTests
         Console.WriteLine("=== 6) 浏览器插件接收端 ===");
         IngestTests();
         OriginTests();
+        OriginSpoofTests();
+        IncompleteBodyTests();
         FallbackTests();
         DigestTests();
         ActivationTests();
@@ -210,6 +212,94 @@ internal static class BridgeTests
         var pre = Post(actual, "/tasks", "", "text/plain", "chrome-extension://abc", method: "OPTIONS");
         Check("OPTIONS 预检返回 204", pre.Status == HttpStatusCode.NoContent, pre.Status.ToString());
         Check("预检放行 Private Network Access", pre.Headers.Contains("Allow-Private-Network"), pre.Headers);
+    }
+
+    /// <summary>
+    /// Origin 前缀绕过（P1-1）：旧实现用 StartsWith("http://localhost")，
+    /// http://localhost.evil.com / http://127.0.0.1.evil.com 都能命中，普通网页即可推任务。
+    /// 既测判定函数本身，也测真实监听下的响应码。
+    /// </summary>
+    static void OriginSpoofTests()
+    {
+        var allow = typeof(BridgeServer).GetMethod("OriginAllowed",
+            BindingFlags.Static | BindingFlags.NonPublic)!;
+        bool Ok(string origin) => (bool)allow.Invoke(null, [origin])!;
+
+        Check("Origin 判定：扩展来源放行", Ok("chrome-extension://abcdefghijklmnop"));
+        Check("Origin 判定：http 回环放行", Ok("http://127.0.0.1:3000"));
+        Check("Origin 判定：localhost 回环放行", Ok("http://localhost:18923"));
+        Check("Origin 判定：IPv6 回环放行", Ok("http://[::1]:3000"));
+        Check("Origin 判定：空 Origin 放行（命令行调试）", Ok(""));
+        Check("Origin 判定：localhost.evil.com 被拒", !Ok("http://localhost.evil.com"));
+        Check("Origin 判定：127.0.0.1.evil.com 被拒", !Ok("http://127.0.0.1.evil.com"));
+        Check("Origin 判定：公网域名被拒", !Ok("https://evil.example"));
+        Check("Origin 判定：非 http 协议被拒", !Ok("ftp://127.0.0.1"));
+
+        var port = FreePort(21300);
+        using var server = new BridgeServer(_ => (1, new List<string>()));
+        var actual = server.Start(port);
+        var spoof = Post(actual, "/tasks", "x|https://a/b.m3u8", "text/plain", "http://localhost.evil.com");
+        Check("Origin 伪造域名真实请求被 403", spoof.Status == HttpStatusCode.Forbidden, spoof.Status.ToString());
+        var loop = Post(actual, "/tasks", "x|https://a/b.m3u8", "text/plain", "http://127.0.0.1:3000");
+        Check("Origin 回环真实请求放行", loop.Status == HttpStatusCode.OK, loop.Status.ToString());
+    }
+
+    /// <summary>
+    /// 半截请求体（P0-2）：Content-Length 声明 100，只发 40 字节后半关闭，
+    /// 服务端必须回 400 且不调用 ingest —— 旧实现会拿零填充的缓冲解出一条截断任务。
+    /// </summary>
+    static void IncompleteBodyTests()
+    {
+        var ingested = 0;
+        var port = FreePort(21400);
+        using var server = new BridgeServer(_ => { Interlocked.Increment(ref ingested); return (1, new List<string>()); });
+        var actual = server.Start(port);
+
+        const string body = "第01集|https://cdn.example.com/a.m3u8";
+        var head = "POST /tasks HTTP/1.1\r\n" +
+                   "Host: 127.0.0.1\r\n" +
+                   "Origin: chrome-extension://abc\r\n" +
+                   "Content-Type: text/plain\r\n" +
+                   $"Content-Length: {body.Length}\r\n" +
+                   "Connection: close\r\n\r\n";
+        var resp = RawRequest(actual, head, Encoding.UTF8.GetBytes(body[..20]));
+        Check("不完整请求体返回 400", resp.Contains(" 400 "), resp.Split('\r').FirstOrDefault() ?? resp);
+        Check("不完整请求体不入队", ingested == 0, ingested.ToString());
+
+        // 超过上限的 body：旧实现不排空就关连接，客户端拿到的是 RST 而不是 413。
+        // 这里用「声明 1.1MB、一个字节都不发」的报文验证：服务端排空后仍能正常写出状态码。
+        var bigHead = "POST /tasks HTTP/1.1\r\n" +
+                      "Host: 127.0.0.1\r\n" +
+                      "Origin: chrome-extension://abc\r\n" +
+                      "Content-Length: 1100000\r\n" +
+                      "Connection: close\r\n\r\n";
+        var bigResp = RawRequest(actual, bigHead, null);
+        Check("超大请求体返回 413（不是连接重置）", bigResp.Contains(" 413 "),
+              bigResp.Split('\r').FirstOrDefault() ?? bigResp);
+    }
+
+    /// <summary>裸 socket 发请求：用于模拟「声明长度 > 实际发送」这种 HttpClient 发不出来的报文。</summary>
+    static string RawRequest(int port, string head, byte[]? body)
+    {
+        using var client = new TcpClient();
+        client.Connect(IPAddress.Loopback, port);
+        client.ReceiveTimeout = 5000;
+        using var stream = client.GetStream();
+        var headBytes = Encoding.ASCII.GetBytes(head);
+        stream.Write(headBytes, 0, headBytes.Length);
+        if (body is { Length: > 0 }) stream.Write(body, 0, body.Length);
+        stream.Flush();
+        // 半关闭发送方向：服务端 ReadAsync 会立刻拿到 0，才知道 body 提前结束
+        try { client.Client.Shutdown(SocketShutdown.Send); } catch { }
+        using var ms = new MemoryStream();
+        var buf = new byte[4096];
+        try
+        {
+            int n;
+            while ((n = stream.Read(buf, 0, buf.Length)) > 0) ms.Write(buf, 0, n);
+        }
+        catch (IOException) { }
+        return Encoding.ASCII.GetString(ms.ToArray());
     }
 
     /// <summary>端口被占时要顺延，而不是启动失败。</summary>

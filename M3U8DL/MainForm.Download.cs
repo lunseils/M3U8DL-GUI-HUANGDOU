@@ -99,6 +99,17 @@ internal sealed partial class MainForm : Form
             SetBatchButtons(false);
             StartBatchWorker(o);
         }
+        catch (Exception e)
+        {
+            // async void 由按钮 Click 直接调用，异常一旦逃出方法就会回到 UI 同步上下文，
+            // WinForms 的默认处理是直接终止进程 —— 用户在“点开始”这一步看到窗口凭空消失。
+            try { AppendLog($"❌ 启动批次失败：{e.GetType().Name} {e.Message}"); } catch { }
+            // 只在批次尚未真正开跑时恢复按钮；worker 已启动时由 OnBatchFinished 收尾
+            if (!batchRunning)
+            {
+                try { if (!IsDisposed && !Disposing) SetBatchButtons(true); } catch { }
+            }
+        }
         finally { batchStarting = false; }
     }
 
@@ -146,6 +157,8 @@ internal sealed partial class MainForm : Form
 
     void StartBatchWorker(Opt o)
     {
+        // 新批次开始即视为「不是手动停止」：上一批的停止标记不能带到这一批的收尾判断里
+        batchStoppedByUser = false;
         var epoch = ++batchEpoch;
         List<(int Id, DownloadTask Task)> jobs;
         lock (queueLock)
@@ -158,7 +171,7 @@ internal sealed partial class MainForm : Form
             OnBatchFinished(epoch);
             return;
         }
-        batchRows = [.. jobs.Select(j => j.Id)];
+        BatchSet(jobs.Select(j => j.Id));
         UpdateQueueStatusLabel();
         // 「仅解析不下载」即使勾了 yt-dlp 也走 RE，标题里的引擎名必须与真实路由一致
         var engineName = o.UseYtDlp && !o.OnlyParseM3u8 ? "yt-dlp" : "N_m3u8DL-RE";
@@ -354,7 +367,9 @@ internal sealed partial class MainForm : Form
 
         Ui(() => { if (OwnsRow(id, myToken)) SetStatus(id, "下载中"); });
         Ui(() => AppendLog($"\n▶ {name}"));
-        AppendDetail($"===== 任务开始 #{RowOf(id) + 1} | {name} | {task.Url}");
+        // 详细日志落的是掩码后的地址：auth_key / token 这类签名在有效期内就是可用凭证，
+        // 原样写进 %APPDATA% 的明文日志等于把它留在磁盘上（命令行本身不受影响）。
+        AppendDetail($"===== 任务开始 #{RowOf(id) + 1} | {name} | {Engine.RedactUrl(task.Url)}");
         var ok = false;
         var startedAt = DateTime.Now;
         try
@@ -425,7 +440,7 @@ internal sealed partial class MainForm : Form
         lock (queueLock)
             foreach (var t in queue)
             {
-                if (!batchRows.Contains(t.Id)) continue;
+                if (!InBatch(t.Id)) continue;
                 if (t.Status == "完成") done++;
                 else if (t.Status == "失败") failed++;
                 else if (t.Status == "已取消") canceled++;
@@ -454,6 +469,8 @@ internal sealed partial class MainForm : Form
     void StopBatch()
     {
         if (!batchRunning) return;
+        // 手动停止 ≠ 下载完成：先立标记，批次收尾时「自动关机」据此拒绝执行。
+        batchStoppedByUser = true;
         batchRunning = false;
         engine.TerminateAll();
         // 停止后必须把「排队中 / 下载中」落成终态：RunOneTaskAsync 只处理已经跑起来的任务，
@@ -503,8 +520,25 @@ internal sealed partial class MainForm : Form
     {
         // 过期批次的收尾信号直接忽略：否则会把正在跑的新批次的按钮重新启用
         if (epoch != batchEpoch) return;
+        // 统计必须在 batchRows.Clear() 之前做完：清空后就再也算不出这一批跑成了什么，
+        // 自动关机的提示文案也只能退化成一句「已完成」。
+        var hadJobs = BatchCount > 0;
+        int done = 0, failed = 0;
+        bool allTasksFinished;
+        lock (queueLock)
+        {
+            foreach (var t in queue)
+            {
+                if (!InBatch(t.Id)) continue;
+                if (t.Status == "完成") done++;
+                else if (t.Status == "失败") failed++;
+            }
+            // 自动重试的轮次已经在 BatchLoopAsync 的 finally 之前跑完；这里再按队列终态兜一层，
+            // 防止新任务轮询刚塞进来、或某条还停在「下载中/排队中」时就关机。
+            allTasksFinished = AllTasksSettled(queue);
+        }
         SetBatchButtons(true);
-        batchRows.Clear();   // 批次结束，登记表已无意义；留着只会在下次开跑前被误读
+        BatchClear();   // 批次结束，登记表已无意义；留着只会在下次开跑前被误读
         SaveTasks();
         // 缩在托盘里跑完时给个气泡提示，否则用户不知道已经下完了
         if (tray is { Visible: true } && !Visible)
@@ -515,5 +549,7 @@ internal sealed partial class MainForm : Form
             }
             catch { }
         }
+        // 自动关机放在所有收尾动作之后：先落盘、先复位按钮，再谈关机
+        MaybeAutoShutdown(hadJobs, done, failed, allTasksFinished);
     }
 }

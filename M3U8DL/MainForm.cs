@@ -2,6 +2,7 @@
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using M3U8DL.Browser;
 
 namespace M3U8DL;
 
@@ -15,6 +16,13 @@ internal sealed partial class MainForm : Form
     // 硬编码路径常量已移除：默认值改由 PATH/常见目录探测 + UserProfile/Downloads，
     // 持久化在独立的 settings.json（见 MainForm.Settings.cs）。
     const int MaxLogLines = 5000;
+    /// <summary>
+    /// 超过这个行数才裁剪，一次裁回 <see cref="MaxLogLines"/>。
+    /// 原来「超过上限就裁一行」等于稳态下每追加一行都重排整个 RichTextBox
+    /// （定位行首 + 选中 + 删除都是 O(全文)），日志一长界面就越来越卡。
+    /// 现在平均每 500 行才裁一次，单次成本被摊薄到可以忽略。
+    /// </summary>
+    const int MaxLogLinesSlack = MaxLogLines + MaxLogLines / 10;
     const int QueuePollMs = 200;
 
     static readonly JsonSerializerOptions JsonOpts = new()
@@ -28,6 +36,8 @@ internal sealed partial class MainForm : Form
     readonly TextBox txtExe = Theme.Field();
     readonly TextBox txtWorkDir = Theme.Field();
     readonly TextBox txtMux = Theme.Field();
+    /// <summary>内置浏览器的主页地址（浏览器页左上角那个房子按钮跳这里）。</summary>
+    readonly TextBox txtHome = Theme.Field();
     /// <summary>yt-dlp 指纹策略：自动匹配 UA / 固定 Chrome / 关闭。</summary>
     readonly ComboBox cmbFingerprint = Theme.Combo("自动匹配任务 UA", "固定 Chrome 指纹", "关闭指纹模拟");
     readonly DataGridView grid = new BufferedGrid();
@@ -52,6 +62,19 @@ internal sealed partial class MainForm : Form
     readonly NumericUpDown nudSpeed = new() { Minimum = 0, Maximum = 10000, Value = 0, Width = 100 };
     // 「失败自动重试」的轮数（0 = 关闭）。与 nudRetry（引擎内部单任务重试次数）是两个概念。
     readonly NumericUpDown nudAutoRetry = new() { Minimum = 0, Maximum = 5, Value = 1, Width = 90 };
+    /// <summary>MCP 调试服务端口。改端口后点「应用」即时重启监听。</summary>
+    readonly NumericUpDown nudMcpPort = new()
+    {
+        Minimum = 1024, Maximum = 65535, Value = McpDebugServer.DefaultPort, Width = 90,
+    };
+    /// <summary>MCP 服务状态（运行中 / 已停止 + 完整地址）。</summary>
+    readonly Label lblMcpState = new()
+    {
+        Text = "", AutoSize = true, ForeColor = Theme.TextMuted, Font = Theme.Fonts.Caption,
+        Margin = new Padding(8, 6, 6, 0),
+    };
+    /// <summary>「复制 MCP 地址」按钮：把 http://127.0.0.1:端口/mcp 复制到剪贴板，直接贴进 AI 工具。</summary>
+    readonly Button btnMcpCopy = Theme.Button("复制地址", autoSize: false);
     readonly Button btnStart = Theme.Button("开始队列下载", Theme.Primary, Color.White);
     readonly RichTextBox txtLog = new()
     {
@@ -84,6 +107,27 @@ internal sealed partial class MainForm : Form
     int concurrentLimit = 1;
     /// <summary>本批次参与调度的任务 id 集合（添加/删除任务时同步增删，不随行号漂移）。</summary>
     HashSet<int> batchRows = [];
+    /// <summary>
+    /// 保护 <see cref="batchRows"/>。<c>HashSet</c> 不是线程安全容器：UI 线程在「加载任务 / 删除 /
+    /// 清空」里增删，而批次工作线程同时在 <c>Contains</c> 里读 —— 边写边读会读到撕裂的内部状态
+    /// （表现为某个任务莫名不在批次里、汇总少算，极端情况下抛 InvalidOperationException）。
+    /// </summary>
+    readonly object batchGate = new();
+
+    // ---- batchRows 的唯一出入口：所有调用点（含批次工作线程）都必须走这里 ----
+    bool InBatch(int id) { lock (batchGate) return batchRows.Contains(id); }
+    void BatchAdd(int id) { lock (batchGate) batchRows.Add(id); }
+    void BatchRemove(int id) { lock (batchGate) batchRows.Remove(id); }
+    void BatchClear() { lock (batchGate) batchRows.Clear(); }
+    int BatchCount { get { lock (batchGate) return batchRows.Count; } }
+    void BatchSet(IEnumerable<int> ids)
+    {
+        lock (batchGate)
+        {
+            batchRows.Clear();
+            foreach (var id in ids) batchRows.Add(id);
+        }
+    }
     bool updating;
     bool loading;
     int logLines;
@@ -128,13 +172,20 @@ internal sealed partial class MainForm : Form
     public MainForm(bool wokenByBrowser)
     {
         this.wokenByBrowser = wokenByBrowser;
+
+        // 运行痕迹要最先写：后面任何一步（建控件、读设置、起浏览器）都可能出事，
+        // 痕迹一旦提前落盘，下次启动就能判断「上一次是崩了还是被别人杀了」。
+        if (RunTrace.Begin() is { Length: > 0 } stale) runLog.Write("[运行] " + stale);
+        runLog.Write($"[运行] 启动 · PID {Environment.ProcessId} · 命令行参数 {Environment.GetCommandLineArgs().Length - 1} 个");
+
         Font = new Font("Microsoft YaHei UI", 9F);
         StartPosition = FormStartPosition.CenterScreen;
-        // ClientSize 1280×800；最小 1200×720 —— 比上一版（1120）宽 80：
+        // ClientSize 1400×1050；最小 1200×720 —— 比上一版（1120）宽 80：
         // 工具栏右侧新增了「yt-dlp 引擎」开关，8 个文字按钮 + 引擎开关 + 开始下载
         // 在 1200 宽下仍有 40px 余量，1120 则会把「清除缓存」压到「开始下载」底下。
+        // 1400×1050：加宽加高的增量按需求主要给右侧结果表与日志（见 BrowserPage 的分栏模型）。
         MinimumSize = new Size(1200, 720);
-        ClientSize = new Size(1280, 800);
+        ClientSize = new Size(1400, 1050);
         AutoScaleMode = AutoScaleMode.Dpi;
 
         engine = new Engine(
@@ -147,10 +198,28 @@ internal sealed partial class MainForm : Form
 
         BuildUi();
         LoadSettings(); // S6：先套用独立 settings.json（含默认路径探测），再载入任务
+        // 依赖预检：随包引擎缺失要在启动时说清楚（否则表现为「点开始就失败」）
+        WarnMissingTools();
+        // 首页 = 内置浏览器（真实运行）；自动化环境（AutoInitDefault=false）留在下载页，
+        // 免得无人值守的测试去拉 WebView2 子进程。
+        SelectPage(BrowserPage.AutoInitDefault ? PageBrowser : PageDownload);
+        SyncMcp();      // MCP 端口/开关来自 settings.json，读进来之后再启停
         LoadTasks();
         // 载入完任务后必须刷新一次状态栏：否则启动时永远停在初始文案「就绪」，
         // 连「共 N 个任务」都不显示（AddTask 只在 batchRunning 时才刷新）。
         UpdateQueueStatusLabel();
+
+        // 表格兜底：单元格格式化/类型转换失败时，WinForms 默认会弹一个模态框把界面卡住
+        //（“To replace this default dialog please handle the DataError event.”），
+        // 而且异常只在那一个框里、日志里什么都没有。这里改成吞掉 + 写界面日志。
+        GridSafety.Attach(grid, AppendLog, "队列");
+        GridSafety.Attach(seriesGrid, AppendLog, "剧集");
+
+        // 打包产物自检：把几个「按名字加载」的框架程序集提前点一遍。
+        // exe 在运行期间被覆盖（更新过程序却还开着旧实例）时它们会取不到，
+        // 那种错误通常要等用户点开某个界面才爆发，很难联想到「没重启」。
+        if (RuntimeProbe.Run() is { } probeProblem)
+            AppendLog($"⚠ 运行时自检未通过：{probeProblem}。请完全退出本程序后重新启动；仍有问题请把这一行发给我。");
 
         // BUG-9：后台静默预热 yt-dlp 探测（PATH/Python 枚举 + 进程探测全部异步，不占用 UI 线程）。
         // 预热只填缓存；StartBatch 会 await 同一次探测（single-flight），不会重复起进程。
@@ -329,7 +398,7 @@ internal sealed partial class MainForm : Form
             }
             finally { updating = false; }
         }
-        UpdateQueueStatusLabel();
+        UpdateRunStatusText();
     }
 
     /// <summary>当前所有在跑任务的速率合计（字节/秒）。</summary>
@@ -346,9 +415,19 @@ internal sealed partial class MainForm : Form
     void UpdateQueueStatusLabel()
     {
         // 左栏「剧集队列」跟着队列走：新增 / 删除 / 清空 / 状态回写都会走到这里，
-        // 所以挂在入口处统一刷新（内部有指纹比对，指纹没变就是空转，速率回写 200ms 一次也不闪）。
+        // 所以挂在入口处统一刷新（内部有指纹比对，指纹没变就是空转）。
+        // 注意：速率回写不走这里 —— 它只调 UpdateRunStatusText（见 SetSpeed）。
         RefreshSeriesList();
+        UpdateRunStatusText();
+    }
 
+    /// <summary>
+    /// 只重算底部状态栏的文字。速率回写每 200ms 一次，走到这里就够 ——
+    /// 剧集分组的「3 集下载中」只看状态、不看速率，没必要跟着重建表格
+    /// （重建会分配整份快照 + 拼指纹，多任务并发时白白占 UI 线程）。
+    /// </summary>
+    void UpdateRunStatusText()
+    {
         // S4 双态按钮：btnStart 文案由 SetBatchButtons 统一维护（开始下载 / 停止下载），
         // 这里只更新底部状态栏文字与进度，不再改写按钮 Text。
         if (!batchRunning)
@@ -362,7 +441,7 @@ internal sealed partial class MainForm : Form
         lock (queueLock)
         {
             totalCount = queue.Count;
-            items = queue.Select((t, i) => (t, i)).Where(x => batchRows.Contains(x.t.Id))
+            items = queue.Select((t, i) => (t, i)).Where(x => InBatch(x.t.Id))
                          .Select(x => (x.i, x.t.Status)).OrderBy(x => x.i).ToList();
         }
         if (items.Count == 0) { lblStatus.Text = $"运行中 · 共 {totalCount} 个任务"; return; }
@@ -391,7 +470,7 @@ internal sealed partial class MainForm : Form
     /// <summary>界面日志：只放人看的信息（开始 / 里程碑 / 完成 / 失败原因），不放引擎原始输出。</summary>
     void AppendLog(string text)
     {
-        if (logLines > MaxLogLines) TrimLog();
+        if (logLines > MaxLogLinesSlack) TrimLog();
         txtLog.AppendText(text + Environment.NewLine);
         // BUG-12：text 常含换行，按实际行数累加，TrimLog 才能按行正确裁剪
         logLines += text.Count(ch => ch == '\n') + 1;
@@ -527,14 +606,22 @@ internal sealed partial class MainForm : Form
         try
         {
             var idx = txtLog.GetFirstCharIndexFromLine(excess);
-            if (idx > 0)
+            if (idx <= 0)
             {
-                txtLog.Select(0, idx);
-                txtLog.SelectedText = "";
+                // 计数器与真实行数漂移（多行日志 / 撤销）：按真实行数校正一次，
+                // 否则计数永远大于实际行数，每次追加都要白跑一趟裁剪
+                var actual = txtLog.GetLineFromCharIndex(txtLog.TextLength) + 1;
+                logLines = actual;
+                excess = actual - MaxLogLines;
+                if (excess <= 0) return;
+                idx = txtLog.GetFirstCharIndexFromLine(excess);
+                if (idx <= 0) return;
             }
+            txtLog.Select(0, idx);
+            txtLog.SelectedText = "";
+            logLines -= excess;
         }
         catch { }
-        logLines -= excess;
     }
 
     // ============================================================
@@ -558,12 +645,25 @@ internal sealed partial class MainForm : Form
     void Ui(Action a)
     {
         if (IsDisposed || Disposing) return;
-        try
+        // 封送失败（句柄还没建 / 窗口正在销毁）与「动作本身抛异常」必须分开处理：
+        // 原来一个 catch{} 把两者一起吞掉，UI 回调里的 NRE 会彻底消失 —— 界面少了一行状态、
+        // 日志里什么都没有，排查时完全不知道发生过什么。
+        if (InvokeRequired)
         {
-            if (InvokeRequired) BeginInvoke(a);
-            else a();
+            try { BeginInvoke(a); }
+            // 句柄未建 / 窗口已销毁（ObjectDisposedException 是 InvalidOperationException 的子类，
+            // 单独再写一个 catch 会被编译器判成不可达 CS0160）：都是正常现象，忽略封送失败。
+            catch (InvalidOperationException) { }
+            return;
         }
-        catch { }
+        try { a(); }
+        catch (Exception e)
+        {
+            // 回到这里说明是 UI 线程上的同步执行；异常不能再抛（会变成未处理异常），
+            // 但必须留下证据：详细日志 + 界面日志。两处各自兜住，避免「写日志本身又抛」。
+            try { AppendDetail($"界面回调异常：{e}"); } catch { }
+            try { AppendLog($"⚠ 界面回调异常：{e.GetType().Name} {e.Message}"); } catch { }
+        }
     }
 
     /// <summary>
@@ -682,11 +782,18 @@ internal sealed partial class MainForm : Form
     {
         if (disposing)
         {
+            RunTrace.Mark("[Dispose] 开始");
             bridge?.Dispose();   // 先停接收端：否则退出瞬间还可能有人往里推任务
             bridge = null;
             pushAggTimer.Stop();
             pushAggTimer.Dispose();
+            reDotDebounce.Stop();
+            reDotDebounce.Dispose();
             DisposeTray();   // 托盘图标不释放会在任务栏留下"幽灵图标"
+            // 先记账再收尾：RunTrace.End() 删掉痕迹文件后，下次启动就不会把这次当成「未正常退出」。
+            // 顺序不能反 —— 万一 Dispose 后面那几步又出事，痕迹已经清了，下次就会误报。
+            runLog.Write("[运行] 正常退出");
+            RunTrace.End();
             runLog.Dispose();
             CookieJar.CleanAll();   // cookiejar 里是登录态，退出即清
         }

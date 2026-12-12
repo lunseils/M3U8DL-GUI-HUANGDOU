@@ -51,6 +51,20 @@ internal static class M3U8Probe
     // 超了以前是直接 return null（静默放弃预检），日志里连一行提示都没有，排查时像撞鬼。
     const int MaxRedirects = 8;
 
+    /// <summary>
+    /// 预检用的共享客户端。旧实现每次预检（含主清单 → 子清单的递归）都新建 handler + client，
+    /// 一个任务 2~3 套，几百个任务就是上千次建连，本机端口很快进 TIME_WAIT。
+    /// 超时按请求各自的 CancellationToken 控制，所以这里统一无限超时。
+    /// </summary>
+    static readonly HttpClient Http = new(new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,       // 自己跟，跨站时丢掉 Cookie，避免把登录态带到别的主机
+        AutomaticDecompression = DecompressionMethods.All,
+        ConnectTimeout = TimeSpan.FromSeconds(5),
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+    })
+    { Timeout = Timeout.InfiniteTimeSpan };
+
     /// <summary>只看 URL 判断该不该预检：扩展名或 query 里带 m3u8/m3u/mpd。</summary>
     public static bool LooksLikeManifest(string url)
     {
@@ -93,15 +107,9 @@ internal static class M3U8Probe
     {
         var originHost = SafeHost(url);
 
-        using var handler = new SocketsHttpHandler
-        {
-            AllowAutoRedirect = false,       // 自己跟，跨站时丢掉 Cookie，避免把登录态带到别的主机
-            AutomaticDecompression = DecompressionMethods.All,
-            ConnectTimeout = TimeSpan.FromMilliseconds(Math.Min(timeoutMs, 5000)),
-        };
         // 不设 handler.Proxy：保持 UseProxy 默认值，走 .NET 的系统默认代理。
         // 代理由用户在本机解决（Clash 系统代理 / 旁路由），程序不做探测也不做改写。
-        using var client = new HttpClient(handler) { Timeout = TimeSpan.FromMilliseconds(timeoutMs) };
+        using var cts = new CancellationTokenSource(Math.Max(1000, timeoutMs));
 
         var current = url;
         for (var hop = 0; hop <= MaxRedirects; hop++)
@@ -110,7 +118,7 @@ internal static class M3U8Probe
             var sameHost = string.Equals(SafeHost(current), originHost, StringComparison.OrdinalIgnoreCase);
             ApplyHeaders(req, headers, keepCredentials: sameHost);
 
-            using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead);
+            using var resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
             if (resp.StatusCode is HttpStatusCode.MovedPermanently or HttpStatusCode.Found
                 or HttpStatusCode.SeeOther or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect)
             {
@@ -335,6 +343,15 @@ internal static class M3U8Probe
                     return "403 防盗链：服务器明确提示 Referer 被拒绝。请从播放页复制整页地址（不是站点首页）填进任务行「请求头」的 Referer，并按需补 Cookie。";
                 if (snippet.Contains("expire") || snippet.Contains("token") || snippet.Contains("signature"))
                     return "403：播放地址的时效签名已过期，回到播放页重新复制一条新的 m3u8 地址。";
+                // 短时凭证站点（播放接口下发几分钟有效的 Cookie）会回中文原文，不含 expire 字样。
+                // 程序已尝试用任务行 Cookie 自动续期（见 PlaybackRefresh），走到这里说明没换成。
+                if (snippet.Contains("凭证已过期") || snippet.Contains("凭证过期") || snippet.Contains("session expired"))
+                    return "403：播放凭证已过期（站点凭证只几分钟有效）。程序已尝试用任务行 Cookie 自动续期但没成功 —— " +
+                           "多半是任务里缺登录态 Cookie：在播放入口重新抓一次该集，让插件把 Cookie 一并带上。";
+                if (IsBareCdnDenied(probe))
+                    return "403：这条是 CDN 裸地址（路径里没有 auth_key / token），站点播放器并不会直接用它 ——" +
+                           "它先请求站内解码代理，换回一条分片带签名的清单。此类地址换 Referer / UA / Cookie 都不会通。" +
+                           "请改抓播放器实际发出的那条地址（开发者工具 Network 里带 ?path= 或 auth_key 的那条），或让插件重新抓取。";
                 return "403：先核对 Cookie / Referer / UA；若清单能打开但 KEY 或分片 403，检查播放页 Origin 是否被带到了另一个域名的 CDN（程序会自动移除跨域 Origin）。";
             case 404:
             case 410:
@@ -344,5 +361,29 @@ internal static class M3U8Probe
                     return $"服务端错误（HTTP {probe.Status}）：稍后重试或换 CDN 节点。";
                 return probe.IsHls ? null : "返回的不是 HLS 清单，可能是 HTML 登录页 / 错误页，链接很可能已失效。";
         }
+    }
+
+    /// <summary>
+    /// 判定「CDN 裸地址被拒」。特征：清单地址不带 query（路径里没有签名参数），
+    /// 且拒绝页是 S3 / CloudFront 风格的结构化错误（<c>&lt;Error&gt;&lt;Code&gt;AccessDenied&lt;/Code&gt;</c>）。
+    /// <para>
+    /// 这和 Referer 防盗链是两回事：实测同一地址换遍 UA / Referer / Origin，甚至用真实浏览器
+    /// 顶层导航都是 403，而同域图片却是 200 —— 说明被拒的是「这个路径必须经站点解码代理」，
+    /// 不是请求头。给出正确指向，用户才不会在 Cookie 上反复打转。
+    /// </para>
+    /// </summary>
+    static bool IsBareCdnDenied(M3U8ProbeResult probe)
+    {
+        if (probe.Status is not (401 or 403)) return false;
+        try
+        {
+            var uri = new Uri(probe.FinalUrl);
+            if (uri.Query.Length > 1) return false;             // 带了签名参数就不再是「裸地址」
+        }
+        catch { return false; }
+
+        var body = probe.Snippet.ToLowerInvariant();
+        return body.Contains("accessdenied") || body.Contains("<error") ||
+               body.Contains("access denied");
     }
 }

@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 
 namespace M3U8DL;
 
@@ -128,9 +128,10 @@ internal sealed partial class MainForm : Form
         // BUG-8：批量粘贴时 bulkSave=true 抑制每条写盘，由 PasteTasks 结束统一 SaveTasks。
         // 单次添加仍立即落盘（保持既有行为与落盘断言）。
         if (!loading && !bulkSave) SaveTasks();
-        // 空闲时也要刷新状态栏：否则粘贴完任务后左下角还停在「共 0 个任务」
-        UpdateQueueStatusLabel();
-        if (batchRunning) batchRows.Add(task.Id);
+        // 空闲时也要刷新状态栏：否则粘贴完任务后左下角还停在「共 0 个任务」。
+        // 批量入队时交给 AddTaskLines 收尾刷一次（逐条刷会把剧集列表重排 N 遍）。
+        if (!bulkSave) UpdateQueueStatusLabel();
+        if (batchRunning) BatchAdd(task.Id);
         return true;
     }
 
@@ -225,7 +226,7 @@ internal sealed partial class MainForm : Form
 
         foreach (var id in ids)
         {
-            batchRows.Remove(id);
+            BatchRemove(id);
             // 令牌直接作废：在途的引擎回调经 OwnsRow 判空后会自行丢弃，不会写到别人的行上
             lock (rowLock) rowToken.Remove(id);
             lock (queueLock) speeds.Remove(id);   // 否则底部「总速度」会把已删任务的速率一直加着
@@ -264,7 +265,7 @@ internal sealed partial class MainForm : Form
             {
                 grid.Rows.Clear();
                 lock (queueLock) { queue.Clear(); speeds.Clear(); }
-                batchRows.Clear();
+                BatchClear();
                 lock (rowLock) rowToken.Clear();
             }
             finally { updating = false; }
@@ -656,7 +657,8 @@ internal sealed partial class MainForm : Form
         }
         finally { bulkSave = false; }
         if (added > 0) SaveTasks();
-        RefreshSeriesList();   // 批量期间被抑制的剧集重建，在这里一次性补上
+        // 批量期间被抑制的剧集重建 / 状态栏计数，在这里一次性补上
+        UpdateQueueStatusLabel();
         return (added, skipped);
     }
 

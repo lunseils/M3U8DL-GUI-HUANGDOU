@@ -1,5 +1,6 @@
-﻿using System.Drawing;
+using System.Drawing;
 using System.Windows.Forms;
+using M3U8DL.Browser;
 
 namespace M3U8DL;
 
@@ -38,40 +39,52 @@ internal sealed partial class MainForm : Form
     readonly Label dotRe = MakeDot();
     readonly Label dotFfmpeg = MakeDot();
 
+    /// <summary>
+    /// 「N_m3u8DL-RE 可用」圆点的防抖器。只有 UNC 路径（\\host\share）才用得上 ——
+    /// 那种路径每敲一个字符 File.Exists 都要走一次网络往返，能把输入框卡住好几秒。
+    /// 本地路径（含手输过程中的 D:\t、D:\to 这种半截路径）查盘是微秒级，同步查即可，
+    /// 否则「点浏览选完文件」也要等 250ms 才变色，用户能感觉到迟滞。
+    /// </summary>
+    readonly System.Windows.Forms.Timer reDotDebounce = new() { Interval = 250 };
+
     readonly BadgeLabel badgeRight = new() { Pill = true, Diameter = 22 };
     readonly Panel emptyGridState = MakeEmptyState("还没有任务", "点工具栏「粘贴」，或把 .txt / .m3u8 拖进队列");
+
+    // ============================================================
+    // 固定比例布局（基准 = 用户提交的截图 1080×793）
+    // ============================================================
+    /// <summary>「剧集队列」列宽占窗口宽度的比例：截图左侧栏 300 / 1080 ≈ 0.278。</summary>
+    const float LeftColRatio = 0.278f;
+    /// <summary>下载页底部「运行日志」行高占内容区高度的比例：与浏览器页一致取 0.234。</summary>
+    const float LogRowRatio = 0.234f;
+    /// <summary>左栏与右栏的「行容器」引用：窗口尺寸变化时按比例重算宽度 / 行高（局部变量拿不到）。</summary>
+    Panel? leftColPanel;
+    TableLayoutPanel? downloadRows;
     // 「① 添加任务」卡片已整体取消（需求变更）：粘贴进右侧工具栏，选文件/手动输入进队列右键菜单。
     readonly CardGroupBox optsGroup = new() { Text = "下载选项" };
 
     // ============================================================
     // 界面搭建
     // ============================================================
+    /// <summary>
+    /// 顶栏 / 状态栏。做成字段是为了让 <see cref="ApplyProportionalLayout"/> 读它们的
+    /// <b>实际高度</b>而不是常量：AutoScaleMode=Dpi 下这两个控件会被系统缩放放大
+    /// （125% → 56 变 70），拿常量扣减会让内容区高度多算，日志区与队列区的比例
+    /// 在不同 DPI 的屏幕上就不一致。
+    /// </summary>
+    Panel? topBar;
+    Panel? statusBar;
+
     void BuildUi()
     {
         Text = "M3U8 批量下载器";
         BackColor = Theme.Canvas;
 
         // ---------- TopBar ----------
-        var topBar = new Panel { Dock = DockStyle.Top, Height = 64, BackColor = Theme.Surface };
-        var pbIcon = new PictureBox { Size = new Size(32, 32), Location = new Point(20, 16), SizeMode = PictureBoxSizeMode.StretchImage };
-        try
-        {
-            // 单文件发布时同目录没有 app.ico，退回从 exe 内嵌资源提取，标题栏/左上角才不会是空白
-            var icon = AppIcon();
-            if (icon is not null) pbIcon.Image = icon.ToBitmap();
-        }
-        catch { }
-        var titleBlock = new Panel { Location = new Point(60, 12), Size = new Size(300, 44) };
-        titleBlock.Controls.Add(new Label
-        {
-            Text = "M3U8 批量下载器", AutoSize = true, Location = new Point(0, 0),
-            Font = Theme.Fonts.Title, ForeColor = Theme.TextPrimary,
-        });
-        titleBlock.Controls.Add(new Label
-        {
-            Text = "粘贴链接，批量下载", AutoSize = true, Location = new Point(0, 26),
-            Font = Theme.Fonts.Caption, ForeColor = Theme.TextMuted,
-        });
+        // 左侧的大图标 + 产品名 + 副标题已整块取消（需求）：窗口标题栏本身已经写了程序名，
+        // 再放一份 14pt 的标题既占掉顶栏最宝贵的横向空间，也让「浏览器 / 下载队列」页签
+        // 被推到右边、和页面内容脱节。现在顶栏只留页签（居左）+ 右侧快捷键提示与齿轮。
+        topBar = new Panel { Dock = DockStyle.Top, Height = 56, BackColor = Theme.Surface };
         var shortcut = new Label
         {
             Text = "Ctrl+V 粘贴 · Ctrl+Shift+C 复制", AutoSize = true,
@@ -93,12 +106,15 @@ internal sealed partial class MainForm : Form
         btnSettings.Click += (_, _) => OpenSettings();
         var settingsTip = new ToolTip();
         settingsTip.SetToolTip(btnSettings, "设置：性能 / 合并 / 命名 / 网络");
+        // 内置浏览器的入口已升级为页签（见 BuildPageTabs）：首页就是浏览器，
+        // 「下载队列」是第二页，两页随时可切。这里不再放独立的「内置浏览器」按钮。
         // 右对齐的工具区（从右往左依次放置）
         var rightActions = new FlowLayoutPanel
         {
             Dock = DockStyle.Right, AutoSize = true, FlowDirection = FlowDirection.RightToLeft,
-            Padding = new Padding(8, 16, 14, 0), WrapContents = false,
+            Padding = new Padding(8, 12, 14, 0), WrapContents = false,
         };
+        // RightToLeft 流：先加的排最右，齿轮保持原有的最右位置
         rightActions.Controls.Add(btnSettings);
         // 快捷键提示：FlowLayoutPanel + AutoSize 才能让 Dock=Right 的宽度跟着文字走
         //（普通 Panel 的 AutoSize 在 Dock 模式下不会收缩宽度）
@@ -106,12 +122,10 @@ internal sealed partial class MainForm : Form
         {
             Dock = DockStyle.Right, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
             FlowDirection = FlowDirection.RightToLeft, WrapContents = false,
-            Padding = new Padding(0, 24, 6, 0),
+            Padding = new Padding(0, 20, 6, 0),
         };
         shortcut.Dock = DockStyle.Fill;
         shortcutHost.Controls.Add(shortcut);
-        topBar.Controls.Add(pbIcon);
-        topBar.Controls.Add(titleBlock);
         topBar.Controls.Add(shortcutHost);
         topBar.Controls.Add(rightActions); // 后加 → 最先停靠 → 齿轮独占最右，快捷键提示落在它左边
 
@@ -127,6 +141,7 @@ internal sealed partial class MainForm : Form
         //   · 空出来的整列高度全部给剧集队列：原来它在最小窗口下只剩表头 + 半行，
         //     现在一屏能看十几部剧，20~30 集的短剧想整部撤掉也不用滚。
         var leftCol = new Panel { Dock = DockStyle.Left, Width = 300, BackColor = Theme.Canvas, Padding = new Padding(0, 0, 8, 0) };
+        leftColPanel = leftCol;
         var seriesCard = NewCard("剧集队列", 0, out var seriesBody, headerRight: seriesCount);
         seriesCard.Margin = new Padding(0);
         BuildSeriesPanel(seriesBody);
@@ -155,7 +170,7 @@ internal sealed partial class MainForm : Form
         rightRows.RowStyles.Add(new RowStyle(SizeType.Absolute, 84));  // sectionHeader + toolBar
         rightRows.RowStyles.Add(new RowStyle(SizeType.Percent, 100));  // 队列
         rightRows.RowStyles.Add(new RowStyle(SizeType.Absolute, 176)); // 日志 + about
-
+        downloadRows = rightRows;
         // 顶部：标题 + 工具栏装在一个 Panel 里用 Dock 堆叠（后加 Top 在上）
         var headerHost = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0) };
         var toolBar = new Panel { Dock = DockStyle.Top, Height = 44 };
@@ -314,15 +329,21 @@ internal sealed partial class MainForm : Form
         // 把右侧表格左侧约 280px（任务名称列与列头）整块盖住。
         bodyHost.Controls.Add(rightCol);   // 先加：Fill 停靠时占据左栏之外的全部宽度
         bodyHost.Controls.Add(leftCol);    // 后加：Left 停靠先定位，宽度 280
-        Controls.Add(bodyHost);
+        // 双页容器：下载页（原来的 bodyHost）与浏览器页都挂在 pageHost 里，
+        // 切换只切 Visible —— 不 reparent，因此下载中切到浏览器页也不会丢状态。
+        downloadPage = bodyHost;
+        pageHost.Controls.Add(downloadPage);
+        Controls.Add(pageHost);
         // 顶栏必须挂在 bodyHost(Fill) 之后、statusBar 之前：
         // 后添加的先停靠，这样 Top/Bottom 先各占一条，Fill 只吃中间剩余区域。
         // （此前 topBar 构造完却从未 Controls.Add，导致标题区、快捷键提示与右上角设置按钮全都不显示，
         // 用户只能看到左栏那个「更多设置 ▸」链接。）
+        // 顶栏页签：浏览器（首页）/ 下载队列
+        BuildPageTabs(topBar);
         Controls.Add(topBar);
 
         // ---------- StatusBar ----------
-        var statusBar = new Panel { Dock = DockStyle.Bottom, Height = 36, BackColor = Theme.Chrome };
+        statusBar = new Panel { Dock = DockStyle.Bottom, Height = 36, BackColor = Theme.Chrome };
         statusBar.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 1, BackColor = Theme.Divider });
         // 左侧：状态文字 + 并发数。并发放在这里是为了「下载中随时可调」——
         // 藏进设置浮层里要三步才能改，而这是最常临时调整的参数。
@@ -405,7 +426,14 @@ internal sealed partial class MainForm : Form
         txtExe.ContextMenuStrip = TextMenu(txtExe);
         // 状态点跟着「RE 可执行」文本框走：构造期这里是空的，LoadSettings 才会填上探测结果，
         // 若不重新刷新，右下角会一直停在灰色「不可用」（明明已经探测到了）。
-        txtExe.TextChanged += (_, _) => RefreshDependencyDots();
+        // 本地路径同步刷新（立即变色）；UNC 路径走防抖，见 reDotDebounce 注释。
+        reDotDebounce.Tick += (_, _) => { reDotDebounce.Stop(); UpdateReDot(); };
+        txtExe.TextChanged += (_, _) =>
+        {
+            reDotDebounce.Stop();
+            if (txtExe.Text.TrimStart().StartsWith(@"\\", StringComparison.Ordinal)) reDotDebounce.Start();
+            else UpdateReDot();
+        };
         txtWorkDir.ContextMenuStrip = TextMenu(txtWorkDir);
         txtMux.ContextMenuStrip = TextMenu(txtMux);
         grid.ContextMenuStrip = GridMenu();
@@ -419,6 +447,9 @@ internal sealed partial class MainForm : Form
         };
         FormClosing += (_, e) =>
         {
+            // 落一条再判断是否取消：连「关闭到托盘」这种被取消的关闭也要能看见，
+            // 否则时间线上会出现「有 FormClosing 但程序还在跑」的错觉。
+            RunTrace.Mark($"[FormClosing] 原因 {e.CloseReason}");
             // 「关闭时最小化到托盘」：默认关闭，勾选后点 X 不退出，只收到托盘（下载继续跑）。
             if (!exiting && C("closeToTray") && e.CloseReason == CloseReason.UserClosing)
             {
@@ -427,8 +458,16 @@ internal sealed partial class MainForm : Form
                 return;
             }
             exiting = true;
+            // 退出原因必须留痕：UserClosing（点 X）/ TaskManagerClosing（任务管理器结束）/
+            // WindowsShutDown / ApplicationExitCall 各有各的含义。用户报「窗口自己没了」时，
+            // 这一行就能区分「他点的」还是「系统/别的程序结束的」，不用再靠猜。
+            runLog.Write($"[运行] 开始退出 · 原因 {e.CloseReason}");
             batchRunning = false;
             engine.TerminateAll();
+            // MCP 监听跟着程序一起退：否则端口被占，下次启动改端口会失败
+            McpDebugServer.Stop();
+            // 退出时还没到点的关机倒计时必须撤销：否则用户关了程序，机器仍会在他离开后关机
+            AbortShutdown();
             FlushPendingSave(); // BUG-8：关闭前强制落盘，避免未提交的状态丢失
             SaveSettings();     // S6：退出时持久化选项
             DisposeTray();
@@ -441,7 +480,58 @@ internal sealed partial class MainForm : Form
         compatHost.PerformLayout();
         RefreshEmptyState();
         RefreshDependencyDots();
+
+        // 固定比例：窗口一变大变小，左栏与日志行按截图比例同步缩放（不是某一栏吃掉全部增量）
+        Resize += (_, _) => ApplyProportionalLayout();
+        ApplyProportionalLayout();
     }
+
+    /// <summary>
+    /// 按截图比例摆下载页的三块：左栏宽度、队列高度（弹性）、日志行高度。
+    /// 窗口缩放只改这三个比例值，控件里的字号 / 行高保持原尺寸 —— 等比缩放的是「模块」，
+    /// 不是文字，否则小窗口下按钮会糊成一团。
+    /// </summary>
+    void ApplyProportionalLayout()
+    {
+        if (IsDisposed) return;
+        var w = ClientSize.Width;
+        var h = ClientSize.Height;
+        if (w <= 0 || h <= 0) return;
+
+        if (leftColPanel is not null)
+        {
+            // 上限 700 而不是 460：460 在 1920 宽的全屏下只占 24%，而默认 1280 窗口是 27.8%
+            // —— 全屏后左栏明显比默认窗口"瘦"，右边内容区突然多出一大截，这就是
+            // 「默认布局与全屏布局不一致」的观感来源。700 让 27.8% 的比例一直保持到 2560 宽，
+            // 再宽的屏才封顶。
+            var lw = Math.Clamp((int)Math.Round(w * LeftColRatio), 236, 700);
+            if (leftColPanel.Width != lw) leftColPanel.Width = lw;
+        }
+        if (downloadRows is not null && downloadRows.RowStyles.Count >= 3)
+        {
+            // 内容区高度 = 窗体高度 - 顶栏 - 状态栏。读控件实际高度而不是常量：
+            // 两个 Dock 面板将来若改了高度（或系统按 DPI 缩放），常量扣减会让比例整体偏掉。
+            var chrome = (topBar?.Height ?? topBarHeight) + (statusBar?.Height ?? statusBarHeight);
+            var bodyH = Math.Max(240, h - chrome);
+            // 窗口大于默认尺寸（最大化 / 手动拉大）时，日志行高度锁在基准值上：
+            // 多出来的高度给队列区，避免「最大化之后日志吃掉半屏」。
+            var baseBody = Math.Min(bodyH, Math.Max(240, BaseClientHeight - chrome));
+            var logH = Math.Clamp((int)Math.Round(baseBody * LogRowRatio), 120, 340);
+            var cur = downloadRows.RowStyles[2];
+            if (Math.Abs(cur.Height - logH) > 1)
+                downloadRows.RowStyles[2] = new RowStyle(SizeType.Absolute, logH);
+        }
+    }
+
+    /// <summary>顶栏 / 状态栏高度（固定像素，不参与等比缩放）。</summary>
+    const int topBarHeight = 56;
+    const int statusBarHeight = 36;
+
+    /// <summary>
+    /// 主窗体默认客户区高度（<see cref="MainForm.ClientSize"/> = 1400×1050，见 MainForm.cs）。
+    /// 窗口比它更高时，底部日志行不再跟着变高（需求：最大化后日志区保持原高度）。
+    /// </summary>
+    const int BaseClientHeight = 1050;
 
     /// <summary>
     /// Step 卡片：投影宿主 + 白色圆角 CardPanel + 标题 + 内容容器。
@@ -619,7 +709,7 @@ internal sealed partial class MainForm : Form
         // AutoScroll 只要差 1px 就会弹出竖向滚动条，滚动条会挤掉 17px 宽度把第三列文字顶出边框。
         // 宽度固定 760（内容 700 足够），高度跟着遮罩走：默认 800 高的窗口 → 676，
         // 最小 720 高的窗口 → 596；低于内容高度时 scroll 出滚动条，卡片本身不越界。
-        settingsCard.Size = new Size(760, 620);
+        settingsCard.Size = new Size(760, 660);
         settingsOverlay.Resize += (_, _) =>
         {
             settingsCard.Height = Math.Min(680, Math.Max(420, settingsOverlay.Height - 24));
@@ -652,8 +742,10 @@ internal sealed partial class MainForm : Form
         settingsCard.Controls.Add(header);
 
         // compatHost 绝对定位其内 GroupBox，保证层级与相对位置稳定；显式尺寸避免隐藏态 Dock 停在 200。
-        // 610 = 通用 160 +（下载选项 196 ‖ 性能设置 196）+ RE 120 + yt-dlp 116 + 5×6 间距
-        const int ContentTotal = 596;
+        // 866 = 通用 160 +（下载选项 196 ‖ 性能设置 196）+ RE 116 + yt-dlp 112
+        //       + 浏览器 150 + MCP 104 + 5×4 间距 + 尾部 8
+        // 组与组统一 4px 间距——以前浏览器组被排到 710，凭空多出一条 114px 白带。
+        const int ContentTotal = 866;
         compatHost.Size = new Size(700, ContentTotal);
         compatHost.Location = new Point(10, 8);
         // 再套一层定宽容器：AutoScroll 直接挂 compatHost 时，竖向滚动条一出现客户区就被吃掉 17px，
@@ -692,6 +784,12 @@ internal sealed partial class MainForm : Form
         AddChk(generalFlow, "minimizeToTray", "最小化到托盘", true);
         AddChk(generalFlow, "closeToTray", "关闭时最小化到托盘", false);
         AddChk(generalFlow, "browserBridge", "接收浏览器插件推送", true);
+        // 自动关机排在最后：它是「一次下载的终点」，和前面几条"下载过程中怎么处理"的开关不同类。
+        // 默认关闭 —— 这是会直接关掉用户机器的动作，必须由用户显式勾选。
+        AddChk(generalFlow, "autoShutdown", "下载完成后自动关机", false);
+        tips.SetToolTip(chk["autoShutdown"],
+            "所有任务（含失败自动重试的轮次）结束后，弹窗询问是否关机，30 秒倒计时。\n" +
+            "手动点「停止下载」不会触发；失败任务不影响触发（弹窗里会显示失败数）。");
         generalLayout.Controls.Add(generalFlow, 0, 2);
         generalLayout.SetColumnSpan(generalFlow, 3);
         optGroup.Controls.Add(generalLayout);
@@ -838,6 +936,197 @@ internal sealed partial class MainForm : Form
         ytLayout.SetColumnSpan(ytFlow, 3);
         ytGroup.Controls.Add(ytLayout);
         compatHost.Controls.Add(ytGroup);
+
+        // ---- 6) 内置浏览器：站点脚本 + 去广告 ----
+        // 这两项都属于「浏览器页」的行为，跟 MCP 那种调试设施不同，所以单独一组。
+        // 脚本库复用 browser-extension/config/*.js —— 与浏览器插件同一批文件，
+        // 用户往那个目录丢一份新脚本（并在 index.json 登记），这里立刻就能用。
+        var webGroup = new GroupBox
+        {
+            Text = "内置浏览器（站点爬取脚本 / 去广告）",
+            // 600 = yt-dlp 组底部 596 + 4px 间距。这里原本写的是 710 —— 上一轮删掉中间那个组后
+            // 没把坐标收回来，于是「内置浏览器」上面留了一条 114px 的白带，看着像整块内容丢了。
+            Location = new Point(0, 600), Size = new Size(700, 150),
+            Padding = new Padding(12, 6, 12, 6), Font = Theme.Fonts.Body,
+        };
+        var webLayout = new TableLayoutPanel
+        {
+            ColumnCount = 2, RowCount = 4, Dock = DockStyle.Fill,
+            Margin = Padding.Empty, Padding = Padding.Empty,
+        };
+        webLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+        webLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+        webLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));   // 去广告开关
+        webLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));   // 主页地址
+        webLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));   // 脚本库路径
+        webLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));   // 重扫按钮 + 提示
+
+        // 需求变更（本轮）：取消「自动运行站点爬取脚本」。打开页面只做匹配（胶囊显示站名），
+        // 真正开爬必须由用户点脚本胶囊或「一键分析」—— 以前一打开首页就在后台对整站跑
+        // 并发抓取，用户并没要那些资源，站点还会当成异常流量。
+        var adBlock = new CheckBox
+        {
+            // Name 是给外部调试入口（MCP set_adblock）用的：它要按名字找到这个开关，
+            // 走一次真实勾选才能让退出时的 SaveSettings 落盘，否则只改了内存态。
+            Name = "webAdBlock",
+            Text = "网页去广告（脚本）", AutoSize = true, Checked = true,
+            ForeColor = Theme.TextPrimary, Font = Theme.Fonts.Body,
+            Anchor = AnchorStyles.Left, Margin = new Padding(4, 4, 0, 0),
+        };
+        chk["webAdBlock"] = adBlock;
+        tips.SetToolTip(adBlock,
+            "在 document-start 注入 userscripts/短剧站去广告.user.js：只隐藏广告位与下载诱导浮层，\n" +
+            "不拦截网络请求、不删除播放器 / 选集节点，因此不会影响抓链。\n" +
+            "关掉后新页面立即恢复原样（已注入的规则会一并撤销）。");
+        webLayout.Controls.Add(adBlock, 0, 0);
+
+        // 主页地址：浏览器页左上角的房子按钮跳这里。放在本组而不是「通用设置」——
+        // 它只影响内置浏览器，跟下载行为无关。
+        var homeRow = new Panel { Dock = DockStyle.Fill, Margin = new Padding(4, 4, 4, 0) };
+        var homeLabel = new Label
+        {
+            Text = "主页：", Dock = DockStyle.Left, Width = 44, TextAlign = ContentAlignment.MiddleLeft,
+            ForeColor = Theme.TextMuted, Font = Theme.Fonts.Body,
+        };
+        txtHome.Dock = DockStyle.Fill;
+        txtHome.Font = Theme.Fonts.Body;
+        // 默认就是 Google（见 MainForm.DefaultHomeUrl）：留空 = 回落到默认值，
+        // 不再是「留空则不启用」，所以提示语要跟着改，否则用户以为清空就能禁用。
+        txtHome.PlaceholderText = "留空 = 默认 Google 主页（https://www.google.com/）";
+        txtHome.ContextMenuStrip = TextMenu(txtHome);
+        homeRow.Controls.Add(txtHome);    // Fill 先挂
+        homeRow.Controls.Add(homeLabel);  // Left 后挂 → 先占左侧，剩下的归输入框
+        tips.SetToolTip(txtHome, "浏览器页左上角「主页」按钮跳转到这个地址");
+        webLayout.Controls.Add(homeRow, 0, 1);
+        webLayout.SetColumnSpan(homeRow, 2);
+
+        var scriptDir = new Label
+        {
+            Dock = DockStyle.Fill, AutoSize = false, AutoEllipsis = true,
+            ForeColor = Theme.TextMuted, Font = Theme.Fonts.Caption,
+            TextAlign = ContentAlignment.MiddleLeft, Margin = new Padding(6, 0, 0, 0),
+            Cursor = Cursors.Hand,
+        };
+        void RefreshScriptDir()
+        {
+            var dir = SiteScriptLibrary.ScriptDir;
+            var n = SiteScriptLibrary.All.Count;
+            scriptDir.Text = dir.Length == 0
+                ? "脚本库：未找到（把 browser-extension\\config 放到程序目录下即可）"
+                : $"脚本库：{dir} · {n} 份";
+            tips.SetToolTip(scriptDir, dir.Length == 0
+                ? "查找顺序：环境变量 M3U8DL_SCRIPTS → 程序目录\\browser-extension\\config → 程序目录\\config"
+                : "点一下打开这个目录");
+        }
+        RefreshScriptDir();
+        scriptDir.Click += (_, _) =>
+        {
+            var dir = SiteScriptLibrary.ScriptDir;
+            if (dir.Length == 0) { AppendLog("⚠ 没找到站点脚本目录：把 browser-extension\\config 放进程序目录"); return; }
+            try { OpenUrl(dir); } catch (Exception ex) { AppendLog("打开目录失败：" + ex.Message); }
+        };
+        webLayout.Controls.Add(scriptDir, 0, 2);
+        webLayout.SetColumnSpan(scriptDir, 2);
+
+        var btnReload = Theme.Button("重新扫描脚本库", autoSize: false);
+        btnReload.Size = new Size(128, 28);
+        btnReload.Anchor = AnchorStyles.Left;
+        btnReload.Margin = new Padding(6, 0, 0, 0);
+        btnReload.Click += (_, _) =>
+        {
+            SiteScriptLibrary.Reload();
+            RefreshScriptDir();
+            var n = SiteScriptLibrary.All.Count;
+            AppendLog(n > 0
+                ? $"✅ 站点脚本库已重扫：{n} 份（目录 {SiteScriptLibrary.ScriptDir}）"
+                : "⚠ 脚本库为空：确认 browser-extension\\config 下有 .js 且 index.json 里登记了文件名");
+            if (browserPage is not null) browserPage.Session.TryRematchSiteScript();
+        };
+        webLayout.Controls.Add(btnReload, 0, 3);
+
+        var scriptHint = new Label
+        {
+            Text = "脚本按域名自动匹配；调试可用 MCP 的 site_scripts / run_site_script",
+            Dock = DockStyle.Fill, AutoSize = false, AutoEllipsis = true,
+            ForeColor = Theme.TextMuted, Font = Theme.Fonts.Caption,
+            TextAlign = ContentAlignment.MiddleLeft, Margin = new Padding(8, 0, 0, 0),
+        };
+        webLayout.Controls.Add(scriptHint, 1, 3);
+        webGroup.Controls.Add(webLayout);
+        compatHost.Controls.Add(webGroup);
+
+        // ---- 7) MCP 调试服务 ----
+        // 内置浏览器的分析状态 / 嗅探结果可以直接被本机 AI 工具读取，排查「抓不到流」时
+        // 不用再导日志、截图来回传。只监听 127.0.0.1，端口与开关都落盘。
+        var mcpGroup = new GroupBox
+        {
+            Text = "MCP 调试服务（仅本机 127.0.0.1，供 AI 工具直读分析状态）",
+            Location = new Point(0, 754), Size = new Size(700, 104),
+            Padding = new Padding(12, 6, 12, 6), Font = Theme.Fonts.Body,
+        };
+        var mcpLayout = new TableLayoutPanel
+        {
+            ColumnCount = 3, RowCount = 2, Dock = DockStyle.Fill,
+            Margin = Padding.Empty, Padding = Padding.Empty,
+        };
+        Cols(mcpLayout, (SizeType.Absolute, 250), (SizeType.Absolute, 230), (SizeType.Percent, 100));
+        mcpLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        mcpLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        var mcpOn = new CheckBox
+        {
+            Text = "启用 MCP 调试服务", AutoSize = true, Checked = true,
+            ForeColor = Theme.TextPrimary, Font = Theme.Fonts.Body,
+            Anchor = AnchorStyles.Left, Margin = new Padding(4, 7, 0, 0),
+        };
+        chk["mcpEnabled"] = mcpOn;
+        tips.SetToolTip(mcpOn,
+            "开启后本机 AI 工具可连 http://127.0.0.1:端口/mcp，\n" +
+            "读取当前分析进度、已抓到的流、分析日志、页面结构与请求足迹。\n" +
+            "只监听本机回环地址，不对局域网开放。");
+        mcpLayout.Controls.Add(mcpOn, 0, 0);
+
+        var portFlow = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill, WrapContents = false, Margin = Padding.Empty,
+            FlowDirection = FlowDirection.LeftToRight,
+        };
+        var portLabel = new Label
+        {
+            Text = "端口", AutoSize = true, ForeColor = Theme.TextPrimary,
+            Font = Theme.Fonts.Body, Margin = new Padding(0, 8, 6, 0),
+        };
+        nudMcpPort.Margin = new Padding(0, 1, 8, 0);
+        portFlow.Controls.Add(portLabel);
+        portFlow.Controls.Add(nudMcpPort);
+        mcpLayout.Controls.Add(portFlow, 1, 0);
+
+        btnMcpCopy.AutoSize = false;
+        btnMcpCopy.Size = new Size(96, 28);
+        btnMcpCopy.Anchor = AnchorStyles.Left;
+        btnMcpCopy.Margin = new Padding(0, 2, 0, 0);
+        mcpLayout.Controls.Add(btnMcpCopy, 2, 0);
+
+        lblMcpState.Dock = DockStyle.Fill;
+        lblMcpState.TextAlign = ContentAlignment.MiddleLeft;
+        lblMcpState.Margin = new Padding(4, 0, 0, 0);
+        mcpLayout.Controls.Add(lblMcpState, 0, 1);
+        mcpLayout.SetColumnSpan(lblMcpState, 3);
+        mcpGroup.Controls.Add(mcpLayout);
+        compatHost.Controls.Add(mcpGroup);
+        // 端口 / 开关改动即时生效：用户改完不必重启程序（没开浏览器也能先起监听）
+        chk["mcpEnabled"].CheckedChanged += (_, _) => { if (!loading) SyncMcp(); };
+        nudMcpPort.ValueChanged += (_, _) => { if (!loading) SyncMcp(); };
+        btnMcpCopy.Click += (_, _) => CopyMcpEndpoint();
+
+        // 去广告：改完即时生效（浏览器页可能还没创建，那就只存进静态开关，创建时再套用）
+        chk["webAdBlock"].CheckedChanged += (_, _) =>
+        {
+            if (loading) return;
+            var on = C("webAdBlock");
+            if (browserPage is not null) _ = browserPage.Session.SetAdBlockAsync(on);
+            else PageScripts.AdBlockEnabled = on;
+            AppendLog(on ? "✅ 网页去广告：已开启（新页面自动生效）" : "网页去广告：已关闭");
+        };
     }
 
     void AddPathRow(TableLayoutPanel layout, int row, string label, TextBox box, Action browse)
@@ -889,8 +1178,18 @@ internal sealed partial class MainForm : Form
             depsProbed = true;
         }
         dotYtDlp.ForeColor = ytDlpOnPath ? Theme.DotOn : Theme.DotOff;
-        dotRe.ForeColor = File.Exists(txtExe.Text.Trim()) ? Theme.DotOn : Theme.DotOff;
+        UpdateReDot();
         dotFfmpeg.ForeColor = ffmpegOnPath ? Theme.DotOn : Theme.DotOff;
+    }
+
+    /// <summary>
+    /// 只刷「N_m3u8DL-RE」那一个圆点。从 RefreshDependencyDots 里拆出来，
+    /// 是因为它要查盘、而另两个点有 depsProbed 缓存 —— 混在一起会让每次按键都重查。
+    /// </summary>
+    void UpdateReDot()
+    {
+        if (IsDisposed) return;
+        dotRe.ForeColor = File.Exists(txtExe.Text.Trim()) ? Theme.DotOn : Theme.DotOff;
     }
 
     /// <summary>

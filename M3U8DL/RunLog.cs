@@ -45,6 +45,9 @@ internal sealed class RunLog : IDisposable
                     // 否则不是独占就是被占用，排查时连文件都打不开。
                     var stream = new FileStream(FilePath, FileMode.Create, FileAccess.Write,
                                                 FileShare.ReadWrite | FileShare.Delete);
+                    // 必须 AutoFlush：日志文件要能被「边下边看」（用户点「详细日志」、tail 跟随），
+                    // 攒批写会让这些场景读到空文件。代价可控 —— StreamWriter.AutoFlush 只是把
+                    // 字符缓冲推进 FileStream 再 WriteFile 到系统缓存，不是 fsync。
                     _writer = new StreamWriter(stream, new UTF8Encoding(false))
                     {
                         AutoFlush = true,
@@ -57,8 +60,12 @@ internal sealed class RunLog : IDisposable
                     _writer.WriteLine($"# 版本 {typeof(RunLog).Assembly.GetName().Version} · {Environment.OSVersion}");
                     _writer.WriteLine(new string('-', 72));
                 }
-                foreach (var line in text.Replace("\r\n", "\n").Split('\n'))
-                    _writer.WriteLine($"[{DateTime.Now:HH:mm:ss.fff}] {line}");
+                var stamp = $"[{DateTime.Now:HH:mm:ss.fff}] ";
+                // 绝大多数调用是单行：省掉 Replace + Split 的两次分配（这是每行都会走的路径）
+                if (text.IndexOf('\n') < 0) _writer.WriteLine(stamp + text);
+                else
+                    foreach (var line in text.Replace("\r\n", "\n").Split('\n'))
+                        _writer.WriteLine(stamp + line);
             }
             catch
             {
@@ -68,15 +75,6 @@ internal sealed class RunLog : IDisposable
                 _writer = null;
             }
         }
-    }
-
-    /// <summary>写一条分隔标题，便于在长日志里定位任务边界。</summary>
-    public void Section(string title)
-    {
-        Write("");
-        Write(new string('=', 72));
-        Write(title);
-        Write(new string('=', 72));
     }
 
     public void Flush()

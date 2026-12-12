@@ -26,19 +26,17 @@ internal static class AppPaths
 }
 
 /// <summary>
-/// 第三方引擎定位：PATH → 程序所在目录 → tools 子目录 → bin 子目录。
+/// 第三方引擎定位：程序所在目录 → tools 子目录 → bin 子目录 → PATH。
 /// <para>
-/// 发布包把 N_m3u8DL-RE.exe / yt-dlp.exe / ffmpeg.exe 放在 exe 同级的 tools\ 下，
-/// 只查 PATH 会让「下载即可用」变成空话；源码运行时这些目录通常不存在，自然回落到 PATH。
+/// 顺序很重要：以前先查 PATH，用户机器上留着一个旧的 <c>…\publish\tools\N_m3u8DL-RE.exe</c>
+/// 就会被优先选中，出现「yt-dlp 用发布包里的、RE 用旧目录里的」这种混搭。
+/// 随包工具与程序一起发布，就该优先于环境里残留的同名程序。
 /// </para>
 /// </summary>
 internal static class BundledTools
 {
     public static string? Find(string name)
     {
-        var onPath = PathProbe.Find(name);
-        if (onPath is not null) return onPath;
-
         var names = new List<string> { name };
         if (!Path.HasExtension(name)) names.Add(name + ".exe");
 
@@ -55,10 +53,9 @@ internal static class BundledTools
                 catch { }
             }
         }
-        return null;
+        return PathProbe.Find(name);
     }
 
-    public static string? FindRe() => Find("N_m3u8DL-RE.exe");
     public static string? FindYtDlp() => Find("yt-dlp.exe");
     public static string? FindFfmpeg() => Find("ffmpeg.exe");
 }

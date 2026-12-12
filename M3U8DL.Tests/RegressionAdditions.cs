@@ -43,6 +43,184 @@ internal static class RegressionAdditions
         FingerprintRegression();
         OriginScopeRegression();
         ReToYtDlpFallbackRegression();
+        AutoShutdownRegression();
+        Review20261205Regression();
+        PlaybackRefreshRegression();
+    }
+
+    /// <summary>
+    /// 2026-12-05 工程审查（P0-1 / P1-4 / P2-2 / P2-3）的回归。
+    /// P0-2 / P1-1 / P1-2 属桥接层，用例放在 BridgeTests。
+    /// </summary>
+    static void Review20261205Regression()
+    {
+        // ---- P0-1：输出回调抛异常不能把读取任务挂死 ----
+        // 旧实现把回调直接放在读循环里，回调一抛异常循环就退出，stdout 再没人读；
+        // 子进程写满 64KB 管道缓冲后阻塞在 Write，WaitForExitAsync 永远等不到 → 任务永久「下载中」。
+        // 这里让子进程输出 2 万行（约 200KB，远超管道缓冲），并在第一行就抛异常。
+        var eng = new Engine(_ => { }, (_, _) => { }, (_, _) => { }, null, () => true);
+        var psi = new System.Diagnostics.ProcessStartInfo("cmd.exe")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        psi.ArgumentList.Add("/c");
+        psi.ArgumentList.Add("for /l %i in (1,1,20000) do @echo line%i");
+        using (var proc = System.Diagnostics.Process.Start(psi)!)
+        {
+            var readProc = typeof(Engine).GetMethod("ReadProcAsync",
+                BindingFlags.Instance | BindingFlags.NonPublic)!;
+            var seen = 0;
+            Action<string> boom = _ => { seen++; throw new InvalidOperationException("回调故意抛异常"); };
+            var task = (Task<int>)readProc.Invoke(eng, [proc, boom])!;
+            var finished = task.Wait(TimeSpan.FromSeconds(30));
+            try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+            Check("P0-1 输出回调抛异常不再挂死读取任务", finished, "30 秒内未返回");
+            Check("P0-1 回调异常后仍继续读完全部输出", finished && seen > 1000, $"seen={seen}");
+        }
+
+        // ---- P1-4：看门狗阈值 ----
+        var wd = typeof(Engine).GetMethod("TaskWatchdogMs", BindingFlags.Static | BindingFlags.NonPublic)!;
+        Check("P1-4 看门狗下限 10 分钟（Timeout=100 时不按 5 分钟误杀）",
+              (int)wd.Invoke(null, [new Opt { Timeout = 100 }])! == 600_000);
+        Check("P1-4 看门狗按 Timeout 三倍放大",
+              (int)wd.Invoke(null, [new Opt { Timeout = 3600 }])! == 3_600 * 3_000);
+
+        // ---- P2-3：两级域名要补带前导点的父域 ----
+        Check("P2-3 example.com 生成 .example.com",
+              CookieJar.Domains("example.com").Contains(".example.com"),
+              string.Join(",", CookieJar.Domains("example.com")));
+        Check("P2-3 三级域名仍生成可注册父域",
+              CookieJar.Domains("vip.example.com").Contains(".example.com"),
+              string.Join(",", CookieJar.Domains("vip.example.com")));
+        Check("P2-3 IP 不生成域名条目",
+              CookieJar.Domains("10.0.0.1").Count() == 1,
+              string.Join(",", CookieJar.Domains("10.0.0.1")));
+        Check("P2-3 单标签主机不生成 .localhost",
+              CookieJar.Domains("localhost").Count() == 1,
+              string.Join(",", CookieJar.Domains("localhost")));
+
+        // ---- P2-2：主文件被删除时从 .bak 恢复 ----
+        var dir = Path.Combine(Path.GetTempPath(), "m3u8dl_bak_" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(GuiDir(dir));
+        var oldAppData = Environment.GetEnvironmentVariable("APPDATA");
+        Environment.SetEnvironmentVariable("APPDATA", Path.Combine(dir, "appdata"));
+        try
+        {
+            var tasksFile = Path.Combine(AppPaths.ConfigDir, "tasks.json");
+            using (var f = new MainForm())
+            {
+                f.Show();
+                Application.DoEvents();
+                Call(f, "AddTask", "备份任务", "http://x/bak.m3u8", "待下载", new List<string>(), false);
+                Call(f, "SaveTasks");
+                Call(f, "SaveTasks");   // 第二次落盘才会生成 .bak
+            }
+            Check("P2-2 已生成 .bak", File.Exists(tasksFile + ".bak"));
+            try { File.Delete(tasksFile); } catch { }   // 模拟主文件被误删 / 被杀软隔离
+            using (var f = new MainForm())
+            {
+                f.Show();
+                Application.DoEvents();
+                var queue = (System.Collections.IEnumerable)GetField(f, "queue");
+                var names = queue.Cast<DownloadTask>().Select(t => t.Name).ToList();
+                Check("P2-2 主文件缺失时从 .bak 恢复任务", names.Contains("备份任务"), string.Join(",", names));
+                Check("P2-2 恢复后把内容写回主文件", File.Exists(tasksFile));
+            }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("APPDATA", oldAppData);
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
+    /// <summary>
+    /// 「下载完成后自动关机」：触发条件、默认状态与持久化。
+    /// 真实的关机动作不可能在测试里执行（会关掉整台机器），所以只验证决策函数与设置项。
+    /// </summary>
+    static void AutoShutdownRegression()
+    {
+        // ---- 决策矩阵：四个条件的每一种"该关 / 不该关" ----
+        Check("自动关机：勾选 + 有任务 + 自然跑完 → 触发",
+              MainForm.ShouldAutoShutdown(true, hadJobs: true, stoppedByUser: false, exiting: false));
+        Check("自动关机：未勾选 → 不触发",
+              !MainForm.ShouldAutoShutdown(false, true, false, false));
+        Check("自动关机：空队列（一个任务都没跑）→ 不触发",
+              !MainForm.ShouldAutoShutdown(true, false, false, false));
+        Check("自动关机：手动点「停止下载」→ 不触发",
+              !MainForm.ShouldAutoShutdown(true, true, stoppedByUser: true, exiting: false));
+        Check("自动关机：程序正在退出 → 不触发",
+              !MainForm.ShouldAutoShutdown(true, true, false, exiting: true));
+        // 新增：失败任务还在自动重试 / 轮询里时不能关机
+        Check("自动关机：仍有任务未终态（重试轮询中）→ 不触发",
+              !MainForm.ShouldAutoShutdown(true, true, false, false, allTasksFinished: false));
+        Check("自动关机：全部终态 + 其余条件满足 → 触发",
+              MainForm.ShouldAutoShutdown(true, true, false, false, allTasksFinished: true));
+
+        // ---- 队列终态判定：待下载 / 排队中 / 下载中都不算完；失败是终态 ----
+        Check("终态判定：空队列算完", MainForm.AllTasksSettled([]));
+        Check("终态判定：完成 / 失败 / 已取消都算完", MainForm.AllTasksSettled([
+            new DownloadTask { Status = "完成" },
+            new DownloadTask { Status = "失败" },
+            new DownloadTask { Status = "已取消" },
+        ]));
+        foreach (var busy in new[] { "待下载", "排队中", "下载中", "" })
+            Check($"终态判定：{busy} 不算完", !MainForm.AllTasksSettled([
+                new DownloadTask { Status = "完成" }, new DownloadTask { Status = busy },
+            ]));
+
+        // ---- 倒计时 30 秒 + 弹窗确实在问「是否关机」 ----
+        var seconds = (int)typeof(MainForm)
+            .GetField("AutoShutdownDelaySeconds", BindingFlags.Static | BindingFlags.NonPublic)!
+            .GetRawConstantValue()!;
+        Check("自动关机倒计时为 30 秒", seconds == 30, seconds.ToString());
+        var dlgType = typeof(MainForm).GetNestedType("ShutdownCountdownDialog", BindingFlags.NonPublic);
+        Check("关机弹窗类型存在", dlgType is not null);
+        if (dlgType is not null)
+        {
+            using var dlg = (Form)Activator.CreateInstance(dlgType,
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+                null, new object[] { seconds, 2, 1 }, null)!;
+            var texts = dlg.Controls.Cast<Control>().Select(c => c.Text).ToArray();
+            Check("弹窗标题询问是否关机", dlg.Text.Contains("是否关机"), dlg.Text);
+            Check("弹窗正文询问是否关机", texts.Any(t => t.Contains("是否关机")));
+            Check("弹窗提供「不关机」按钮", texts.Any(t => t.Contains("不关机")), string.Join(" | ", texts));
+            Check("弹窗提示 30 秒", texts.Any(t => t.Contains("30 秒后自动关机")), string.Join(" | ", texts));
+        }
+
+        // ---- 默认关闭 + 勾选后随 settings.json 落盘 ----
+        var dir = Path.Combine(Path.GetTempPath(), "m3u8dl_shutdown_" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(GuiDir(dir));
+        var old = Environment.GetEnvironmentVariable("APPDATA");
+        Environment.SetEnvironmentVariable("APPDATA", Path.Combine(dir, "appdata"));
+        try
+        {
+            using (var f = new MainForm())
+            {
+                f.Show();
+                Application.DoEvents();
+                var chk = (Dictionary<string, CheckBox>)GetField(f, "chk");
+                Check("自动关机开关已注册", chk.TryGetValue("autoShutdown", out var box));
+                Check("自动关机默认关闭", chk.TryGetValue("autoShutdown", out var b2) && !b2.Checked);
+                if (chk.TryGetValue("autoShutdown", out var b3))
+                {
+                    b3.Checked = true;
+                    Call(f, "SaveSettings");
+                    var settingsFile = Path.Combine(AppPaths.ConfigDir, "settings.json");
+                    var json = File.Exists(settingsFile) ? File.ReadAllText(settingsFile) : "";
+                    Check("自动关机勾选后写入 settings.json",
+                          json.Contains("\"autoShutdown\": true"), json);
+                }
+            }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("APPDATA", old);
+            try { Directory.Delete(dir, true); } catch { }
+        }
     }
 
     /// <summary>
@@ -300,6 +478,18 @@ internal static class RegressionAdditions
         Check("预检：403 HTML 判为非清单", !blocked.Ok && !blocked.IsHls);
         Check("预检：403 正文识别防盗链标记", blocked.RefererBlocked);
         Check("预检：403 提示点名 Referer", (M3U8Probe.Explain(blocked) ?? "").Contains("Referer"));
+
+        // CDN 裸地址（无签名参数）+ CloudFront 风格拒绝页 → 不能只说「核对 Cookie」，
+        // 要指向站点解码代理：这类地址换任何请求头都不会通（实测浏览器顶层导航同样 403）。
+        var bare = M3U8Probe.Parse("<Error><Code>AccessDenied</Code><Message>Access Denied</Message></Error>",
+                                   "https://madou.example.work/jpd/2026/x.m3u8", 403);
+        var bareWhy = M3U8Probe.Explain(bare) ?? "";
+        Check("预检：裸 CDN 403 指向解码代理", bareWhy.Contains("解码代理"));
+        Check("预检：裸 CDN 403 不再让人去核对 Cookie", !bareWhy.Contains("核对 Cookie"));
+        var signed403 = M3U8Probe.Parse("<Error><Code>AccessDenied</Code></Error>",
+                                        "https://cdn.example.work/jpd/x.m3u8?auth_key=1-2-3-4", 403);
+        Check("预检：带签名参数的 403 不误判为裸地址",
+              !(M3U8Probe.Explain(signed403) ?? "").Contains("解码代理"));
 
         var noEnd = media.Replace("#EXT-X-ENDLIST\n", "");
         Check("预检：无结束标记判为直播", M3U8Probe.Parse(noEnd, "https://cdn/live.m3u8", 200).IsLive);
@@ -985,22 +1175,25 @@ internal static class RegressionAdditions
         // 2026-12-03 22:34 那份详细日志：五集全 403，而预检结论、参数取舍、回退判定一个字都没留下。
         // 其中一条根因就是把「不知道」当成了「没有签名」：只取到主清单时也照样追加。
         var eng = new Engine(_ => { }, (_, _) => { }, (_, _) => { }, () => true);
-        var probeField = typeof(Engine).GetField("_probe", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        // _probe 已改为 AsyncLocal（并发批次互不覆盖），这里要直接操作它的后备字段；
+        // 测试与 BuildReCmd 在同一线程上跑，AsyncLocal.Value 的读写是同一个上下文。
+        var probeField = typeof(Engine).GetField("_probeLocal", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var probeLocal = (AsyncLocal<M3U8ProbeResult?>)probeField.GetValue(eng)!;
 
         List<string> Build(Opt opt, string url = "https://cdn.example/a.m3u8?auth_key=1-2-3")
             => (List<string>)Call(eng, "BuildReCmd", url, "剧集", opt, new List<string>(), new HashSet<string>())!;
 
         // 1) 预检彻底失败（生产里等于没有结论）：不追加 —— 错追加必 403，漏追加还有救
-        probeField.SetValue(eng, null);
+        probeLocal.Value = null;
         Check("预检没结果时不追加（保守）",
               !Build(o with { AppendUrlParams = true }).Contains("--append-url-params"));
 
         // 2) 只看到主清单（子清单没取到）：同样按「不知道分片写法」处理
-        probeField.SetValue(eng, M3U8Probe.Parse("""
+        probeLocal.Value = M3U8Probe.Parse("""
             #EXTM3U
             #EXT-X-STREAM-INF:BANDWIDTH=1,JRESOLUTION=1x1
             index.m3u8?auth_key=9-9-9
-            """, "https://cdn.example/a.m3u8", 200));
+            """, "https://cdn.example/a.m3u8", 200);
         Check("只取到主清单时不追加（不知道分片写法）",
               !Build(o with { AppendUrlParams = true }).Contains("--append-url-params"));
 
@@ -1010,21 +1203,21 @@ internal static class RegressionAdditions
             #EXTINF:4.0,
             seg000.ts
             """, "https://cdn.example/a.m3u8", 200);
-        probeField.SetValue(eng, plainProbe);
+        probeLocal.Value = plainProbe;
         Check("分片是裸相对路径时追加清单参数",
               Build(o with { AppendUrlParams = true }).Contains("--append-url-params"));
 
         // 4) 分片自带签名：不追加
-        probeField.SetValue(eng, M3U8Probe.Parse("""
+        probeLocal.Value = M3U8Probe.Parse("""
             #EXTM3U
             #EXTINF:4.0,
             seg000.ts?auth_key=7-7-7
-            """, "https://cdn.example/a.m3u8", 200));
+            """, "https://cdn.example/a.m3u8", 200);
         Check("分片自带签名时不追加",
               !Build(o with { AppendUrlParams = true }).Contains("--append-url-params"));
 
         // 5) 本批已实测「该站追加就被判签名不符」：同站后续集数直接不追加，但不跨站降级
-        probeField.SetValue(eng, plainProbe);
+        probeLocal.Value = plainProbe;
         ((HashSet<string>)GetField(eng, "_noAppendHosts")).Add("cdn.example");
         Check("已实测该站追加会被拒 → 同站不再追加",
               !Build(o with { AppendUrlParams = true }).Contains("--append-url-params"));
@@ -1049,4 +1242,49 @@ internal static class RegressionAdditions
         Check("调用栈之后 KEY 失败仍在黑匣子里", bagText.Contains("获取KEY失败"));
         Check("黑匣子足以触发回退判定", Engine.ShouldFallbackToYtDlp(bagText, o));
     }
+
+    /// <summary>
+    /// 短时播放凭证自愈（柚子短剧 403「播放凭证已过期」）的回归。
+    /// 纯逻辑用例：真站接口是否可用不适合放进离线断言，见 .ext_test/probe-yz*.js。
+    /// </summary>
+    static void PlaybackRefreshRegression()
+    {
+        const string vid = "fce26b53-79ca-41a1-859e-b38310959be5";
+        const string ver = "0347d075-2b2a-4bf1-aaf8-da42be1f3e06";
+        var master = $"https://yzdju.cc/media/{vid}/{ver}/master.m3u8";
+
+        // 1) 认得出「清单地址 → 播放凭证接口」，且保留原站 origin（凭证只对本站 Cookie 生效）
+        Check("凭证接口：/media/{id}/…/master.m3u8 换出同源 playback 地址",
+              PlaybackRefresh.EndpointFor(master) ==
+              $"https://yzdju.cc/api/playback/{vid}?mode=mse&startup=1",
+              PlaybackRefresh.EndpointFor(master) ?? "null");
+
+        // 2) 清单带 query 时仍按路径识别（签名参数不影响判据）
+        Check("凭证接口：带 query 的清单地址照样识别",
+              PlaybackRefresh.EndpointFor(master + "?auth_key=1") ==
+              $"https://yzdju.cc/api/playback/{vid}?mode=mse&startup=1");
+
+        // 3) 不像的地址一律不动：普通 CDN / 非 uuid 路径 / 子清单
+        Check("凭证接口：普通 CDN 地址不触发",
+              PlaybackRefresh.EndpointFor("https://cdn.example/hls/abc/index.m3u8") is null);
+        Check("凭证接口：子清单（1280/playlist.m3u8）不触发",
+              PlaybackRefresh.EndpointFor($"https://yzdju.cc/media/{vid}/{ver}/1280/playlist.m3u8") is null);
+        Check("凭证接口：非 http(s) 不触发",
+              PlaybackRefresh.EndpointFor("file:///tmp/a.m3u8") is null);
+
+        // 4) 合并：新值覆盖同名，旧的独有项（登录态）必须留下 —— 只带新凭证是 403，
+        //    实测要 eden_account + eden_play + eden_free_play 三个一起才 200
+        var merged = PlaybackRefresh.Merge(
+            "eden_account=old-acct; eden_play_x=stale; _ga=GA1", ["eden_play_x=fresh", "_ym_uid=9"]);
+        Check("凭证合并：过期凭证被新值覆盖", merged.Contains("eden_play_x=fresh") && !merged.Contains("stale"));
+        Check("凭证合并：登录态 Cookie 保留", merged.Contains("eden_account=old-acct"));
+        Check("凭证合并：接口新下发的 Cookie 一并带上", merged.Contains("_ym_uid=9"));
+        Check("凭证合并：原有顺序不被搅乱", merged.StartsWith("eden_account=old-acct; eden_play_x=fresh"));
+
+        // 5) 没有 Cookie 就不发请求（换不出凭证，别白白打一次接口）
+        var noCookie = PlaybackRefresh.TryAsync(master, ["Referer: https://yzdju.cc/x"], _ => { })
+                                    .GetAwaiter().GetResult();
+        Check("凭证刷新：任务行没有 Cookie 时直接放弃", noCookie is null);
+    }
 }
+

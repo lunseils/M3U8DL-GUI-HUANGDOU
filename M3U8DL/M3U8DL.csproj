@@ -1,5 +1,52 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
+  <ItemGroup>
+    <!-- 内置浏览器：WebView2 Runtime 由系统提供（Win10/11 普遍已自带），此包只包含托管程序集 -->
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 站点爬取脚本库与去广告脚本：内置浏览器运行时按路径读它们（不嵌进包体），
+         所以必须随发布一起落地。以前是手工复制到 publish 目录，漏一次就整个「站点脚本」功能报废。
+         这几行保证 dotnet publish 出来的目录里天然有：
+           browser-extension\config\*.js + index.json
+           browser-extension\sites.js（内置站点适配器：补「没有 config 脚本的站」这个空白，
+                                    漏掉它适配器会静默失效，只在仓库内调试时才"看起来能用"）
+           userscripts\短剧站去广告.user.js -->
+    <None Include="..\browser-extension\config\*.js"
+          Link="browser-extension\config\%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\browser-extension\config\index.json"
+          Link="browser-extension\config\index.json"
+          CopyToOutputDirectory="PreserveNewest" />
+    <!-- 每站点爬取配置（并发 / 超时 / 分集地址模板 / 广告规则）。漏了这行不会崩，
+         但所有站点都会退回默认参数，等于「每站独立配置」这项功能静默失效。 -->
+    <None Include="..\browser-extension\config\site-profiles.json"
+          Link="browser-extension\config\site-profiles.json"
+          CopyToOutputDirectory="PreserveNewest" />
+    <!-- 站点域名档案（最新发布域名 / 备用域名）。漏了这行，发布包里就没有档案，
+         「旧域名打不开自动切换」会静默失效（退回只用 site-profiles 的第一个 hosts）。 -->
+    <None Include="..\browser-extension\config\site-domains.json"
+          Link="browser-extension\config\site-domains.json"
+          CopyToOutputDirectory="PreserveNewest" />
+    <!-- 接口型站点的逐集取址适配器（黄桃 / 黄瓜 / 香蕉 / 妈妈）。漏了这行不会崩，
+         但这几站会退回「逐集点播放器等发流」——第 1 集几乎必然抓不到（插播广告挡住播放器）。 -->
+    <None Include="..\browser-extension\config\episode-apis.json"
+          Link="browser-extension\config\episode-apis.json"
+          CopyToOutputDirectory="PreserveNewest" />
+    <!-- 站点图标（收藏夹顶部「脚本网站」每站一个，48×48 PNG）。漏了这行不会崩，
+         但收藏夹里就只剩按域名定色的字母块 —— 「每站自己的图标」这项功能静默失效。 -->
+    <None Include="..\browser-extension\config\site-icons\*.png"
+          Link="browser-extension\config\site-icons\%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\browser-extension\sites.js"
+          Link="browser-extension\sites.js"
+          CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\userscripts\*.user.js"
+          Link="userscripts\%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
@@ -10,13 +57,20 @@
     <AssemblyName>M3U8DL</AssemblyName>
     <RootNamespace>M3U8DL</RootNamespace>
     <!-- 详细日志抬头会写这个版本号：用户报障时先看它，就能确认跑的是不是修过的那一版 -->
-    <Version>1.1.0</Version>
+    <Version>1.3.0</Version>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationDefaultFont>Microsoft YaHei UI, 9pt</ApplicationDefaultFont>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <InvariantGlobalization>false</InvariantGlobalization>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <NoWarn>CA1416</NoWarn>
+    <!--
+      供应链可复现：依赖树钉死在 packages.lock.json。
+      没有锁文件时，同一份 csproj 在不同时间 restore 出的传递依赖版本可能不同；
+      build.ps1 用 RestoreLockedMode 构建，锁文件与 csproj 不一致直接失败，而不是悄悄装别的版本。
+      升级依赖后执行 restore 并加 force-evaluate，提交更新后的锁文件。
+    -->
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
 
 </Project>

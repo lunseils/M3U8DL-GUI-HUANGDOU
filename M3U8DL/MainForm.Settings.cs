@@ -1,6 +1,7 @@
-﻿using System.Text;
+using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using M3U8DL.Browser;
 
 namespace M3U8DL;
 
@@ -28,6 +29,12 @@ internal sealed partial class MainForm : Form
     /// <summary>settings.json 路径（与 tasks.json 同目录，同一套 APPDATA 隔离规则）。</summary>
     static string SettingsFile => Path.Combine(AppDir, "settings.json");
 
+    /// <summary>
+    /// 默认主页 = Google。不填 <c>edge://newtab</c>：WebView2 不带 Edge 新标签页那套资源，
+    /// 实测会直接落到 ERR_INVALID_URL（页面显示「无法访问此页面」），填了等于没主页。
+    /// </summary>
+    const string DefaultHomeUrl = "https://www.google.com/";
+
     /// <summary>可持久化的设置子集。字段集合受 PRD 5.3 硬边界约束，不得新增 Cookie 值字段。</summary>
     sealed class AppSettings
     {
@@ -35,6 +42,8 @@ internal sealed partial class MainForm : Form
         public string WorkDir { get; set; } = "";
         public string Executable { get; set; } = "";
         public string MuxFile { get; set; } = "";
+        /// <summary>内置浏览器主页（房子按钮跳这里）。空 = 未设置。</summary>
+        public string HomeUrl { get; set; } = DefaultHomeUrl;
         public int Concurrent { get; set; } = 1;
         public int Threads { get; set; } = 32;
         public int Retry { get; set; } = 3;
@@ -45,28 +54,47 @@ internal sealed partial class MainForm : Form
         /// <summary>yt-dlp 指纹策略：Auto / Chrome / Off。Cookie 不再有全局配置（只存在任务行里）。</summary>
         public string Fingerprint { get; set; } = nameof(ImpersonateMode.Auto);
         public Dictionary<string, bool> Toggles { get; set; } = [];
+        /// <summary>MCP 调试服务端口（开关本身存在 Toggles["mcpEnabled"]）。</summary>
+        public int McpPort { get; set; } = McpDebugServer.DefaultPort;
+        /// <summary>
+        /// 「一键分析」的可选编排器通路：python 解释器或 analyze_orchestrator.py 的路径。
+        /// 默认空串 = 不启用，按钮依然走内置 C# 逐集分析（旧行为 100% 不变）。
+        /// 这里只做「存得住」——真正读取与启动在 BrowserPage.ReadOrchestratorSetting 里，
+        /// 因为那条通路对既有界面与回归测试必须零侵入。
+        /// </summary>
+        public string AnalysisOrchestrator { get; set; } = "";
         public int SplitterDistance { get; set; } = 280;
         public bool AdvancedExpanded { get; set; } = false;
     }
+
+    /// <summary>settings.json 里的 analysisOrchestrator 原值（无界面控件，保存时原样写回）。</summary>
+    string _orchestratorSetting = "";
 
     /// <summary>构造期加载设置并套用到控件；失败静默降级到默认值。</summary>
     void LoadSettings()
     {
         AppSettings? s = null;
+        string? readError = null;
         try
         {
             if (File.Exists(SettingsFile))
                 s = JsonSerializer.Deserialize<AppSettings>(
                     File.ReadAllText(SettingsFile, Encoding.UTF8), SettingsJsonOpts);
         }
-        catch { }
+        catch (Exception e) { readError = e.Message; }
 
         s ??= new AppSettings();
+        // 解析失败不能静默：用户会觉得「我上次明明改过设置」。默认值照用，但要留一行证据。
+        if (readError is not null)
+            AppendLog($"⚠ 设置文件无法解析，已按默认值启动（原文件未被覆盖，修好或删掉后重启即可）：{readError}");
+        _orchestratorSetting = s.AnalysisOrchestrator ?? "";
 
         // 引擎选择 / 路径：存档值优先，缺省走探测默认值。
         txtExe.Text = string.IsNullOrWhiteSpace(s.Executable) ? DetectReExecutable() : s.Executable;
         txtWorkDir.Text = string.IsNullOrWhiteSpace(s.WorkDir) ? DefaultWorkDir() : s.WorkDir;
         txtMux.Text = s.MuxFile ?? "";
+        // 老存档里 homeUrl 可能是空串（那时还没默认主页），不能因此让首页按钮失效
+        txtHome.Text = string.IsNullOrWhiteSpace(s.HomeUrl) ? DefaultHomeUrl : s.HomeUrl;
 
         // 指纹策略：存档值是枚举名；老配置没有这个字段 → Auto（默认）
         cmbFingerprint.SelectedIndex = (Enum.TryParse<ImpersonateMode>(s.Fingerprint, out var mode) ? mode : ImpersonateMode.Auto)
@@ -96,6 +124,15 @@ internal sealed partial class MainForm : Form
             chk.TryGetValue("useYtDlp", out var engineToggle))
             engineToggle.Checked = s.UseYtDlp;
 
+        // MCP 端口：恢复时不要触发 ValueChanged 里的即时重启（那时控件还没填完）
+        loading = true;
+        try
+        {
+            nudMcpPort.Value = Math.Clamp(s.McpPort <= 0 ? McpDebugServer.DefaultPort : s.McpPort,
+                (int)nudMcpPort.Minimum, (int)nudMcpPort.Maximum);
+        }
+        finally { loading = false; }
+
         // BuildUi 里的刷新发生在本次填充之前（那时 txtExe 还是空串），必须在这里补一次，
         // 否则右下角的 RE 状态点会一直显示灰色不可用。
         RefreshDependencyDots();
@@ -112,6 +149,7 @@ internal sealed partial class MainForm : Form
                 WorkDir = txtWorkDir.Text.Trim(),
                 Executable = txtExe.Text.Trim(),
                 MuxFile = txtMux.Text.Trim(),
+                HomeUrl = txtHome.Text.Trim(),
                 Concurrent = (int)nudConc.Value,
                 Threads = (int)nudThreads.Value,
                 Retry = (int)nudRetry.Value,
@@ -119,6 +157,9 @@ internal sealed partial class MainForm : Form
                 Speed = (int)nudSpeed.Value,
                 AutoRetryRounds = (int)nudAutoRetry.Value,
                 Fingerprint = SelectedFingerprintMode().ToString(),
+                McpPort = (int)nudMcpPort.Value,
+                // 没有界面控件：原样带回去，否则每次「保存设置」都会把用户的编排器配置清空
+                AnalysisOrchestrator = _orchestratorSetting,
                 SplitterDistance = 280,
                 AdvancedExpanded = false,
             };
@@ -140,8 +181,34 @@ internal sealed partial class MainForm : Form
         }
     }
 
-    static void SetNud(NumericUpDown nud, int value, int fallback)
+    /// <summary>
+    /// 启动前置检查：随包引擎在不在。
+    /// <para>
+    /// 为什么要在启动时就查一次：这只在「点开始下载」时才被发现的缺失，用户看到的是
+    /// 「窗口正常、按钮能点、下载立刻失败」，很像程序坏了。发布包（含 tools\ 目录）解压完整时
+    /// 这三行不会出现；出现即说明只拿了 exe，或者杀软把 tools 里的 exe 删了。
+    /// </para>
+    /// <para>
+    /// 只查「文件在不在」（RE / ffmpeg）。yt-dlp 可能是 <c>python -m yt_dlp</c>，纯文件检查会误报，
+    /// 而且它本来就有异步探测 + 状态栏圆点，不在这里重复判定。
+    /// </para>
+    /// </summary>
+    void WarnMissingTools()
     {
+        var missing = new List<string>();
+        var re = txtExe.Text.Trim();
+        if (re.Length == 0 || !File.Exists(re)) missing.Add("N_m3u8DL-RE.exe（RE 引擎，默认下载引擎）");
+        if (BundledTools.FindFfmpeg() is null) missing.Add("ffmpeg.exe（合并音视频必需）");
+        if (missing.Count == 0) return;
+
+        AppendLog("⚠ 缺少随包引擎：" + string.Join("、", missing));
+        AppendLog($"   程序目录：{AppContext.BaseDirectory}");
+        AppendLog("   发布包要整目录解压（M3U8DL.exe + tools\\ 一起）；若只拿了 exe，"
+                  + "请重新解压完整包，或在「设置 → 路径与依赖」里指定引擎路径。");
+        runLog.Write("[依赖] 启动检查缺少：" + string.Join("、", missing));
+    }
+
+    static void SetNud(NumericUpDown nud, int value, int fallback)    {
         var v = value <= 0 ? fallback : value;
         nud.Value = Math.Max(nud.Minimum, Math.Min(nud.Maximum, v));
     }
@@ -211,8 +278,7 @@ internal sealed partial class MainForm : Form
         return "";
     }
 
-    /// <summary>
-    /// PATH 里找可执行文件（进程 PATH 没命中时用注册表 PATH 兜底）。
+    /// <summary>PATH 里找可执行文件（进程 PATH 没命中时用注册表 PATH 兜底）。
     /// 实现见 <see cref="PathProbe"/>：Engine 探测 yt-dlp 走的是同一份逻辑，
     /// 否则会出现「状态点亮着却说找不到」的矛盾。
     /// </summary>
@@ -220,4 +286,53 @@ internal sealed partial class MainForm : Form
 
     /// <summary>从注册表的机器级 / 用户级 PATH 里找（绕开"进程 PATH 是登录快照"这个坑，测试用）。</summary>
     static string? FindInRegistryPath(string name) => PathProbe.FindInRegistryPath(name);
+
+    /// <summary>
+    /// 按设置里当前的「启用 / 端口」启停 MCP 调试服务，并刷新状态文案。
+    /// 端口变了会先停旧监听再起新的（McpDebugServer.Start 内部处理），所以改完立刻生效。
+    /// </summary>
+    void SyncMcp()
+    {
+        var want = C("mcpEnabled");
+        var port = (int)nudMcpPort.Value;
+        try
+        {
+            if (want) McpDebugServer.Start(port);
+            else McpDebugServer.Stop();
+        }
+        catch (Exception e)
+        {
+            AppendLog("⚠ MCP 调试服务启动失败：" + e.Message);
+        }
+        RefreshMcpState();
+    }
+
+    /// <summary>设置浮层里的 MCP 状态行：运行中显示完整地址，未运行说明原因。</summary>
+    void RefreshMcpState()
+    {
+        if (lblMcpState.IsDisposed) return;
+        var running = McpDebugServer.IsRunning;
+        lblMcpState.Text = running
+            ? $"运行中 · {McpDebugServer.Endpoint}  ← 把这一条填进 AI 工具的 MCP 配置"
+            : C("mcpEnabled")
+                ? $"未启动：端口 {nudMcpPort.Value} 可能已被其它程序占用，换一个端口试试"
+                : "已关闭（勾选上面的开关即启动，无需重装扩展）";
+        lblMcpState.ForeColor = running ? Theme.Done : Theme.TextMuted;
+        btnMcpCopy.Enabled = running;
+    }
+
+    /// <summary>复制 MCP 地址：用户要把它粘进 MCP 客户端配置里。</summary>
+    void CopyMcpEndpoint()
+    {
+        var text = McpDebugServer.Endpoint;
+        try
+        {
+            Clipboard.SetText(text);
+            AppendLog($"📋 已复制 MCP 地址：{text}");
+        }
+        catch (Exception e)
+        {
+            MessageBox.Show(this, "剪贴板被占用，复制失败：" + e.Message, "MCP", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
 }

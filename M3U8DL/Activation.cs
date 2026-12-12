@@ -128,9 +128,6 @@ internal static class Activation
         }
     }
 
-    /// <summary>本进程内直接抖一下唤回（诊断用：区分「事件没送到」和「回调没跑」）。</summary>
-    public static bool TriggerLocalForTest() => showEvent?.Set() ?? false;
-
     /// <summary>最近一次监听/注册失败的原因（空串 = 没出错）。</summary>
     public static string LastError { get; private set; } = "";
 

@@ -11,10 +11,18 @@
     <RootNamespace>M3U8DL.Tests</RootNamespace>
     <InvariantGlobalization>false</InvariantGlobalization>
     <NoWarn>CA1416</NoWarn>
+    <!-- 与主项目一致：依赖钉死，避免测试跑在与发布包不同的 WebView2 托管版本上 -->
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Compile Include="Tests.cs" />
+    <Compile Include="E2E.cs" />
+    <Compile Include="RoundProbe.cs" />
     <Compile Include="QaRegression.cs" />
     <Compile Include="RegressionAdditions.cs" />
     <Compile Include="BridgeTests.cs" />
@@ -25,6 +33,7 @@
     <Compile Include="..\M3U8DL\Fingerprint.cs" />
     <Compile Include="..\M3U8DL\CookieJar.cs" />
     <Compile Include="..\M3U8DL\RunLog.cs" />
+    <Compile Include="..\M3U8DL\RunTrace.cs" />
     <Compile Include="..\M3U8DL\BridgeServer.cs" />
     <Compile Include="..\M3U8DL\PushDigest.cs" />
     <Compile Include="..\M3U8DL\Activation.cs" />
@@ -36,10 +45,13 @@
     <Compile Include="..\M3U8DL\MainForm.Download.cs" />
     <Compile Include="..\M3U8DL\MainForm.Persistence.cs" />
     <Compile Include="..\M3U8DL\MainForm.Settings.cs" />
+    <Compile Include="..\M3U8DL\MainForm.Shutdown.cs" />
     <!-- 剧集队列（系列分组 / 整组删除）—— 漏了这一行，测试项目会以
          「RefreshSeriesList 不存在」连报 7 个错，而主项目单独编译是好的 -->
     <Compile Include="..\M3U8DL\MainForm.Series.cs" />
-    <Compile Include="..\M3U8DL\HeaderScope.cs" />
+    <Compile Include="..\M3U8DL\GridSafety.cs" />
+    <Compile Include="..\M3U8DL\RuntimeProbe.cs" />
+    <Compile Include="..\M3U8DL\PlaybackRefresh.cs" />
     <Compile Include="..\M3U8DL\Controls\CardPanel.cs" />
     <Compile Include="..\M3U8DL\Controls\CardGroupBox.cs" />
     <Compile Include="..\M3U8DL\Controls\ShadowHost.cs" />
@@ -47,6 +59,47 @@
     <Compile Include="..\M3U8DL\Controls\BufferedGrid.cs" />
     <Compile Include="..\M3U8DL\Controls\BadgeLabel.cs" />
     <Compile Include="..\M3U8DL\Controls\RedrawPanel.cs" />
+    <!-- 内置浏览器（CDP 嗅探）。WebView2 控件是惰性创建的，测试构造 MainForm 时不会初始化它 -->
+    <Compile Include="..\M3U8DL\MainForm.Browser.cs" />
+    <Compile Include="..\M3U8DL\Browser\MediaSniffer.cs" />
+    <Compile Include="..\M3U8DL\Browser\Favorites.cs" />
+    <Compile Include="..\M3U8DL\Browser\BrowserPage.cs" />
+    <Compile Include="..\M3U8DL\Browser\FavoritesDrawer.cs" />
+    <Compile Include="..\M3U8DL\Browser\RoundPanel.cs" />
+    <Compile Include="..\M3U8DL\Browser\TextBoxLayout.cs" />
+    <Compile Include="..\M3U8DL\Browser\AnalysisLog.cs" />
+    <Compile Include="..\M3U8DL\Browser\AnalysisLogPanel.cs" />
+    <Compile Include="..\M3U8DL\Browser\BrowserSession.cs" />
+    <!-- 站点脚本引擎（partial 的另一半）+ 脚本库 + 去广告 / GM 垫片：漏了这几行，
+         MCP 与 BrowserSession 会以「找不到 SiteScriptLibrary / AutoSiteScript」批量报错 -->
+    <Compile Include="..\M3U8DL\Browser\BrowserSession.SiteScript.cs" />
+    <Compile Include="..\M3U8DL\Browser\SiteProfiles.cs" />
+    <Compile Include="..\M3U8DL\Browser\SiteScriptLibrary.cs" />
+    <!-- 收藏夹顶部的「脚本网站」目录（站点档案 + 脚本库 + 站点图标） -->
+    <Compile Include="..\M3U8DL\Browser\SiteCatalog.cs" />
+    <Compile Include="..\M3U8DL\Browser\SiteAdapters.cs" />
+    <Compile Include="..\M3U8DL\Browser\PageScripts.cs" />
+    <Compile Include="..\M3U8DL\Browser\McpDebugServer.cs" />
+    <!-- 开发者工具 MCP + CDP 事件层。漏了这三行，McpDebugServer / BrowserSession 会以
+         「DevToolsToolDefs / NetLog / OnConsoleApi 不存在」连报 19 个错，而主项目单独编译是好的 -->
+    <Compile Include="..\M3U8DL\Browser\McpDevTools.cs" />
+    <Compile Include="..\M3U8DL\Browser\BrowserSession.DevTools.cs" />
+    <Compile Include="..\M3U8DL\Browser\DevToolsNet.cs" />
+    <Compile Include="..\M3U8DL\Browser\DevToolsConsole.cs" />
+    <!-- 一键分析重构：剧名清洗 / 详情识别 / 广告门 / 域名归档 -->
+    <Compile Include="..\M3U8DL\Browser\SeriesName.cs" />
+    <Compile Include="..\M3U8DL\Browser\SeriesDetail.cs" />
+    <Compile Include="..\M3U8DL\Browser\EpisodeJson.cs" />
+    <Compile Include="..\M3U8DL\Browser\SiteGates.cs" />
+    <Compile Include="..\M3U8DL\Browser\SiteDomains.cs" />
+    <Compile Include="..\M3U8DL\Browser\BrowserSession.Series.cs" />
+    <!-- Flutter Web（黄豆）：语义树探测 + 按集数格点击。漏了这两行，
+         BrowserSession 会以「TryAnalyzeFlutterAsync / FlutterSite 不存在」报错 -->
+    <!-- 接口型站点逐集取址（黄桃 / 黄瓜 / 香蕉 / 妈妈）：漏了这行 BrowserSession.Series 里
+         的 HarvestPlaybackApiAsync 会以「EpisodeApis 不存在」报错 -->
+    <Compile Include="..\M3U8DL\Browser\EpisodeApi.cs" />
+    <Compile Include="..\M3U8DL\Browser\EpisodeApiHttp.cs" />
+    <Compile Include="AnalyzeTests.cs" />
   </ItemGroup>
 
 </Project>
