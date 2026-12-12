@@ -47,4 +47,18 @@ backup/
 # ── 运行期与调试输出 ────────────────────────────────────────────
 *.log
 *.tmp
+*.bak
+
+# ── 插件调试：站点打包转储（可重新抓取，体积大且频繁变动）──────────
+.ext_test/_debug/
+
+# ── 编排器运行期文件与一次性探测脚本 ────────────────────────────
+# _probe_*.py / _fix*.txt / _r_*.txt / _reg_*.txt / _seed*.txt 都是针对
+# 单个站点的一次性排查产物，结论已固化进 docs/，不入库。
+tools/__pycache__/
+tools/.orchestrator.lock
+tools/.prev_report.txt
+tools/analysis_report.txt
+tools/_probe_*.py
+tools/_*.txt
 
