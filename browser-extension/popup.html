@@ -16,6 +16,13 @@
     </div>
   </header>
 
+  <!-- 最近一次推送成功的状态：手动推送后写同一条后台记录，弹窗一开就能看见。 -->
+  <div id="pushStatus" class="push-status" hidden>
+    <span class="ps-icon">✓</span>
+    <span id="pushStatusText"></span>
+    <span id="pushStatusTime" class="ps-time"></span>
+  </div>
+
   <!-- 「自动获取」是开关：不点它，插件不往列表里记任何东西（换站自动关闭）。 -->
   <div class="page-head">
     <div class="page-title" id="pageTitle">当前标签页</div>
@@ -41,7 +48,9 @@
     </div>
 
     <div class="batch-actions">
+      <!-- 跑之前只有「运行」；跑完后它降级成「重新抓取」，右边出现「推送 N 条」当下一步 -->
       <button id="scriptRun" class="primary small" disabled>运行脚本抓取</button>
+      <button id="scriptPush" class="primary small" hidden>推送到程序</button>
       <button id="panelToggle" class="mini ghost" hidden>显示脚本面板</button>
     </div>
 

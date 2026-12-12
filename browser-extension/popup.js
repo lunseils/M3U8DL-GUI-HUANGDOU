@@ -5,7 +5,7 @@
 // 这一版的流程：站点 → 脚本 → 运行 → 收行
 //   · 站点与脚本的匹配在后台上做（config/ 里的文件名 + 脚本头部的 @match），弹窗只显示结论；
 //   · 运行脚本 = 注入 / 复用页面上的油猴脚本 → 点它的「开始」→ 每 700ms 读一遍它画出来的行；
-//   · 抓到的行直接进列表，也直接推给程序 —— 用户不用在两边对账。
+//   · 抓到的行只进弹窗列表，不自动推送 —— 用户核对完再点「推送到程序」。
 
 const $ = sel => document.querySelector(sel);
 let tabId = -1;
@@ -17,6 +17,7 @@ let pickValue = 'auto';     // 'auto' | 脚本文件名
 let panelShown = false;     // 页面上的脚本面板是不是显示状态（默认隐藏）
 let autoOn = false;         // 「自动获取」开着没有（后台记账，刷新页面后回到关）
 let running = false;
+let hasCompleted = false;   // 本页已经跑完一轮：下一步该推送，而不是再跑一次
 let pollTimer = null;
 let listSig = '';           // 上一次渲染的列表指纹（内容没变就不重建 DOM）
 
@@ -30,12 +31,42 @@ async function init() {
   await loadScripts();
   await refreshList();
   await refreshScript();
+  await refreshPushStatus();
+  // 后台推成功一条就即时亮起状态条：弹窗不用重开，也不用等下一轮轮询
+  try {
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area === 'local' && changes.lastPush) refreshPushStatus();
+    });
+  } catch (e) {}
   // 页面还在加载时列表会不断变长，弹窗开着就跟着刷新
   setInterval(refreshList, 2000);
 }
 
 function send(msg) {
   return chrome.runtime.sendMessage(msg).catch(() => null);
+}
+
+/** 把后台记下的最近一次成功推送画到状态条（自动 / 手动共用一条记录）。 */
+async function refreshPushStatus() {
+  const el = $('#pushStatus');
+  if (!el) return;
+  try {
+    const got = await chrome.storage.local.get('lastPush');
+    const p = got && got.lastPush;
+    // 只显示本标签页的战绩：别的标签页推了多少，跟当前列表对不上
+    // added=0 也可能是程序判重成功，照样要显示（否则用户以为没推）
+    if (!p || (p.tabId && p.tabId !== tabId)) { el.hidden = true; return; }
+    const bits = [`${p.mode || '推送'}成功 · ${p.added} 条`];
+    if (p.skipped) bits.push(`跳过 ${p.skipped}`);
+    if (p.merged) bits.push(`合并 ${p.merged}`);
+    $('#pushStatusText').textContent = bits.join(' · ');
+    const t = new Date(p.at || Date.now());
+    $('#pushStatusTime').textContent = t.toLocaleTimeString('zh-CN', { hour12: false });
+    el.title = `${p.title ? p.title + ' · ' : ''}端口 ${p.port || '—'} · ${t.toLocaleString('zh-CN', { hour12: false })}`;
+    el.hidden = false;
+  } catch (e) {
+    el.hidden = true;
+  }
 }
 
 // ---------------------------------------------------------------- 脚本
@@ -79,7 +110,6 @@ function renderScriptMeta() {
   const sel = $('#scriptPick');
   const info = $('#scriptInfo');
   const hint = $('#scriptHint');
-  const run = $('#scriptRun');
 
   const picked = pickValue !== 'auto';
   sel.classList.toggle('forced', picked);
@@ -92,17 +122,14 @@ function renderScriptMeta() {
       ? `手动指定：${scriptInfo.file}（换回「自动匹配」即恢复）`
       : `自动匹配依据：${(scriptInfo.auto && scriptInfo.auto.why) || '站名 / 域名'}`;
     hint.hidden = true;
-    run.disabled = running;
-    run.textContent = running ? '脚本运行中…' : '运行脚本抓取';
-    return;
+  } else {
+    info.textContent = scriptInfo && scriptInfo.host ? `未匹配到脚本（${scriptInfo.host}）` : '未匹配到脚本';
+    info.title = '';
+    hint.hidden = false;
+    hint.textContent = '没匹配到脚本：把对应的 .js 放进 config/ 并在 index.json 里登记一行，或在下拉里手动选一套。';
   }
-
-  info.textContent = scriptInfo && scriptInfo.host ? `未匹配到脚本（${scriptInfo.host}）` : '未匹配到脚本';
-  info.title = '';
-  hint.hidden = false;
-  hint.textContent = '没匹配到脚本：把对应的 .js 放进 config/ 并在 index.json 里登记一行，或在右侧手动选一套。';
-  run.disabled = true;
-  run.textContent = '运行脚本抓取';
+  // 按钮文字/启用状态/完成态的主次关系只有这一处出口
+  setRunning(running);
 }
 
 /** 脚本面板显隐开关：默认隐藏（页面干净，进度看弹窗），想看脚本自己的界面时点它。 */
@@ -147,7 +174,12 @@ async function runScript() {
   }
   panelShown = !!r.panelShown;
   updatePanelToggle();
-  toast(`已运行「${r.name || r.file || '脚本'}」，抓到的会逐条推进程序（脚本面板已隐藏，可在下方点「显示脚本面板」）`);
+  // 新一轮开始：把上一批的「完成态」收回去，避免同时出现两个主操作
+  hasCompleted = false;
+  $('#scriptPush').hidden = true;
+  $('#scriptRun').classList.add('primary');
+  $('#scriptRun').classList.remove('ghost');
+  toast(`已运行「${r.name || r.file || '脚本'}」· 抓到的会进下方列表`);
   setRunning(true);
   $('#scriptProg').hidden = false;
   $('#scriptText').textContent = '脚本已启动，正在等它出结果…';
@@ -161,7 +193,7 @@ async function stopScript() {
   $('#scriptStop').disabled = true;
   await send({ cmd: 'scriptStop', tabId });
   $('#scriptStop').disabled = false;
-  toast('已请求脚本停止，已抓到的会先推进程序');
+  toast('已请求脚本停止，已抓到的会留在列表里等你核对推送');
   refreshScript();
 }
 
@@ -206,15 +238,15 @@ function renderScript(r) {
   }
 
   if (r.running) {
-    const pushed = Number(r.pushed) || 0;
-    const added = Number(r.imported) || 0;
+    hasCompleted = false;
+    $('#scriptPush').hidden = true;
     const cnt = known > 0 ? `${Math.min(got, known)}/${known} 集` : `已出 ${got} 集`;
-    $('#scriptText').textContent = pushed > added
-      ? `脚本运行中 · ${cnt} · 推给程序 ${pushed} 条（新增 ${added}）`
-      : `脚本运行中 · ${cnt} · 已推送 ${added} 条`;
+    // 抓取只入库不推送：这里报「已收 N 条」，别再写推送数字，免得用户以为已经推过了
+    $('#scriptText').textContent = `脚本运行中 · ${cnt} · 已收 ${got} 条，待手动推送`;
     poll();
   } else {
-    $('#scriptText').textContent = r.summary || `已推送 ${r.imported} 条`;
+    hasCompleted = true;
+    $('#scriptText').textContent = r.summary || `已收 ${got} 条，请在列表核对后手动推送`;
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
     if (r.error) toast(r.error, true);
     refreshList();
@@ -230,8 +262,10 @@ function renderScript(r) {
  */
 function resetScriptUI() {
   if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+  hasCompleted = false;
   $('#scriptProg').hidden = true;
   $('#scriptText').textContent = '';
+  $('#scriptPush').hidden = true;
   const fill = $('#barFill');
   if (fill) {
     fill.classList.remove('indet');
@@ -258,7 +292,12 @@ function setRunning(on) {
   if (!on) {
     $('#scriptRun').hidden = false;
     $('#scriptRun').disabled = !(scriptInfo && scriptInfo.file);
-    $('#scriptRun').textContent = '运行脚本抓取';
+    // 完成态：推送升成右侧主按钮，运行降成「重新抓取」；没跑过就维持原样
+    const done = hasCompleted && !!(scriptInfo && scriptInfo.file);
+    $('#scriptRun').textContent = done ? '重新抓取' : '运行脚本抓取';
+    $('#scriptRun').classList.toggle('primary', !done);
+    $('#scriptRun').classList.toggle('ghost', done);
+    $('#scriptPush').hidden = !done;
   }
 }
 
@@ -362,17 +401,10 @@ async function toggleAuto() {
 
 function renderSub() {
   const el = $('#pageSub');
-  const bits = [];
-  if (scriptInfo && scriptInfo.file) {
-    const how = pickValue !== 'auto' ? '（手动选择）' : (scriptInfo.auto ? '（自动匹配）' : '');
-    bits.push(`脚本：${scriptInfo.name}${how}`);
-  } else if (scriptInfo && scriptInfo.host) {
-    bits.push('这个站没有对应脚本');
-  }
-  if (items.length) bits.push(`已获取 ${items.length} 条`);
-  if (!bits.length) { el.hidden = true; return; }
+  // 脚本名与匹配依据已经在「脚本」区那一行显示，这里只留列表规模，不再重复一遍
+  if (!items.length) { el.hidden = true; return; }
   el.hidden = false;
-  el.textContent = bits.join(' · ');
+  el.textContent = `已获取 ${items.length} 条`;
   el.title = scriptInfo && scriptInfo.auto ? `匹配依据：${scriptInfo.auto.why}` : '';
 }
 
@@ -404,7 +436,7 @@ function renderList() {
 
   const checked = new Set([...list.querySelectorAll('input[data-url]:checked')].map(i => i.dataset.url));
   // 已经在屏上的条目沿用用户自己的勾选；新冒出来的一律默认选中。
-  // 不再拿 pushedBefore 参与判断：脚本抓到的行是后台边抓边推进程序的，推完就打了
+  // 不再拿 pushedBefore 参与判断：脚本抓到的行只进列表，推没推过由「推送到程序」决定
   // 「已推送」标记，旧逻辑据此把它们留成未勾选 —— 用户看到的就是「新出的链接不自动选中」。
   // 重复推送不吃亏：程序侧按流指纹判重，只会回一句「已在队列里」。
   const prevSeen = seenUrls;
@@ -502,19 +534,16 @@ function makeItem(it, checked) {
   url.className = 'url';
   url.textContent = it.url;
   url.title = it.url;
+  body.append(row1, url);
 
+  // 只显示真正带上的请求信息：Cookie — / x-cdn-auth — 这种占位符占半行，
+  // 用户核对的是「有哪几项」，不是看一串横杠。
   const flags = document.createElement('div');
   flags.className = 'flags';
-  flags.appendChild(flag('Cookie', it.hasCookie));
-  flags.appendChild(flag('x-cdn-auth', it.hasCdnAuth));
-  if (it.referer) {
-    const ref = document.createElement('span');
-    ref.textContent = 'Referer ✓';
-    ref.className = 'on';
-    flags.appendChild(ref);
-  }
-
-  body.append(row1, url, flags);
+  if (it.hasCookie) flags.appendChild(flag('Cookie'));
+  if (it.hasCdnAuth) flags.appendChild(flag('x-cdn-auth'));
+  if (it.referer) flags.appendChild(flag('Referer'));
+  if (flags.childElementCount) body.append(flags);
 
   // 手动删链接：广告、花絮、预告这些东西脚本也会混进来，得让人能自己摘掉。
   // 删掉的指纹会记在本页的「hidden」里，同一集再被嗅到也不会复活。
@@ -539,10 +568,10 @@ function makeItem(it, checked) {
   return row;
 }
 
-function flag(text, on) {
+function flag(text) {
   const s = document.createElement('span');
-  s.textContent = on ? `${text} ✓` : `${text} —`;
-  if (on) s.className = 'on';
+  s.textContent = `${text} ✓`;
+  s.className = 'on';
   return s;
 }
 
@@ -564,6 +593,10 @@ function syncSelectAll() {
   box.checked = all.length > 0 && on === all.length;
   box.indeterminate = on > 0 && on < all.length;
   $('#push').textContent = on > 1 ? `推送 ${on} 条` : '推送到程序';
+  // 完成态的快捷推送跟底部主按钮共用同一份勾选，文案跟着走；没勾就不让人点空
+  const quick = $('#scriptPush');
+  quick.textContent = on > 1 ? `推送 ${on} 条` : '推送到程序';
+  quick.disabled = on === 0;
   const del = $('#delSel');
   del.hidden = on === 0;
   del.textContent = on > 1 ? `删除选中 ${on} 条` : '删除选中';
@@ -600,6 +633,7 @@ async function doPush() {
       toast(`已推送 ${r.added} 条到程序${tail ? `（${tail}）` : ''} · 端口 ${r.port}`);
       refreshStatus();
       refreshList();
+      await refreshPushStatus();
     } else {
       // 手动推送也没连上：给同一条出口，别让用户自己去找程序
       if (r && r.offline) {
@@ -664,6 +698,7 @@ async function wakeAndPush() {
 $('#autoGet').addEventListener('click', toggleAuto);
 $('#scriptPick').addEventListener('change', e => pickScript(e.target.value));
 $('#scriptRun').addEventListener('click', runScript);
+$('#scriptPush').addEventListener('click', doPush);
 $('#scriptStop').addEventListener('click', stopScript);
 
 /**
@@ -696,6 +731,7 @@ $('#clear').addEventListener('click', async () => {
   await chrome.runtime.sendMessage({ cmd: 'clear', tabId });
   items = [];
   renderList();
+  await refreshScript();   // 收尾摘要跟着作废，别留下「已清空 · 爬完 17 集」
   // 清空只清条目：开关还开着的话要说清楚，不然用户会以为「清空 = 停了」
   toast(autoOn ? '已清空本页记录 · 自动获取还在跑，新播放的会继续进来' : '已清空本页记录');
 });

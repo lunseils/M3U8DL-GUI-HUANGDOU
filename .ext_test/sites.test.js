@@ -55,7 +55,7 @@ eq('橙果镜像', S.matchAdapter('https://x.vraufytk.cc/play/abc/3').id, 'cheng
 eq('荔枝', S.matchAdapter('https://liz07.com/drama/12/ep-3/').id, 'lizhi');
 eq('野果', S.matchAdapter('https://a.yeguodj.com/drama/video/5/ep-2/').id, 'yeguo');
 eq('2048', S.matchAdapter('https://2048ai.vip/short-dramas/9/episodes/3').id, 'duanju2048');
-eq('57duanju', S.matchAdapter('https://www.57duanju.net/play/9').id, 'duanju57');
+eq('57duanju', S.matchAdapter('https://www.57duanju.net/play/9').id, '57duanju');
 eq('陌站 → 通用', S.matchAdapter('https://unknown-site.tv/play/1').id, 'generic');
 eq('坏地址 → 通用', S.matchAdapter('').id, 'generic');
 
@@ -93,6 +93,27 @@ console.log('\n[2] 黄豆短剧：ninePlayData + /video/{id}/{n}/');
   const s5 = S.stream(S.matchAdapter(url), S.htmlCtx(page, url), 5);
   eq('集号对不上就不认 payload', s5.url, 'https://aihuangdou.com/hls/5.m3u8?token=aaa');
   eq('改走整剧清单', s5.via, 'series');
+
+  // 回归：真实页面底部有「推荐位」，一堆别的剧的 /video/{id}/ 链接。
+  // 通用正则会把 /video/2639/ 里的 2639 当成「第 2639 集」，整部剧就被认成 2639 集
+  // （线上实测就是这样，play() 报 total=2639 而真实只有 3 集），必须按站点路径模板
+  // 取出「剧 id」再和当前页比对，别的剧一律不算本剧的集。
+  const ctxReco = fakeCtx(url, {
+    scripts: { ninePlayData: JSON.stringify({ title: '门后的秘密', epTotal: 3, current: { n: 3 } }) },
+    elements: {
+      'a[href*="/video/"]': [
+        { attrs: { href: '/video/7/2/' } },
+        { attrs: { href: '/video/7/' } },
+        { attrs: { href: '/video/7/3/' } },
+        { attrs: { href: '/video/2639/' } },    // 推荐位：别的剧
+        { attrs: { href: '/video/10836/' } },   // 推荐位：别的剧
+      ],
+    },
+  });
+  const pReco = S.plan(S.matchAdapter(url), ctxReco);
+  eq('推荐位里别的剧不算本剧的集 → 总集数仍是 3', pReco.total, 3);
+  eq('只认本剧的 3 集', pReco.episodes.length, 3);
+  eq('最大集号是 3 而不是 2639', Math.max.apply(null, pReco.episodes.map(e => e.n)), 3);
 }
 
 // ---------------------------------------------------------------- 黄果

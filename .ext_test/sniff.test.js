@@ -1,7 +1,7 @@
 const assert = require('assert');
 const {
   extractM3u8, collectEpisodeUrls, episodeNumberNear,
-  signature, analyzeDuplicates, pickHit, pickPlayable,
+  signature, analyzeDuplicates, pickHit, pickPlayable, trimTabItems,
 } = require('../browser-extension/sniff.js');
 
 let pass = 0, fail = 0;
@@ -119,6 +119,41 @@ t('同一集号重复出现只留第一条', () => {
 t('集号乱序也按升序返回', () => {
   const html = '[{"n":3,"src":"/3.m3u8"},{"n":1,"src":"/1.m3u8"},{"n":2,"src":"/2.m3u8"}]';
   assert.deepEqual(collectEpisodeUrls(html, 'https://s.com/').map(x => x.n), [1, 2, 3]);
+});
+
+
+console.log('\n[裁剪] 脚本行不能被嗅探行的 40 条配额砍掉');
+const mkScript = (n, ep) => ({ url: 'https://cdn/' + ep + '/master.m3u8', name: '剧名 第' + ep + '集', ep, fromScript: true });
+const mkSniff = (n) => ({ url: 'https://cdn/sniff/' + n + '.m3u8', name: 'sniff' + n });
+
+t('56 集脚本行全保留（旧逻辑只留 40 条）', () => {
+  const items = Array.from({ length: 56 }, (_, i) => mkScript(i, 56 - i));   // 新→旧
+  const out = trimTabItems(items, 40, 600);
+  assert.equal(out.length, 56);
+  assert.equal(out[0].ep, 56);        // 顺序不变
+  assert.equal(out[55].ep, 1);
+});
+
+t('嗅探行仍按 40 条裁，脚本行不受影响', () => {
+  const items = [
+    ...Array.from({ length: 50 }, (_, i) => mkSniff(i)),                    // 50 条嗅探
+    ...Array.from({ length: 56 }, (_, i) => mkScript(i, 56 - i)),            // 56 条脚本
+  ];
+  const out = trimTabItems(items, 40, 600);
+  assert.equal(out.filter(x => x.fromScript).length, 56);
+  assert.equal(out.filter(x => !x.fromScript).length, 40);
+  assert.equal(out[0].url, 'https://cdn/sniff/0.m3u8');                     // 保序：新的在前
+});
+
+t('脚本行超出配额时丢最旧的', () => {
+  const items = Array.from({ length: 10 }, (_, i) => mkScript(i, 10 - i));
+  const out = trimTabItems(items, 40, 4);
+  assert.deepEqual(out.map(x => x.ep), [10, 9, 8, 7]);
+});
+
+t('不到配额时原样返回（同一份数组）', () => {
+  const items = [mkSniff(1), mkScript(1, 1)];
+  assert.equal(trimTabItems(items, 40, 600), items);
 });
 
 console.log(`\n==== 通过 ${pass} / 失败 ${fail} ====`);

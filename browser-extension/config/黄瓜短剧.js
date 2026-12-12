@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         黄瓜短剧爬取器（Pro v1.0 - Fluent 3 字段）
+// @name         黄瓜短剧爬取器（Pro v1.1 - Fluent 3 字段）
 // @namespace    http://tampermonkey.net/
-// @version      1.0
-// @description  黄瓜短剧(hgaihub.com)：SSR video source 直读 m3u8 + iframe 并发 + Fluent-M3U8 三字段
+// @version      1.1
+// @description  黄瓜短剧(hgaihub.com)：播放接口 /api/videos/{id}/play 逐集直读 m3u8 + Hook 兜底 + Fluent-M3U8 三字段
 // @author       You
 // @match        https://hgaihub.com/video/*
 // @match        https://*.hgaihub.com/video/*
@@ -161,6 +161,8 @@
         IFRAME_CONCURRENCY: 3,
         IFRAME_TIMEOUT_MS: 10000,
         IFRAME_SETTLE_MS: 200,
+        PLAY_TIMEOUT_MS: 9000,
+        PLAY_API_RETRY: 3,
 
         SAVE_DIR: 'E:/Downloads',
         OUTPUT_EXT: '.txt',
@@ -226,7 +228,120 @@
         try { return sanitizeField(document.cookie || ''); } catch (e) { return ''; }
     }
     function getCurrentOrigin() { return location.origin; }
-    function getCdnAuth() { return null; }
+
+    // ==================== 播放接口直读（2026-12 改版） ====================
+    // 旧版靠 SSR <video><source src="...m3u8">，现在页面 videoSrc 恒为空、没有
+    // <video> 标签；m3u8 由播放器调 POST /api/edge/request → GET /api/videos/{id}/play
+    // 返回（data.video_url，带 auth_key 签名），所以 Hook XHR/fetch 也看不到地址。
+    // 这里直接按官方同一条接口逐集取址，比开 iframe 等页面播放更快也更准。
+    const PLAY_API = '/api/edge/request';
+    const cdnAuthByUrl = new Map();
+
+    function playPayload(id, ep) {
+        return {
+            method: 'GET',
+            path: '/api/videos/' + encodeURIComponent(id) + '/play?ep=' + ep + '&page_texts=0&playback_shell=1',
+            body: '', content_type: '', channel_code: '',
+        };
+    }
+
+    function parsePlayResponse(text) {
+        if (!text) return null;
+        let j = null;
+        try { j = JSON.parse(text); } catch (e) { return null; }
+        // 站点网关返回 {status:1,data:{video_url,...}}；某些路径会直接返回 data 本身
+        const d = (j && j.data && typeof j.data === 'object') ? j.data : j;
+        if (!d || (j && j.status != null && Number(j.status) !== 1 && Number(j.code) !== 200)) return null;
+        const raw = d.video_url || d.videoSrc || d.m3u8 || '';
+        let url = '';
+        try { url = new URL(String(raw), location.href).href; } catch (e) {}
+        if (!isM3u8Url(url)) return null;
+        const cdn = d.video_cdn_header || {};
+        const auth = (cdn.authKey && cdn.authValue)
+            ? { key: String(cdn.authKey), value: String(cdn.authValue), app: String(cdn.app || '') }
+            : null;
+        return { url, ep: Number(d.ep_num) || 0, auth, duration: Number(d.duration) || 0 };
+    }
+
+    function requestPlaybackViaFetch(id, ep, timeoutMs) {
+        return new Promise((resolve, reject) => {
+            let done = false;
+            const finish = (err, val) => { if (done) return; done = true; err ? reject(err) : resolve(val); };
+            const timer = setTimeout(() => finish(new Error('播放接口超时')), timeoutMs);
+            try {
+                // 同源请求：浏览器自动带 Cookie；站点 edge runtime 会自行补 x-spread-device。
+                fetch(PLAY_API, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(playPayload(id, ep)),
+                    credentials: 'same-origin',
+                }).then(r => r.text()).then(t => {
+                    clearTimeout(timer);
+                    const got = parsePlayResponse(t);
+                    got ? finish(null, got) : finish(new Error('播放接口未返回 m3u8'));
+                }).catch(e => { clearTimeout(timer); finish(e); });
+            } catch (e) { clearTimeout(timer); finish(e); }
+        });
+    }
+
+    function requestPlaybackViaGM(id, ep, timeoutMs) {
+        return new Promise((resolve, reject) => {
+            if (typeof GM_xmlhttpRequest !== 'function') return reject(new Error('GM_xmlhttpRequest 不可用'));
+            let done = false;
+            const finish = (err, val) => { if (done) return; done = true; err ? reject(err) : resolve(val); };
+            const timer = setTimeout(() => finish(new Error('GM 播放接口超时')), timeoutMs);
+            try {
+                GM_xmlhttpRequest({
+                    method: 'POST',
+                    url: new URL(PLAY_API, location.href).href,
+                    headers: { 'Content-Type': 'application/json', Referer: location.href, Origin: location.origin },
+                    data: JSON.stringify(playPayload(id, ep)),
+                    timeout: timeoutMs,
+                    onload: r => {
+                        clearTimeout(timer);
+                        const got = parsePlayResponse(r && r.responseText);
+                        got ? finish(null, got) : finish(new Error('GM 播放接口未返回 m3u8'));
+                    },
+                    onerror: r => { clearTimeout(timer); finish(new Error('GM 播放接口请求失败')); },
+                    ontimeout: () => { clearTimeout(timer); finish(new Error('GM 播放接口超时')); },
+                });
+            } catch (e) { clearTimeout(timer); finish(e); }
+        });
+    }
+
+    // 站点偶发 CloudFront 502/504：一次失败就换通道重试，别把整集判成"未发布"
+    async function requestPlaybackUrl(id, ep) {
+        let lastErr = null;
+        for (let attempt = 1; attempt <= CONFIG.PLAY_API_RETRY; attempt++) {
+            for (const fn of [requestPlaybackViaFetch, requestPlaybackViaGM]) {
+                try {
+                    const got = await fn(id, ep, CONFIG.PLAY_TIMEOUT_MS);
+                    if (got && isM3u8Url(got.url)) {
+                        if (got.auth) cdnAuthByUrl.set(got.url, got.auth);
+                        else cdnAuthByUrl.delete(got.url);
+                        return got;
+                    }
+                } catch (e) { lastErr = e; }
+            }
+            if (attempt < CONFIG.PLAY_API_RETRY) await sleep(500 * attempt);
+        }
+        throw lastErr || new Error('播放接口不可用');
+    }
+
+    function getCdnAuth(url) {
+        if (url && cdnAuthByUrl.has(url)) return cdnAuthByUrl.get(url) || null;
+        // 兜底：老页面 SSR 里可能还带着 cdnAuthKey/cdnAuthValue
+        try {
+            const el = document.getElementById('videoInitialData');
+            if (el) {
+                const d = JSON.parse(el.textContent || '{}');
+                if (d.cdnAuthKey && d.cdnAuthValue) {
+                    return { key: d.cdnAuthKey, value: d.cdnAuthValue, app: d.cdnApp || '' };
+                }
+            }
+        } catch (e) {}
+        return null;
+    }
 
     // ==================== 日志 ====================
     const LOG_COLORS = { INFO: '#93c5fd', OK: '#4ade80', WARN: '#fbbf24', ERROR: '#f87171', DEBUG: '#a1a1aa' };
@@ -321,13 +436,13 @@
     // ==================== 捕获管理 ====================
     const capturedByEp = new Map();
     const _loggedEp = new Set();
-    const preciseEps = new Set(); // 已通过 SSR source 精确捕获的 ep，Hook 不再写入
+    const preciseEps = new Set(); // 已通过 SSR source / 播放接口精确捕获的 ep，Hook 不再写入
 
     function recordCapture(rec) {
         if (!rec || !rec.url) return;
         const ep = rec.ep || 1;
         if (preciseEps.has(ep)) {
-            CrawlLog.debug(`第${pad(ep)}集 已有 SSR source，忽略 Hook: ${String(rec.url).slice(0, 60)}…`);
+            CrawlLog.debug(`第${pad(ep)}集 已有精确结果，忽略 Hook: ${String(rec.url).slice(0, 60)}…`);
             return;
         }
         if (!capturedByEp.has(ep)) capturedByEp.set(ep, []);
@@ -345,21 +460,27 @@
         } catch (e) {}
     }
 
-    // 从指定 document 提取当前集 SSR m3u8
-    function refineEpFromDocument(doc, ep, label) {
-        if (!doc || !ep) return false;
-        const url = extractM3u8FromDoc(doc);
-        if (!url) return false;
+    // 精确结果统一入账：SSR source / 播放接口都走这里，Hook 不再覆盖
+    function markPreciseCapture(ep, url, label) {
+        if (!ep || !url || !isM3u8Url(url)) return false;
         const had = capturedByEp.has(ep) && capturedByEp.get(ep).length > 0;
         preciseEps.add(ep);
         capturedByEp.set(ep, [url]);
         _loggedEp.add(ep);
-        if (had) CrawlLog.ok(`第${pad(ep)}集 ★ SSR source 覆盖 Hook 结果（${label || 'doc'}）`);
-        else CrawlLog.ok(`🎯 第${pad(ep)}集 SSR source 精确捕获（${label || 'doc'}）`);
+        if (had) CrawlLog.ok(`第${pad(ep)}集 ★ ${label || '精确结果'} 覆盖旧结果`);
+        else CrawlLog.ok(`🎯 第${pad(ep)}集 ${label || '精确结果'} 精确捕获`);
         try {
             window.dispatchEvent(new CustomEvent('huanggua:m3u8', { detail: { ep, url } }));
         } catch (e) {}
         return true;
+    }
+
+    // 从指定 document 提取当前集 SSR m3u8（老页面兜底）
+    function refineEpFromDocument(doc, ep, label) {
+        if (!doc || !ep) return false;
+        const url = extractM3u8FromDoc(doc);
+        if (!url) return false;
+        return markPreciseCapture(ep, url, label === 'main' ? 'SSR source(main)' : 'SSR source(' + (label || 'doc') + ')');
     }
 
     window.addEventListener('huanggua:hook', e => recordCapture(e.detail));
@@ -386,8 +507,9 @@
         ];
         if (meta) lines.push(`  id=${meta.id} | total=${meta.total} | ep=${meta.currentEp}`);
         lines.push(`捕获集数     : ${capturedByEp.size}`);
-        lines.push(`SSR精确集数  : ${preciseEps.size}`);
-        lines.push(`--- Hook 状态 ---`);
+        lines.push(`精确集数     : ${preciseEps.size}`);
+        lines.push(`--- 取址通道 ---`);
+        lines.push(`播放接口 : ✅   SSR source : ✅   Hook : ✅`);
         lines.push(`XHR : ✅   fetch : ✅`);
         if (capturedByEp.size) {
             lines.push(`--- 已捕获 ---`);
@@ -556,7 +678,7 @@
                 <label style="color:#a1a1aa;font-size:11px;"><input id="duanju-cookie" type="checkbox" ${CONFIG.EMBED_COOKIE ? 'checked' : ''}> Cookie</label>
                 <label style="color:#a1a1aa;font-size:11px;"><input id="duanju-origin" type="checkbox" ${CONFIG.EMBED_ORIGIN ? 'checked' : ''}> Origin</label>
                 <label style="color:#a1a1aa;font-size:11px;"><input id="duanju-cdnauth" type="checkbox" ${CONFIG.EMBED_CDN_AUTH ? 'checked' : ''}> x-cdn-auth</label>
-                <span id="duanju-start-hint" style="color:#71717a;font-size:11px;flex-basis:100%;">就绪 · 并发=${CONFIG.IFRAME_CONCURRENCY} · 单集超时=${CONFIG.IFRAME_TIMEOUT_MS / 1000}s · SSR source 直读</span>
+                <span id="duanju-start-hint" style="color:#71717a;font-size:11px;flex-basis:100%;">就绪 · 并发=${CONFIG.IFRAME_CONCURRENCY} · 单集超时=${CONFIG.IFRAME_TIMEOUT_MS / 1000}s · 播放接口直读</span>
             </div>
             <div style="margin-bottom:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                 <label style="color:#a1a1aa;font-size:11px;display:flex;align-items:center;gap:4px;flex:1;min-width:280px;">保存目录:
@@ -604,7 +726,10 @@
             setStatus('⏹ 已请求停止');
         };
         panel.querySelector('#duanju-current').onclick = () => {
-            setTimeout(() => { try { crawlCurrentPageOnly(); } catch (e) { setStatus('❌ ' + e.message); } }, 0);
+            setTimeout(() => {
+                Promise.resolve().then(crawlCurrentPageOnly)
+                    .catch(e => setStatus('❌ ' + ((e && e.message) || e)));
+            }, 0);
         };
         panel.querySelector('#duanju-referer').onchange = e => { CONFIG.EMBED_REFERER = e.target.checked; };
         panel.querySelector('#duanju-ua').onchange = e => { CONFIG.EMBED_USER_AGENT = e.target.checked; };
@@ -626,7 +751,7 @@
             const results = getCachedResults();
             const m3u8Name = buildTxtFilename(results, CONFIG.M3U8_OUTPUT_SUFFIX);
             const content = buildM3u8TxtContent(generateM3u8Entries(results));
-            box.textContent = `[保存目录] ${CONFIG.SAVE_DIR}\n[格式] Fluent-M3U8 3 字段：name|url|完整请求\n[第6字段] 本网站无 x-cdn-auth，留空\n[去重规则] 每集仅 1 条；跨集重复以第一条为准\n━━━ ${m3u8Name} ━━━\n\n` + (content || '(空)');
+            box.textContent = `[保存目录] ${CONFIG.SAVE_DIR}\n[格式] Fluent-M3U8 3 字段：name|url|完整请求\n[鉴权] auth_key 已含在 m3u8 URL 中；本站 x-cdn-auth 通常为空\n[去重规则] 每集仅 1 条；跨集重复以第一条为准\n━━━ ${m3u8Name} ━━━\n\n` + (content || '(空)');
             box.style.display = 'block';
         };
 
@@ -695,7 +820,7 @@
         el.style.background = '#422006';
         el.style.borderColor = '#854d0e';
         el.style.color = '#fbbf24';
-        el.innerHTML = `ℹ️ 黄瓜短剧无 x-cdn-auth 头，第 3 字段留空（保持 3 字段结构）· SSR source 直读 + 每集仅 1 条`;
+        el.innerHTML = `ℹ️ 播放接口逐集直读 m3u8（auth_key 已含在 URL 里）· 本站 x-cdn-auth 为空则不加头 · 每集仅 1 条`;
     }
 
     function setStatus(text) { const s = document.getElementById('duanju-status'); if (s) s.textContent = text; }
@@ -717,12 +842,12 @@
             btn.disabled = true; btn.textContent = '⏳ 爬取中...'; btn.style.background = '#525252';
             if (cur) { cur.disabled = true; cur.style.opacity = '0.5'; }
             if (stp) stp.style.display = 'inline-block';
-            if (hint) hint.textContent = '正在并发加载 iframe 并读取 SSR source…';
+            if (hint) hint.textContent = '正在并发请求播放接口（失败自动回退 iframe Hook）…';
         } else {
             btn.disabled = false; btn.textContent = '🚀 并发深度爬取'; btn.style.background = '#2563eb';
             if (cur) { cur.disabled = false; cur.style.opacity = '1'; }
             if (stp) stp.style.display = 'none';
-            if (hint) hint.textContent = `就绪 · 并发=${CONFIG.IFRAME_CONCURRENCY} · 单集超时=${CONFIG.IFRAME_TIMEOUT_MS / 1000}s · SSR source 直读`;
+            if (hint) hint.textContent = `就绪 · 并发=${CONFIG.IFRAME_CONCURRENCY} · 单集超时=${CONFIG.IFRAME_TIMEOUT_MS / 1000}s · 播放接口直读`;
             hideProgress();
         }
     }
@@ -803,11 +928,14 @@
                 for (const k in fp) { if (fp[k] != null && fp[k] !== '') parts.push(k + ': ' + fp[k]); }
             }
         } catch (e) {}
-        // CDN 认证头（橙果/黄瓜/黄果具备）
+        // CDN 认证头：本站接口多数返回空，若哪天开了鉴权则按每集响应补上
         try {
             if (typeof getCdnAuth === 'function') {
-                const a = getCdnAuth();
-                if (a && a.key && a.value) parts.push(a.key + ': ' + a.value);
+                const a = getCdnAuth(url);
+                if (a && a.key && a.value) {
+                    parts.push(a.key + ': ' + a.value);
+                    if (a.app) parts.push('x-cdn-app: ' + a.app);
+                }
             }
         } catch (e) {}
         return parts.join('; ');
@@ -921,15 +1049,28 @@
         await Promise.allSettled(Array.from(executing));
     }
 
-    // ==================== 单集 iframe 加载 ====================
+    // ==================== 单集取址（播放接口优先，iframe/Hook 兜底） ====================
     async function loadEpisodeViaIframe(ep, id) {
         if (state.shouldStop) return;
         if (capturedByEp.has(ep) && capturedByEp.get(ep).length > 0) {
             CrawlLog.info(`第${pad(ep)}集 ✅ 已捕获，跳过`);
             return;
         }
+
+        // 新版主通道：直接问官方播放接口，一集一条带签名的 m3u8
+        try {
+            const got = await requestPlaybackUrl(id, ep);
+            if (markPreciseCapture(ep, got.url, 'play-api')) {
+                CrawlLog.debug(`第${pad(ep)}集 播放接口直读成功（ep_num=${got.ep || ep}）`);
+                return;
+            }
+        } catch (e) {
+            CrawlLog.warn(`第${pad(ep)}集 播放接口失败：${(e && e.message) || e}，回退 iframe Hook`);
+        }
+        if (state.shouldStop) return;
+
         const epUrl = buildEpUrl(id, ep);
-        CrawlLog.info(`📺 第${pad(ep)}集 加载中…`);
+        CrawlLog.info(`📺 第${pad(ep)}集 iframe 兜底加载中…`);
 
         const iframe = document.createElement('iframe');
         iframe.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:0.01;pointer-events:none;border:0;z-index:-1;';
@@ -956,7 +1097,7 @@
             }
 
             if (refineEpFromDocument(doc, ep, 'iframe')) {
-                // SSR source 命中，URL 单条且准确，无需 Hook 兜底
+                // 老页面 SSR source 命中，URL 单条且准确，无需 Hook 兜底
             } else {
                 CrawlLog.debug(`第${pad(ep)}集 SSR source 未命中，回退 Hook`);
                 const capPromise = new Promise(resolve => {
@@ -1024,7 +1165,7 @@
         CrawlLog.info('══════════════════════════════════════');
         CrawlLog.info(`🚀 并发深度爬取 | ${meta.name} | id=${meta.id} | 总集数=${meta.total}`);
         CrawlLog.info(`并发=${CONFIG.IFRAME_CONCURRENCY} · 单集超时=${CONFIG.IFRAME_TIMEOUT_MS / 1000}s`);
-        CrawlLog.info(`输出：Fluent-M3U8 3 字段 | 策略：SSR source 直读 → Hook 兜底 → 每集单条`);
+        CrawlLog.info(`输出：Fluent-M3U8 3 字段 | 策略：播放接口直读 → iframe/Hook 兜底 → 每集单条`);
 
         isRunning = true;
         state.shouldStop = false;
@@ -1076,7 +1217,7 @@
 
         CrawlLog.info('──────────────────────────────────────');
         CrawlLog.info(`📊 汇总: 成功 ${validCount} / 失败 ${failCount} / 总计 ${results.length} · 用时 ${elapsed}s`);
-        CrawlLog.info(`🎯 SSR source: ${preciseEps.size} 集 · Hook 兜底: ${capturedByEp.size - preciseEps.size} 集`);
+        CrawlLog.info(`🎯 精确取址（播放接口/SSR）: ${preciseEps.size} 集 · Hook 兜底: ${capturedByEp.size - preciseEps.size} 集`);
         CrawlLog.info('══════════════════════════════════════');
 
         setStatus(`✅ 完成 · ${validCount}/${results.length} 集 · 用时 ${elapsed}s`);
@@ -1085,7 +1226,7 @@
         state.shouldStop = false;
     }
 
-    function crawlCurrentPageOnly() {
+    async function crawlCurrentPageOnly() {
         if (_crawlCurrentBusy) return;
         _crawlCurrentBusy = true;
         setTimeout(() => { _crawlCurrentBusy = false; }, 500);
@@ -1097,10 +1238,20 @@
 
         refineEpFromDocument(document, ep, 'main');
 
-        const urls = (capturedByEp.get(ep) || []).filter(isM3u8Url);
+        let urls = (capturedByEp.get(ep) || []).filter(isM3u8Url);
         if (!urls.length) {
-            CrawlLog.warn(`当前页 第${ep}集 尚未捕获 m3u8，请等待视频加载`);
-            setStatus(`⚠️ 等待 SSR source 出现`);
+            setStatus(`⏳ 第${pad(ep)}集 正在请求播放接口…`);
+            try {
+                const got = await requestPlaybackUrl(meta.id, ep);
+                markPreciseCapture(ep, got.url, 'play-api');
+            } catch (e) {
+                CrawlLog.warn(`当前页 第${ep}集 取址失败：${(e && e.message) || e}`);
+            }
+            urls = (capturedByEp.get(ep) || []).filter(isM3u8Url);
+        }
+        if (!urls.length) {
+            CrawlLog.warn(`当前页 第${ep}集 尚未取到 m3u8`);
+            setStatus(`⚠️ 未取到 m3u8，请稍后重试`);
             return;
         }
         const rawResults = [{ ep, url: urls[0], urls: [urls[0]], error: null }];
@@ -1143,6 +1294,16 @@
                 refreshAuthInfo();
                 CrawlLog.info(`页面就绪 | ${meta.name} | id=${meta.id} | 共 ${meta.total} 集 | 当前第 ${meta.currentEp} 集`);
                 setStatus(`就绪 · ${meta.name} · 共 ${meta.total} 集`);
+                // 预取当前集：面板的「抓取当前页」立刻可用，深度爬取也能跳过这一集
+                setTimeout(async () => {
+                    try {
+                        if ((capturedByEp.get(meta.currentEp) || []).length) return;
+                        const got = await requestPlaybackUrl(meta.id, meta.currentEp);
+                        markPreciseCapture(meta.currentEp, got.url, 'play-api');
+                    } catch (e) {
+                        CrawlLog.debug(`当前页预取失败（可点抓取当前页重试）：${(e && e.message) || e}`);
+                    }
+                }, 300);
             } else if (tries > 100) {
                 clearInterval(timer);
                 CrawlLog.warn('页面 meta 加载超时');
@@ -1151,7 +1312,10 @@
         }, 100);
     }
 
-    GM_registerMenuCommand('🎬 抓取当前页视频', () => { ensurePanel(); try { crawlCurrentPageOnly(); } catch (e) { alert('失败: ' + e.message); } });
+    GM_registerMenuCommand('🎬 抓取当前页视频', () => {
+        ensurePanel();
+        Promise.resolve().then(crawlCurrentPageOnly).catch(e => alert('失败: ' + ((e && e.message) || e)));
+    });
     GM_registerMenuCommand('🚀 并发深度爬取', () => { ensurePanel(); startCrawl(); });
     GM_registerMenuCommand('🐛 切换 Debug 模式', () => {
         ensurePanel();

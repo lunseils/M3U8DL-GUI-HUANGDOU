@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         野果短剧 M3U8 爬取器（SPA 导航版 v18.5 · 自动关闭下载弹窗）
+// @name         野果短剧 M3U8 爬取器（SPA 导航版 v18.10 · 实时列表）
 // @namespace    http://tampermonkey.net/
-// @version      18.5
-// @description  野果短剧：主动探测进入每集 + hook 抓取 m3u8 + 弹窗清理 + 自动关闭“前往下载页”弹窗（禁止跳转） + Debug 模式 + 实时状态
+// @version      18.10
+// @description  野果短剧：主动探测进入每集（选集来源 sr-only 全量导航 / aside 抽屉 / 详情页 .episode-list） + hook 抓取 m3u8 + 弹窗清理 + 自动关闭“前往下载页”弹窗（禁止跳转） + Debug 模式 + 实时状态
 // @author       You
 // @match        *://*.agvibdto.cc/*
 // @match        *://*.yeguodj.com/*
@@ -24,6 +24,9 @@
     if (IS_IFRAME) return;
 
     // ==================== 配置 ====================
+    // 版本号只留一处：init 日志、状态面板都读它，避免改了 @version 却还打印旧版本号
+    const SCRIPT_VERSION = '18.10';
+
     const CONFIG = {
         EPISODE_WAIT_MS: 10000,
         EPISODE_WAIT_AD_MS: 25000,
@@ -303,6 +306,7 @@
         lines.push(`currentCrawlEp: ${state.currentCrawlEp}`);
         lines.push(`dramaId       : ${TRACKER.dramaId || '(空)'}`);
         lines.push(`byEp.size     : ${TRACKER.byEp.size}`);
+        lines.push(`丢弃(邻集预取): ${TRACKER.dropped} 个 | 收集暂停: ${TRACKER.paused ? '是' : '否'}`);
         lines.push(`当前集(URL)   : ${currentEpFromUrl()}`);
         lines.push(`自动关闭下载弹窗: ${CONFIG.AUTO_CLOSE_DOWNLOAD_POPUP ? '✅ 开启' : '❌ 关闭'}`);
         if (TRACKER.byEp.size) {
@@ -314,7 +318,10 @@
             lines.push(`m3u8 分布     : ${parts.join('  ')}`);
         }
         lines.push(`--- DOM 探测 ---`);
-        lines.push(`episode-list  : ${document.querySelectorAll('.episode-list a[href]').length} 个链接`);
+        lines.push(`页面形态      : ${isPlayPage() ? '播放页' : '详情页'} | 选集剧 ID: ${getDramaIdFromEpisodeLinks() || '(未识别)'}`);
+        lines.push(`全部剧集导航  : ${document.querySelectorAll('nav[aria-label="全部剧集"] a[href]').length} 个链接`);
+        lines.push(`选集 DOM 集数 : ${collectEpisodeNumbersFromGrid().size} 集`);
+        lines.push(`episode-list  : ${document.querySelectorAll('.episode-list a[href]').length} 个链接（旧版）`);
         lines.push(`全部 <a href> : ${document.querySelectorAll('a[href]').length} 个`);
         lines.push(`选集按钮      : ${findSelectButton() ? '✅ 有' : '❌ 无'}`);
         lines.push(`全 N 集 UI    : ${getTotalEpisodesFromUI() || '(未找到)'}`);
@@ -341,9 +348,25 @@
         if (!m) return null;
         return { dramaId: m[1], episode: m[2] ? parseInt(m[2], 10) : 1 };
     }
+    // 播放器节点上直接写着当前剧 ID（data-video_type_id），URL 被改写成别的前缀时靠它兜底
+    function getDramaIdFromPlayer() {
+        try {
+            const el = document.querySelector('.dplayer[data-video_type_id]');
+            const id = el && el.getAttribute('data-video_type_id');
+            return id && /^\d+$/.test(id) ? id : null;
+        } catch (e) { return null; }
+    }
     function getCurrentDramaId() {
         const info = parseEpisodeInfo(location.pathname);
-        return info ? info.dramaId : null;
+        if (info && info.dramaId) return info.dramaId;
+        const fromPlayer = getDramaIdFromPlayer();
+        if (fromPlayer) return fromPlayer;
+        // 详情页（/drama/detail/<id>/）既没有集号也没有播放器，只能从选集链接的多数票反推
+        return getDramaIdFromEpisodeLinks();
+    }
+    // 详情页没有播放器，也就永远不会有 m3u8 请求；起爬前必须先落到播放页
+    function isPlayPage() {
+        return /\/drama\/video\//.test(location.pathname) || !!document.querySelector('.dplayer');
     }
     function getCurrentEpisode() {
         const info = parseEpisodeInfo(location.pathname);
@@ -359,33 +382,163 @@
     }
 
     // ==================== m3u8 收集器 ====================
-    const TRACKER = { byEp: new Map(), onChange: null, dramaId: null };
+    // byEp   : 集号 → Set<完整 URL>（带 auth_key，下游直接拿去下载）
+    // seen   : 归一化 URL（去掉 query）→ 集号。同一个地址只归属第一次出现它的那一集
+    // epHash : 集号 → 主视频 hash（如 /videos5/<32位>/）。锁定后只放行同 hash 的地址
+    // dropped: 被判定为「邻集预取」丢掉的次数，仅用于状态面板诊断
+    const TRACKER = {
+        byEp: new Map(), seen: new Map(), epHash: new Map(),
+        dropped: 0, onChange: null, dramaId: null, paused: false,
+        sawHash: false      // 是否见过 /videos5/<hash>/ 正规结构（决定要不要信别名地址）
+    };
 
     function trackerCheckDrama() {
         const cur = getCurrentDramaId();
         if (cur && cur !== TRACKER.dramaId) {
             TRACKER.byEp.clear();
+            TRACKER.seen.clear();
+            TRACKER.epHash.clear();
+            TRACKER.dropped = 0;
+            TRACKER.sawHash = false;
             TRACKER.dramaId = cur;
             CrawlLog.debug(`切换剧集 ID=${cur}，清空 m3u8 收集器`);
         }
         return cur;
     }
 
-    function trackerAddByEpisode(ep, rawUrl) {
+    // ★ 实时刷新：抓到一条就立刻画到列表里。
+    // 原来 TRACKER.onChange 声明了却从来没有订阅者（永远是 null），
+    // 「抓到」到「显示」之间只剩 updateProgress 每 3 集一次的节流，
+    // 于是前两集面板一直空白（第一集往往要 5~10 秒），看起来就像脚本没在抓。
+    let _liveResultsMap = null;      // 当前这轮爬取的 resultsMap 引用
+    let _liveRenderTimer = null;
+    function buildLiveResults() {
+        if (!_liveResultsMap) return null;
+        return Array.from(_liveResultsMap.values()).map(r => {
+            const set = TRACKER.byEp.get(r.epInfo.start);
+            return { ...r, videos: set ? Array.from(set) : [] };
+        });
+    }
+    function scheduleLiveRender() {
+        if (!_liveResultsMap || _liveRenderTimer) return;
+        _liveRenderTimer = setTimeout(() => {
+            _liveRenderTimer = null;
+            const rs = buildLiveResults();
+            if (rs) scheduleRender(rs);
+        }, 80);
+    }
+    TRACKER.onChange = () => { try { scheduleLiveRender(); } catch (e) {} };
+
+    // 归一化：auth_key 每次请求都会刷新，同一集同一视频的地址只差 query
+    function normUrl(u) {
+        try {
+            const x = new URL(u, location.origin);
+            return x.origin + x.pathname;
+        } catch (e) { return String(u); }
+    }
+    // 视频指纹。站点有两条投递通道，都要算"身份"：
+    //   /videos5/<32位hex>/<同名>.m3u8  —— 主通道（绝大多数集）
+    //   /m3m/<长hex>.m3u8               —— 备用通道（部分集只走这条）
+    // 注意：/m3m/ 不是广告。实测第 5 集播放器 XHR 的就是 m3m，video.duration=469s 且真在播，
+    // 之前把它当贴片一律丢弃，正是"获取不完全"的原因之一。广告由通道过滤挡（见 trackerAddByEpisode）。
+    function videoHash(u) {
+        const s = String(u);
+        const m = s.match(/\/videos5\/([0-9a-f]{32})\//i);
+        if (m) return 'v5:' + m[1].toLowerCase();
+        const k = s.match(/\/m3m\/([0-9a-f]{32,})\.m3u8/i);
+        if (k) return 'm3:' + k[1].toLowerCase();
+        return '';
+    }
+    function isPrimaryHash(h) { return typeof h === 'string' && h.indexOf('v5:') === 0; }
+
+
+    // 去掉所有「无 hash 的别名地址」。两个时机调用：确认本站有正规结构时、
+    // 以及别名第二次出现在别的集时（后者说明它本身就是跨集共用资源）
+    function purgeAliasUrls() {
+        for (const [e, s] of [...TRACKER.byEp]) {
+            for (const u of [...s]) {
+                if (!videoHash(u)) s.delete(u);
+            }
+            if (s.size === 0) {
+                TRACKER.byEp.delete(e);
+                TRACKER.epHash.delete(e);
+            }
+        }
+    }
+
+    // 归属裁决：返回 true 表示这条地址应记入 ep，false 表示是邻集预取 / 重复，丢弃
+    function claimEpisode(ep, abs) {
+        const key = normUrl(abs);
+        const known = TRACKER.seen.get(key);
+        if (known === ep) return false;                       // 同集同地址（auth_key 刷新）
+        if (known != null) {
+            // 无 hash 的别名路径（如 /m3m/<长hex>.m3u8）会在相邻好几集里反复出现，
+            // 那是跨集共用的贴片资源，不是任何一集的正片 —— 从所有集里连同旧记录一起摘掉
+            if (!videoHash(abs)) purgeAliasUrls();
+            TRACKER.dropped++;
+            return false;                                      // 已被别的集认领
+        }
+
+        const hash = videoHash(abs);
+        const mine = TRACKER.epHash.get(ep);
+
+        // 无 hash 的地址：只要本站已确认有 /videos5/<hash>/ 正规结构，就一律当噪声丢弃。
+        // 保留兜底 —— 万一哪天站点改版、整站都不再带 hash，还能照常抓（sawHash 为假）
+        if (!hash) {
+            if (TRACKER.sawHash) { TRACKER.dropped++; return false; }
+        } else if (!TRACKER.sawHash) {
+            // 第一次见到正规结构：之前按兜底收下的别名地址全部作废
+            TRACKER.sawHash = true;
+            purgeAliasUrls();
+        }
+
+        // 该视频 hash 已被别的集锁定 → 播放器在给邻集预取
+        if (hash) {
+            for (const [e, h] of TRACKER.epHash) {
+                if (h === hash && e !== ep) { TRACKER.dropped++; return false; }
+            }
+        }
+        // 当前集已锁定主视频：只放行同 hash 的地址（多码率变体）
+        if (mine && hash !== mine) {
+            // 例外：先锁到的是 m3m 备用通道、现在来了 videos5 主通道 —— 说明前面那条是贴片，
+            // 整集改记主通道（否则导出的 txt 里这一集会下成广告）
+            if (isPrimaryHash(hash) && !isPrimaryHash(mine)) {
+                TRACKER.byEp.delete(ep);
+                CrawlLog.debug(`第${pad(ep)}集 改用主通道（原 m3m 作废）`);
+            } else {
+                TRACKER.dropped++;
+                return false;
+            }
+        }
+        if (hash) TRACKER.epHash.set(ep, hash);
+
+        TRACKER.seen.set(key, ep);
+        return true;
+    }
+
+    function trackerAddByEpisode(ep, rawUrl, chan) {
         if (!ep) return;
         if (!rawUrl || typeof rawUrl !== 'string') return;
         if (/^blob:|^data:|^about:|^chrome/i.test(rawUrl)) return;
         if (!/\.m3u8(\?|#|$)/i.test(rawUrl)) return;
+        // ★ 通道裁决：播放器"正在播的那条"走 XMLHttpRequest，邻集预取一律走 fetch。
+        // 实测 9 集：每集恰好 1 个 XHR，其余 6~8 个全是 fetch 预取。
+        // 不按通道筛就只能靠到达顺序猜归属，而预取顺序与集号无关（点第 1 集时预取里
+        // 已经带了第 6 集的流），必错。
+        if (chan !== 'xhr') { TRACKER.dropped++; return; }
         trackerCheckDrama();
         let abs = rawUrl;
         if (abs.startsWith('//')) abs = location.protocol + abs;
         else if (abs.startsWith('/')) abs = location.origin + abs;
+        // 播放器切集时会同时预取前后几集，时间窗内抓到的地址大半不属于当前集。
+        // 不裁决的话每集都挂着十几个 URL，导出的 txt 会把相邻集重复下好几遍。
+        if (!claimEpisode(ep, abs)) return;
+
         let set = TRACKER.byEp.get(ep);
         if (!set) { set = new Set(); TRACKER.byEp.set(ep, set); }
-        if (set.has(abs)) return;
         set.add(abs);
         if (set.size === 1) {
-            CrawlLog.info(`第${pad(ep)}集 捕获首个 m3u8: ${abs.length > 120 ? abs.slice(0, 120) + '…' : abs}`);
+            CrawlLog.info(`第${pad(ep)}集 捕获主视频 m3u8: ${abs.length > 120 ? abs.slice(0, 120) + '…' : abs}`);
         } else {
             CrawlLog.debug(`第${pad(ep)}集 +1 m3u8 (共 ${set.size}): ${abs.length > 100 ? abs.slice(0, 100) + '…' : abs}`);
         }
@@ -394,14 +547,19 @@
 
     // ==================== Hook：抓 m3u8 ====================
     (function installHooks() {
-        const onUrl = (url) => {
+        const onUrl = (url, chan) => {
+            if (TRACKER.paused) return;
             if (!url || !/\.m3u8/i.test(url)) return;
-            let ep = state.currentCrawlEp;
+            // 归属以「当前 URL」为准，而不是 currentCrawlEp：
+            // SPA 切集是「先改 URL、再走播放接口、最后才拉流」，等流回来时 URL 已经指向目标集，
+            // 比脚本自己记账（要等 settle 后才切回）更实时，也不会因为它没来得及切而记错集。
+            let ep = currentEpFromUrl();
+            if (!ep) ep = state.currentCrawlEp;
             if (!ep) {
                 const info = parseEpisodeInfo(location.pathname);
                 ep = info ? info.episode : 0;
             }
-            if (ep) trackerAddByEpisode(ep, url);
+            if (ep) trackerAddByEpisode(ep, url, chan);
         };
         try {
             const _fetch = window.fetch;
@@ -411,7 +569,7 @@
                     try {
                         const a0 = arguments[0];
                         const u = typeof a0 === 'string' ? a0 : (a0 && a0.url);
-                        if (u) onUrl(u);
+                        if (u) onUrl(u, 'fetch');
                     } catch (e) {}
                     return _fetch.apply(this, arguments);
                 };
@@ -424,7 +582,7 @@
             const _open = XMLHttpRequest.prototype.open;
             const _openStr = _open.toString();
             const wrappedOpen = function (m, url) {
-                try { if (url) onUrl(url); } catch (e) {}
+                try { if (url) onUrl(url, 'xhr'); } catch (e) {}
                 return _open.apply(this, arguments);
             };
             try { wrappedOpen.toString = () => _openStr; } catch (e) {}
@@ -698,22 +856,63 @@
         } catch (e) { return ''; }
     }
 
+    // 选集容器的候选选择器，按可靠性排序：
+    //   1) sr-only 的「全部剧集」导航 —— 服务端直出、抽屉没展开也在，是唯一 100% 可靠的来源
+    //   2) 右侧选集抽屉（aside）—— 新版把 6 列 grid 直接放在 aside 里，外面没有 .episode-list 包裹了
+    //   3) .episode-list —— 详情页（/drama/detail/<id>/）与老版播放页共用这套 6 列 grid
+    const EP_GRID_SELECTORS = [
+        'nav[aria-label="全部剧集"] a[href]',
+        'aside a[href*="/drama/video/"]',
+        '.episode-list a[href]',
+    ];
+
     function collectEpisodeNumbersFromGrid() {
-        const eps = new Set();
+        const groups = collectEpisodeGroups();
+        if (!groups.size) return new Set();
+        const cur = getCurrentDramaId();
+        if (cur && groups.has(cur)) return groups.get(cur);
+        // 详情页常见：URL 里还挂着上部剧的 ID，选集容器里才是本页真正要爬的那部 —— 取链接最多的
+        const best = getDramaIdFromEpisodeLinks();
+        if (!best) return new Set();
+        if (cur && best !== cur) CrawlLog.warn(`选集剧 ID=${best} 与页面 ID=${cur} 不一致，按选集为准`);
+        return groups.get(best);
+    }
+
+    // 选集容器按剧 ID 分组：容器里会混进「推荐位别的剧」，分组后由调用方决定信哪一组
+    function collectEpisodeGroups() {
+        const empty = new Map();
         try {
-            document.querySelectorAll('.episode-list a[href]').forEach(a => {
-                const info = parseEpisodeInfo(a.getAttribute('href'));
-                if (info) eps.add(info.episode);
-            });
+            for (const sel of EP_GRID_SELECTORS) {
+                const nodes = document.querySelectorAll(sel);
+                if (!nodes.length) continue;
+                const g = new Map();
+                nodes.forEach(a => {
+                    const info = parseEpisodeInfo(a.getAttribute('href'));
+                    if (!info) return;
+                    if (!g.has(info.dramaId)) g.set(info.dramaId, new Set());
+                    g.get(info.dramaId).add(info.episode);
+                });
+                if (g.size) return g;   // 这一级已拿到有效链接，不再往下试
+            }
         } catch (e) {}
-        return eps;
+        return empty;
+    }
+
+    // 选集容器里链接最多的剧 ID —— 详情页 URL 不带剧 ID 时，这是唯一可靠的来源
+    function getDramaIdFromEpisodeLinks() {
+        let best = null, bestN = -1;
+        for (const [id, set] of collectEpisodeGroups()) {
+            if (set.size > bestN) { best = id; bestN = set.size; }
+        }
+        return best;
     }
 
     function isSpaReady() {
         try {
-            return !!(document.querySelector('.episode-list a[href]') ||
-                      document.querySelector('main h1') ||
-                      document.querySelector('.dplayer'));
+            return !!(document.querySelector('nav[aria-label="全部剧集"] a[href]') ||
+                      document.querySelector('.episode-list a[href]') ||
+                      document.querySelector('.dplayer') ||
+                      document.querySelector('h1'));
         } catch (e) { return false; }
     }
 
@@ -749,9 +948,18 @@
 
     function getTotalEpisodesFromUI() {
         try {
+            // 播放页：「选集 全 N 集」抽屉按钮
             const btns = document.querySelectorAll('button');
             for (const b of btns) {
                 const m = (b.textContent || '').match(/全\s*(\d+)\s*集/);
+                if (m) return parseInt(m[1], 10);
+            }
+            // 详情页没有这个按钮，集数写在标题旁的短标签里（「已更新至9集」）。
+            // 只认 main 内、文本很短的节点，避免命中简介 / 剧评正文里的数字
+            for (const el of document.querySelectorAll('main span, main p, main h2, main h3')) {
+                const t = (el.textContent || '').trim();
+                if (!t || t.length > 24) continue;
+                const m = t.match(/(?:已?更新至|全|共)\s*第?\s*(\d+)\s*集/);
                 if (m) return parseInt(m[1], 10);
             }
         } catch (e) {}
@@ -790,14 +998,15 @@
     async function extractAllEpisodeNumbers() {
         const eps = new Set();
         collectEpisodeNumbersFromGrid().forEach(n => eps.add(n));
-        if (eps.size === 0) {
-            const total = getTotalEpisodesFromUI();
-            if (total > 0) {
-                for (let i = 1; i <= total; i++) eps.add(i);
-                CrawlLog.info(`从 UI「全 ${total} 集」推断出 ${total} 集`);
-            }
-        } else {
-            CrawlLog.info(`从 .episode-list 读取到 ${eps.size} 集`);
+        const domCount = eps.size;
+        const total = getTotalEpisodesFromUI();
+        // sr-only 导航偶尔只直出前几集，UI 的「全 N 集」反而更全：取两者较大值补全，
+        // 多出来的集号去下时没有 m3u8 会自然跳过，不会污染结果
+        if (total > 0 && total > domCount) {
+            for (let i = 1; i <= total; i++) eps.add(i);
+            CrawlLog.info(`选集 DOM ${domCount} 集 / UI 共 ${total} 集，按 ${total} 集补全`);
+        } else if (domCount > 0) {
+            CrawlLog.info(`从选集 DOM 读取到 ${domCount} 集`);
         }
         return Array.from(eps).sort((a, b) => a - b);
     }
@@ -820,15 +1029,48 @@
         }
     }
 
-    async function navigateToEpisode(dramaId, ep) {
+    async function navigateToEpisode(dramaId, ep, force) {
         if (state.shouldStop) return false;
         const beforeUrl = location.pathname;
+        const targetPath = buildEpisodePath(dramaId, ep);
         if (currentEpFromUrl() === ep) {
-            CrawlLog.debug(`第${pad(ep)}集 已在目标 URL，无需导航`);
-            return true;
+            if (!force) {
+                CrawlLog.debug(`第${pad(ep)}集 已在目标 URL，无需导航`);
+                return true;
+            }
+            // force：脚本注入晚于播放器（扩展是在页面起来后才注入 config 脚本），
+            // 这一集的 m3u8 早就请求完了，SPA 不会为同一个 URL 再发一次。
+            // 先点走再点回，逼播放器销毁重建、重新拉流。
+            //
+            // 必须"点击"而不是 pushState：实测点第 2 集→点回第 1 集，两集各自都发出了
+            // XHR（70197a06 / 5236c4d5）；而 pushState + popstate 一个请求都不会发，
+            // 绕了等于没绕 —— 这正是首集拿到别集地址的根源。
+            const away = ep === 1 ? 2 : 1;
+            const awayPath = buildEpisodePath(dramaId, away);
+            CrawlLog.debug(`第${pad(ep)}集 已在此页但需重载，先绕到第 ${away} 集`);
+            state.currentCrawlEp = away;   // 绕行期间抓到的是 away 的流，别记到 ep 头上
+            const awayBtn = findEpisodeButton(away, dramaId);
+            if (awayBtn && isProbablyVisible(awayBtn)) simulateClick(awayBtn);
+            else forceNavigate(awayPath);
+            const awayOk = await waitForUrlPath(awayPath, CONFIG.NAV_TIMEOUT_MS);
+            if (awayOk) await sleep(CONFIG.NAV_SETTLE_MS);
+            if (state.shouldStop) { state.currentCrawlEp = ep; return false; }
+
+            // 点回目标集：播放器重建后才会重新请求本集的流
+            const backBtn = findEpisodeButton(ep, dramaId);
+            if (awayOk && backBtn && isProbablyVisible(backBtn)) {
+                simulateClick(backBtn);
+                if (await waitForUrlPath(targetPath, CONFIG.NAV_TIMEOUT_MS)) {
+                    await sleep(CONFIG.NAV_SETTLE_MS);
+                    state.currentCrawlEp = ep;
+                    CrawlLog.debug(`第${pad(ep)}集 绕行重载成功`);
+                    return true;
+                }
+            }
+            state.currentCrawlEp = ep;
+            CrawlLog.warn(`第${pad(ep)}集 绕行未生效，继续走常规导航`);
         }
 
-        const targetPath = buildEpisodePath(dramaId, ep);
         CrawlLog.debug(`第${pad(ep)}集 导航开始 | 从 ${beforeUrl} → ${targetPath}`);
 
         let btn = findEpisodeButton(ep, dramaId);
@@ -1006,19 +1248,35 @@
 
     // ==================== UI 面板 ====================
     let renderPending = false, pendingResults = null;
+    let panelUserClosed = false;   // 用户点 ✕ 主动关掉的面板，渲染自愈时不要偷偷弹回来
     function scheduleRender(results) {
         pendingResults = results;
         if (renderPending) return;
         renderPending = true;
-        requestAnimationFrame(() => {
+        // ★ 原来只用 requestAnimationFrame 这一个通道，问题有两个：
+        //   1) 标签页不可见 / 窗口最小化时 rAF 会被浏览器暂停，回调永不到达；
+        //   2) renderPending 一旦置 true 就没人复位，后续每一集的 scheduleRender 全被挡掉，
+        //      表现就是「第一次爬取列表一直空着，直到重开一轮才一次性刷出来」。
+        // 改成 setTimeout 主通道（不受可见性影响），rAF 仅作对齐刷新的加速通道，
+        // 两者都带 renderPending 守卫，先到先渲染、后到直接作废。
+        const flush = () => {
+            if (!renderPending) return;
             renderPending = false;
-            if (pendingResults) renderResults(pendingResults);
-        });
+            const r = pendingResults;
+            pendingResults = null;
+            if (!r) return;
+            try { renderResults(r); }
+            catch (e) { try { console.error('[renderResults]', e); } catch (_) {} }
+        };
+        try { setTimeout(flush, 0); } catch (e) { flush(); }
+        try {
+            if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => { if (renderPending) flush(); });
+        } catch (e) {}
     }
 
     function ensurePanel() {
         let panel = document.getElementById('duanju-panel');
-        if (panel) return panel;
+        if (panel) { panelUserClosed = false; return panel; }
         panel = document.createElement('div');
         panel.id = 'duanju-panel';
         panel.style.cssText = `position:fixed;top:12px;right:12px;z-index:2147483646;width:780px;max-width:94vw;max-height:90vh;overflow:auto;background:#18181b;color:#e4e4e7;font:12px/1.55 ui-monospace,Menlo,monospace;padding:14px;border-radius:10px;box-shadow:0 12px 48px rgba(0,0,0,0.75);border:1px solid #3f3f46;`;
@@ -1091,7 +1349,7 @@
         } catch (e) {}
         hideProgress();
 
-        panel.querySelector('#duanju-close').onclick = () => panel.remove();
+        panel.querySelector('#duanju-close').onclick = () => { panelUserClosed = true; panel.remove(); };
         panel.querySelector('#duanju-start').onclick = () => startCrawl();
         panel.querySelector('#duanju-stop').onclick = () => {
             state.shouldStop = true;
@@ -1310,13 +1568,27 @@
 
     // ==================== 渲染 ====================
     function renderResults(results) {
-        const list = document.getElementById('duanju-list');
+        let list = document.getElementById('duanju-list');
+        if (!list) {
+            // 面板被页面重渲染冲掉、或用户点过 ✕：原来这里直接 return，
+            // 整轮爬取就一条都不显示，非得再点一次「开始」（开头会 ensurePanel）才冒出来。
+            if (!panelUserClosed) { try { ensurePanel(); } catch (e) {} }
+            list = document.getElementById('duanju-list');
+            if (!list) return;
+        }
         const summary = document.getElementById('duanju-summary');
-        if (!list) return;
-        const allEntries = generateM3u8Entries(results);
+        // 先把 URL 列表要用的东西算好；这一步失败也绝不能连累下面的列表渲染
         const nameMap = new Map();
-        allEntries.forEach(e => nameMap.set(e.url, e));
-        const m3u8Filename = results.length ? buildTxtFilename(results, CONFIG.M3U8_OUTPUT_SUFFIX) : '—';
+        let m3u8Filename = '—';
+        let entryCount = 0;
+        try {
+            const entries = generateM3u8Entries(results);
+            entryCount = entries.length;
+            entries.forEach(e => nameMap.set(e.url, e));
+            m3u8Filename = results.length ? buildTxtFilename(results, CONFIG.M3U8_OUTPUT_SUFFIX) : '—';
+        } catch (e) {
+            try { console.error('[renderResults] 条目生成失败:', e); } catch (_) {}
+        }
 
         let html = '';
         results.forEach((r, i) => {
@@ -1341,22 +1613,53 @@
         });
         list.innerHTML = html;
 
-        const m3u8Count = results.reduce((s, r) => s + (r.videos || []).filter(isM3u8Url).length, 0);
-        const doneEps = results.filter(r => (r.videos || []).filter(isM3u8Url).length > 0).length;
-        const m3u8Entries = generateM3u8Entries(results);
-        summary.innerHTML = `
+        try {
+            const m3u8Count = results.filter(r => (r.videos || []).some(isM3u8Url))
+                .reduce((s, r) => s + (r.videos || []).filter(isM3u8Url).length, 0);
+            const doneEps = results.filter(r => (r.videos || []).some(isM3u8Url)).length;
+            if (summary) summary.innerHTML = `
             <span style="color:#4ade80;">✓ ${doneEps}/${results.length}</span> 集抓到 ·
             <span style="color:#22d3ee;">${m3u8Count}</span> 条<br>
             <span style="color:#e4e4e7;">📄 文件名: </span><span style="color:#22d3ee;">${escapeHtml(m3u8Filename)}</span>
-            <span style="color:#71717a;">(${m3u8Entries.length} 行 · ${escapeHtml(CONFIG.M3U8_TXT_FORMAT)})</span>
+            <span style="color:#71717a;">(${entryCount} 行 · ${escapeHtml(CONFIG.M3U8_TXT_FORMAT)})</span>
         `;
+        } catch (e) {
+            try { console.error('[renderResults] 汇总失败:', e); } catch (_) {}
+        }
         persistResults(results, false);
-        updateLogStatsLabel();
+        try { updateLogStatsLabel(); } catch (e) {}
     }
 
+    // 开跑前先铺一层骨架：让用户一眼看到「共 N 集」的列表已就位，
+    // 而不是清空后对着半截空面板等第一集跑完。
+    function renderSkeleton(eps, dramaTitle) {
+        let list = document.getElementById('duanju-list');
+        if (!list) {
+            if (!panelUserClosed) { try { ensurePanel(); } catch (e) {} }
+            list = document.getElementById('duanju-list');
+            if (!list) return;
+        }
+        let html = '';
+        for (const ep of eps) {
+            html += `<div style="margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid #27272a;">
+                <div style="color:#fbbf24;font-weight:bold;">⏳ 第${escapeHtml(String(ep))}集</div>
+                <div style="color:#71717a;margin-left:6px;font-size:11px;">等待抓取…</div>
+            </div>`;
+        }
+        list.innerHTML = html;
+        const summary = document.getElementById('duanju-summary');
+        if (summary) summary.innerHTML = `<span style="color:#a1a1aa;">${escapeHtml(dramaTitle || '')} · 共 ${eps.length} 集 · 正在逐集抓取</span>`;
+    }
+
+    let _lastCaughtSig = -1;
     function updateProgress(done, total, resultsMap, tStart) {
         setProgress(done, total);
-        const shouldRender = (done % CONFIG.RENDER_EVERY_N === 0) || (done > total - 3);
+        // 只要「已抓到的集数」比上次多了就立刻渲染一次：新链接必须马上可见，
+        // 不能等 done%3 的那个节流点（前两集常常就是这么被憋掉的）
+        const caught = TRACKER.byEp.size;
+        const grew = caught !== _lastCaughtSig;
+        if (grew) _lastCaughtSig = caught;
+        const shouldRender = grew || (done % CONFIG.RENDER_EVERY_N === 0) || (done > total - 3);
         let m3u8n = 0;
         if (shouldRender) {
             const currentResults = Array.from(resultsMap.values()).map(r => {
@@ -1391,12 +1694,29 @@
 
     async function startCrawlImpl() {
         if (isRunning) return;
+        // ★ 立刻占位。extractAllEpisodeNumbers 里有 await，原来 isRunning 是在它之后才置 true，
+        // 这中间再点一次「开始」会并发出第二个循环：两个循环各清一次列表、各写各的结果，
+        // 表现就是第一次点下去像是白跑一趟，第二次点才把缓存里的东西一次性刷出来。
+        isRunning = true;
         ensurePanel();
+        panelUserClosed = false;
+        setStartButtonState(true);
+        // 上一轮收尾时的「暂停收集」可能还挂着 2.5 秒的延时复位，这里直接清掉
+        TRACKER.paused = false;
 
-        const dramaId = getCurrentDramaId();
+        let dramaId = getCurrentDramaId();
         if (!dramaId) {
             CrawlLog.error('当前页面不是剧集页，无法开始');
-            setStatus('❌ 当前页面不是剧集页'); return;
+            setStatus('❌ 当前页面不是剧集页');
+            isRunning = false; setStartButtonState(false);
+            return;
+        }
+        // 详情页 URL 里可能还挂着「上一部剧」的 ID（实测出现过 URL=4423 / 选集=3935），
+        // 选集容器里的才是本页真正要爬的那部，不一致时以选集为准
+        const gridId = getDramaIdFromEpisodeLinks();
+        if (gridId && gridId !== dramaId) {
+            CrawlLog.warn(`页面剧 ID=${dramaId} 与选集剧 ID=${gridId} 不一致，按选集为准`);
+            dramaId = gridId;
         }
 
         CrawlLog.info('══════════════════════════════════════');
@@ -1409,15 +1729,15 @@
         const eps = await extractAllEpisodeNumbers();
         if (!eps.length) {
             CrawlLog.error('未找到剧集列表');
-            setStatus('❌ 未找到剧集列表'); return;
+            setStatus('❌ 未找到剧集列表');
+            isRunning = false; setStartButtonState(false);
+            return;
         }
 
         const dramaTitle = extractDramaTitle() || ('短剧' + dramaId);
         const originalEp = getCurrentEpisode();
 
-        isRunning = true;
         state.shouldStop = false;
-        setStartButtonState(true);
         CrawlLog.info(`📖 剧名=${dramaTitle} | ID=${dramaId} | 总集数=${eps.length} | 起始集=${originalEp}`);
 
         if (TRACKER.dramaId !== dramaId) {
@@ -1426,6 +1746,26 @@
             TRACKER.dramaId = dramaId;
         } else {
             CrawlLog.debug(`保留已有 m3u8 数据（同剧集 ${dramaId}，共 ${TRACKER.byEp.size} 集已缓存）`);
+        }
+
+        // 详情页没有播放器，也就不会有任何 m3u8 请求；先落到第一集的播放地址，
+        // 否则整个循环会在第一集上白白等超时。落位本身会新建播放器，故第一集不必再 force 绕行
+        let landedFromDetail = false;
+        if (!isPlayPage()) {
+            const firstPath = buildEpisodePath(dramaId, eps[0]);
+            CrawlLog.info(`当前不是播放页，先切到第 ${eps[0]} 集播放地址`);
+            forceNavigate(firstPath);
+            if (await waitForUrlPath(firstPath, CONFIG.NAV_VERIFY_TIMEOUT_MS)) {
+                await sleep(CONFIG.NAV_SETTLE_MS);
+                // 光 URL 变过来不算数，得看播放器有没有真的挂上：挂上了说明路由确实重建了播放器，
+                // 第一集不必再绕行；没挂上就交回 force 分支去逼一次
+                const dl = Date.now() + 1500;
+                while (Date.now() < dl && !document.querySelector('.dplayer')) await sleep(80);
+                landedFromDetail = !!document.querySelector('.dplayer');
+                if (!landedFromDetail) CrawlLog.warn('已切到播放页但播放器未挂载，第 1 集将绕行重建');
+            } else {
+                CrawlLog.warn('切到播放页失败，将按常规导航继续');
+            }
         }
 
         const list = document.getElementById('duanju-list');
@@ -1450,6 +1790,13 @@
             });
         });
 
+        // ★ 先铺骨架再开跑 + 接上「抓到即渲染」：
+        // 原来清空列表后什么都不画，第一屏是空白；抓到第一条也不刷新（节流点在第 3 集），
+        // 用户盯着十几秒空面板，自然以为「第一次点没反应」。
+        _liveResultsMap = resultsMap;
+        _lastCaughtSig = -1;
+        renderSkeleton(eps, dramaTitle);
+
         let navFailCount = 0;
         let epTimeoutCount = 0;
         let epOkCount = 0;
@@ -1471,8 +1818,12 @@
                 continue;
             }
 
+            // 当前 URL 已经是本集时，播放器不会为同一个地址重新请求 m3u8，
+            // 必须让它绕一圈重建播放器（典型场景：用户就停在第 1 集上点开始爬）。
+            // 例外：刚从详情页落位过来的第一集，播放器本来就是新建的，不必再绕
+            const needForce = currentEpFromUrl() === ep && !(landedFromDetail && ep === eps[0]);
             state.currentCrawlEp = ep;
-            const navigated = await navigateToEpisode(dramaId, ep);
+            const navigated = await navigateToEpisode(dramaId, ep, needForce);
 
             if (!navigated) {
                 navFailCount++;
@@ -1511,9 +1862,16 @@
         GM_setValue('2048ai_last_result', JSON.stringify(finalResults));
 
         if (CONFIG.RESTORE_ORIGINAL_EP && !state.shouldStop && originalEp) {
-            state.currentCrawlEp = 0;
-            CrawlLog.info(`↩ 返回原集第 ${originalEp} 集`);
-            await navigateToEpisode(dramaId, originalEp);
+            // 回原集只为把播放器还给用户，期间抓到的流不属于任何目标集：
+            // 不暂停的话，智能电视式的「切集残留」会把上一集的地址记到原集头上
+            TRACKER.paused = true;
+            try {
+                state.currentCrawlEp = 0;
+                CrawlLog.info(`↩ 返回原集第 ${originalEp} 集`);
+                await navigateToEpisode(dramaId, originalEp);
+            } finally {
+                setTimeout(() => { TRACKER.paused = false; }, 2500);
+            }
         }
         state.currentCrawlEp = 0;
 
@@ -1537,6 +1895,8 @@
         }
         setStatus(statusMsg);
 
+        _liveResultsMap = null;
+        _lastCaughtSig = -1;
         isRunning = false;
         setStartButtonState(false);
         state.shouldStop = false;
@@ -1575,7 +1935,7 @@
         CrawlLog.load();
         ensurePanel();
         startPopupAdWatcher();
-        CrawlLog.info(`野果短剧爬取器 v18.5 已加载 · 自动关闭“${CONFIG.DOWNLOAD_POPUP_TEXT}”：${CONFIG.AUTO_CLOSE_DOWNLOAD_POPUP ? '开启' : '关闭'}`);
+        CrawlLog.info(`野果短剧爬取器 v${SCRIPT_VERSION} 已加载 · 自动关闭“${CONFIG.DOWNLOAD_POPUP_TEXT}”：${CONFIG.AUTO_CLOSE_DOWNLOAD_POPUP ? '开启' : '关闭'}`);
         setStatus('就绪，等待开始');
     }
 

@@ -19,6 +19,9 @@ importScripts('sniff.js');
 const DEFAULT_PORT = 18923;
 const PORT_SPAN = 10;
 const MAX_PER_TAB = 40;
+// 脚本/批量行的配额不能跟嗅探行共用 40：一部剧 56 集就得留 56 条。
+// 一集一条，600 条已经能装下任何一部短剧，同时也不至于把 session 存储撑爆。
+const MAX_SCRIPT_PER_TAB = 600;
 const MAX_TABS = 20;
 const MAX_EP_PER_RUN = 3000;   // 集号上限：防着把时间戳之类的数字当成集号
 const MEDIA_TYPES = ['main_frame', 'sub_frame', 'xmlhttprequest', 'media', 'other'];
@@ -154,9 +157,26 @@ function sessionArea() {
   return chrome.storage.session || chrome.storage.local;
 }
 
+/** 本页最近一次脚本收尾摘要：SW 回收后弹窗靠它还原完成态。 */
+const LAST_RUN_KEY = 'lastScriptRun';
+
 async function restore() {
   try {
-    const got = await sessionArea().get('book');
+    const got = await sessionArea().get(['book', 'panelOwner', 'panelTainted']);
+    // 面板归属（哪个文档、哪一代路由）跟着一起恢复：MV3 的 service worker 随时会被回收，
+    // 存在内存里的话「换剧后不点开始」这条判定就只剩运气。
+    const ow = got && got.panelOwner;
+    if (ow && typeof ow === 'object') {
+      for (const [k, v] of Object.entries(ow)) {
+        const id = Number(k);
+        if (Number.isFinite(id) && v && typeof v.doc === 'string' && Number.isFinite(Number(v.gen))) {
+          panelOwner.set(id, { doc: v.doc, gen: Number(v.gen), href: String(v.href || '') });
+        }
+      }
+    }
+    const tp = got && got.panelTainted;
+    if (Array.isArray(tp)) for (const k of tp) { if (Number.isFinite(Number(k))) panelTainted.add(Number(k)); }
+
     const raw = got && got.book;
     if (!raw || typeof raw !== 'object') return;
     for (const [k, v] of Object.entries(raw)) {
@@ -182,7 +202,11 @@ function scheduleFlush() {
     flushTimer = null;
     const out = {};
     for (const [tabId, v] of book) out[tabId] = v;
-    try { await sessionArea().set({ book: out }); } catch (_) { }
+    const owner = {};
+    for (const [tabId, v] of panelOwner) owner[tabId] = v;
+    try {
+      await sessionArea().set({ book: out, panelOwner: owner, panelTainted: [...panelTainted] });
+    } catch (_) { }
   }, 800);
 }
 
@@ -345,7 +369,8 @@ function upsert(tabId, rec) {
       });
     }
   }
-  if (entry.items.length > MAX_PER_TAB) entry.items.length = MAX_PER_TAB;
+  // 裁剪按来源分开算：脚本行给 600 条配额，嗅探行仍是 40 条（详见 sniff.js trimTabItems）
+  entry.items = trimTabItems(entry.items, MAX_PER_TAB, MAX_SCRIPT_PER_TAB);
   // 标签页太多时丢最旧的，避免 session 存储无限涨
   if (book.size > MAX_TABS) {
     const oldest = [...book.entries()].sort((a, b) => (b[1].items[0]?.ts || 0) - (a[1].items[0]?.ts || 0));
@@ -759,6 +784,9 @@ chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
   if (info.status === 'loading') {
     // 新文档 = 上一页注入的隐藏样式跟着没了，回到默认「藏起来」
     panelShown.delete(tabId);
+    // 注意：SPA 的 pushState 也会带着 status=loading 走到这里（问了页面才知道，
+    // 文档其实没换）。所以「面板归属」不能在这里清 —— 清了就等于放行上一页的残留行。
+    // 真实换文档由页面代理的 doc 与记账对不上来识别，见 panelRowsStale。
     // 上一页的脚本运行状态也一并作废：面板都没了，数字留着只会骗人
     resetDrive(tabId);
     resetTab(tabId, info.url || tab.url || '');
@@ -771,10 +799,16 @@ chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
     // 换站了：手动指定的脚本只属于原来那个站，跟着作废
     const f = scriptPick.get(tabId);
     if (f && f.host && hostOfUrl(info.url) !== f.host) scriptPick.delete(tabId);
-    // SPA 换集不会重新加载文档，但「当前页」确实变了：更新地址并让弹窗重扫；
-    // 已经嗅到的条目保留（用户可能正想攒着一起推）。
-    if (entry.pageUrl && !sameDocUrl(entry.pageUrl, info.url)) bumpRev(tabId);
-    entry.pageUrl = info.url;
+    // SPA 换站/换剧不会重新加载文档（status 还是 complete，上面那一段不跑），
+    // 但「当前页」确实变了：旧列表得按同一套规则清理，否则换到另一部剧之后，
+    // 列表里留的还是上一部的集。正在跑脚本时不清理 —— 脚本可能自己就在换集。
+    if (entry.pageUrl && !sameDocUrl(entry.pageUrl, info.url)) {
+      if (drive && drive.running && drive.tabId === tabId) bumpRev(tabId);
+      else pruneForNavigation(tabId, info.url);   // 内部会 bumpRev
+    }
+    // prune 可能整条记录删掉了，后面的写入要落到「当下还在的那一条」上
+    const cur = book.get(tabId);
+    if (cur) cur.pageUrl = info.url;
   }
   scheduleFlush();
 });
@@ -784,6 +818,8 @@ chrome.tabs.onRemoved.addListener(tabId => {
   scriptPick.delete(tabId);
   panelShown.delete(tabId);
   pushedEpByTab.delete(tabId);
+  panelOwner.delete(tabId);
+  panelTainted.delete(tabId);
   preArm.delete(tabId);
   if (drive && drive.tabId === tabId) { drive = null; driveStopTimer(); }
   if (book.delete(tabId)) scheduleFlush();
@@ -962,6 +998,56 @@ function urlOfLine(line) {
   return (j >= 0 ? rest.slice(0, j) : rest).trim();
 }
 
+/**
+ * 记住最近一次「推送成功」，供弹窗显示持久状态。
+ * 用户手动点「推送到程序」（pushTab）走这里；旧的 pushOutbox 自动推送通道已停用，
+ * 不再产生「脚本自动推送」记录。只记成功的一次，失败仍由原有红字提示和 wake bar 负责。
+ */
+async function rememberPush(mode, res, extra) {
+  try {
+    const e = extra || {};
+    await chrome.storage.local.set({
+      lastPush: {
+        mode: String(mode || '').slice(0, 20),
+        added: Number(res && res.added) || 0,
+        skipped: Array.isArray(res && res.skipped) ? res.skipped.length : 0,
+        merged: Number(e.merged) || 0,
+        port: Number(res && res.port) || 0,
+        title: String(e.title || '').slice(0, 80),
+        tabId: Number(e.tabId) || 0,
+        at: Date.now(),
+      },
+    });
+  } catch (_) {}
+}
+
+/**
+ * 「清空本页记录」。
+ *
+ * 只清条目，不删整条记录：title / pageUrl 和「自动获取」的开着状态要留着，
+ * 否则清一次记录，正在抓的那一页就悄悄停了。
+ *
+ * 面板是脚本自己画的，插件不替它擦。但「清空」的意思是这一页从头再来 ——
+ * 所以给这个标签页记一个「面板里的旧行不许再收」的标记：不带这个标记的话，
+ * 下一次「运行脚本抓取」会走「面板里已有结果就先收下」的老路，把刚清掉的原样捞回来，
+ * 用户看到的就是「清空了，跑一遍又全回来了」。
+ */
+function clearTab(tabId) {
+  const e = book.get(tabId);
+  if (e) { e.items = []; e.hidden = []; } else book.delete(tabId);
+  // 用户主动清空＝重来一遍：集号记账跟着清，否则重抓会被当成「推过了」
+  pushedEpByTab.delete(tabId);
+  // 归属记账留着：下一次运行还要靠它判断「面板里这批行是不是换页之前收的」
+  panelTainted.add(tabId);
+  // 暂存区也清：不然下一次点「自动获取」会把刚清掉的那批又补回来
+  preArm.delete(tabId);
+  // 上一批的收尾摘要也一起作废，否则「已清空」旁边还挂着「爬完 17 集」；
+  // 正在跑的那批不动（用户清的是已收到的，不是让脚本停）。
+  if (drive && drive.tabId === tabId && !drive.running) { drive = null; driveStopTimer(); }
+  try { sessionArea().remove(LAST_RUN_KEY); } catch (_) { }
+  scheduleFlush();
+}
+
 async function pushTab(tabId, urls, opts) {
   const entry = book.get(tabId);
   if (!entry || entry.items.length === 0) return { ok: false, error: '这个标签页还没嗅探到 m3u8' };
@@ -1009,6 +1095,7 @@ async function pushTab(tabId, urls, opts) {
       if (ep > 0) eps.add(ep);
     }
     pushedEpByTab.set(tabId, eps);
+    await rememberPush('手动推送', res, { title: entry.title || '', merged, tabId });
   }
   return res;
 }
@@ -1131,7 +1218,7 @@ async function ensureAgent(tabId) {
 /** 两个地址是不是同一个文档（忽略 query / hash，token 会变） */
 
 /**
- * 页面内 Hook / 中继报上来的命中：并进列表等用户处置（或按设置自动推）。
+ * 页面内 Hook / 中继报上来的命中：只并进列表，等用户核对后手动推送。
  */
 async function handlePageHit(msg, sender) {
   const url = String(msg.url || '');
@@ -1192,6 +1279,65 @@ let driveTimer = null;
  * 只活到「这个文档卸载」为止：刷新页面（重来一次）就清空，用户可以重新推。
  */
 const pushedEpByTab = new Map();
+
+/**
+ * tabId -> { doc, gen }：面板里那批行是在哪个路由下收的。
+ *
+ * 面板是脚本画的，插件不替它擦。SPA 站换剧不重新加载文档，面板和上一部剧的行都还在，
+ * 这时「运行脚本抓取」如果沿用「面板里已有结果就先收下」的旧逻辑，就会把上一部剧的地址
+ * 当成本页结果收进列表（清空记录也没用，清的是插件列表，不是面板）。
+ * 记下收行时的路由代次，下次再跑时对不上就把那批行判为上一页的残留。
+ */
+const panelOwner = new Map();
+
+/** tabId：用户刚点过「清空本页记录」—— 面板里的旧行一律不再收，否则清空等于没清。 */
+const panelTainted = new Set();
+
+/**
+ * 面板里现有的行，能不能当成「当前这一页的结果」。
+ *
+ * 返回 false（可以收）/ 'route'（上一页的残留，且确定是另一部剧 / 另一页）/ 'tainted'（刚清空过）。
+ * 两种「不可收」要分开：'route' 的行连流指纹一起拉黑（脚本重画后同样的地址也不收），
+ * 'tainted' 只是用户想重来一遍 —— 照样点「开始」，脚本重新爬出来的结果即便地址一样也该收。
+ *
+ * 先看证据再看记账，避免把「同一部剧换了一集、脚本刚自动渲染出这一集」误判成残留：
+ *   · 同一个文档里换过页（路由代次变了）→ 残留；
+ *   · 行自己写了参考页（refFrom==='row'）且拼出的剧集前缀是别的剧 → 残留；
+ *   · 都不成立 → 收（沿用「面板里已有结果就先收下」）。
+ */
+function panelRowsStale(tabId, route, rows, href, template) {
+  if (!rows || !rows.length) return false;   // 面板是空的：没有可误收的东西
+  const owner = panelOwner.get(tabId);
+  // 同一个文档里换过页（SPA 换剧/换集）→ 面板里那批行是上一页留下的。
+  // 记账属于另一个文档（真刷新 / 真跳转）则不算：那是一块新面板，里面就是这一页的结果。
+  if (owner && route && owner.doc === route.doc && owner.gen !== route.gen) return 'route';
+  // 刚点过「清空本页记录」：这批行就是要清掉的那批，不能再原样收回来。
+  // 但脚本重新爬出来的结果（地址可能一模一样）要收，所以这时只点「开始」、不拉黑指纹。
+  if (panelTainted.has(tabId)) return 'tainted';
+  // 行里的参考页明确指向别的剧（同一集页模板下前缀不同）：管它路由怎么记，都不是这一页的
+  if (rowsMatchSeries(rows, href, template) === false) return 'route';
+  return false;
+}
+
+/**
+ * 行里的参考页是不是都在「当前这一页」这部剧里。
+ *
+ * 返回 true / false / null（判断不了）：当前页不是集页（读不出剧集前缀）、或行自己没写
+ * 参考页（兜底到本文档的 referer 不算证据）时返回 null，交给路由记账去判。
+ */
+function rowsMatchSeries(rows, href, template) {
+  const curKey = seriesKeyOf(href, template);
+  if (!curKey.includes('{ep}')) return null;
+  let refs = 0;
+  for (const r of rows) {
+    if (!r || r.refFrom !== 'row') continue;
+    const k = seriesKeyOf(r.referer, template);
+    if (!k.includes('{ep}')) continue;
+    refs++;
+    if (k === curKey) return true;
+  }
+  return refs ? false : null;
+}
 
 function epMarkOf(name, url) {
   const byName = epOfName(name);
@@ -1274,13 +1420,36 @@ async function driveStart(tabId, click) {
   const got = await askFrame(tabId, 0, { cmd: 'agentRows' });
   if (got && got.ok) rows = got;
 
-  // 面板里已经有结果就先把已有的收下（用户可能刚手动点过），没有才替它点「开始」
-  if (click && (!rows.rows || rows.rows.length === 0)) {
+  const entry = book.get(tabId);
+  const rowList = rows.rows || [];
+  const route = (got && got.route) || (probe && probe.route) || null;
+  const pageHref = (got && got.href) || (probe && probe.href) || '';
+  // 面板里这批行是不是上一页留下的（换剧、换集、刚清空都算）：是的话一条都不能收
+  const stale = click
+    ? panelRowsStale(tabId, route, rowList, pageHref, entry && entry.template)
+    : false;
+  // 换成另一部剧才拉黑这些指纹；「刚清空」只是重来一遍，脚本重新爬出来的地址照样要收
+  const discard = stale === 'route' ? new Set(rowList.map(x => signature(x.url))) : null;
+
+  // 面板里已经有结果就先把已有的收下（用户可能刚手动点过），没有才替它点「开始」。
+  // 结果是上一页留下的则必须点：脚本的「开始」会重画结果列表，不点它，面板里永远是旧剧。
+  let clickedStart = false;
+  if (click && (stale || rowList.length === 0)) {
     const s = await askFrame(tabId, 0, { cmd: 'agentStart' });
     if (!s || !s.ok) return { ok: false, error: (s && s.error) || '没能点动脚本的开始按钮' };
+    // 点不动（按钮还灰着）＝ 上一轮还在跑，面板不会重画，这时候收行只会收到上一页的东西
+    if (stale && s.clicked === false) {
+      return {
+        ok: false,
+        error: '面板里还是上一个页面的结果，脚本这会儿点不动「开始」（上一轮还在跑）：等它结束或点「停止」后重试',
+      };
+    }
+    // 点过了：脚本把列表重画了一遍，面板归属改记为当前路由
+    clickedStart = true;
+    panelTainted.delete(tabId);
   }
+  if (route) panelOwner.set(tabId, route);
 
-  const entry = book.get(tabId);
   // 换一个标签页再跑：上一个标签页的 drive 直接丢掉（注入的脚本还在那个页面上跑，
   // 但收行节奏只有一套，留着旧对象只会让两边数字串味）
   driveStopTimer();
@@ -1288,33 +1457,29 @@ async function driveStart(tabId, click) {
     tabId,
     running: true,
     startedAt: Date.now(),
-    imported: 0, pushed: 0, failed: 0,
-    // 按「流指纹」记已经推过的行，不按行号：脚本是整块重绘面板的（innerHTML），
+    // 按「流指纹」记已经收过的行，不按行号：脚本是整块重绘面板的（innerHTML），
     // 行序一变，按下标切片就会漏行、重推，甚至把上一集的地址当成新的推过去。
     sent: new Set(),
+    // 上一页残留的行：判为残留那一刻面板里已有的流指纹。这些行即使是脚本重画后
+    // 又出现在面板里，也不收 —— 用户要的是「当前这部剧」的地址。
+    discard,
     // 再按「集号」记一层：同一个文档里第 1 集可能早上已经被推过一次（插件自己嗅到的
     // 那条，或上一次运行脚本的结果），这一次整批再把它带上就是重复任务。
     sentEp: new Set(pushedEpByTab.get(tabId) || []),
-    dupEp: 0,
-    // 还没送进程序的行。程序没开 / 刚好在重启时不能把整批丢掉 —— 留在 outbox 里下一拍重试
-    outbox: [],
-    pushFails: 0,
-    retryAt: 0,
-    triedWake: false,
     rows: 0,
     title: cleanTitle(probe.title || entry?.title || '', probe.href || ''),
-    scriptFile: pickedFileOf(tabId) || (entry && entry.scriptFile) || '',
-    total: (rows.panel && rows.panel.total) || 0,
-    done: (rows.panel && rows.panel.done) || 0,
+    // 点过「开始」＝ 上面读到的 total / done 属于上一批结果（脚本马上会把面板重画成空），
+    // 不能拿它当本轮的进度，否则一开跑就被判成「已经跑完」
+    total: clickedStart ? 0 : ((rows.panel && rows.panel.total) || 0),
+    done: clickedStart ? 0 : ((rows.panel && rows.panel.done) || 0),
     lastGrow: Date.now(),
-    lastTick: 0,
     error: '',
     summary: '',
   };
-  // 第一轮就把已有结果推走
+  // 第一轮就把已有结果收进列表
   await driveTick();
   driveKick();          // 之后由后台自己按节奏收行，弹窗关掉也不影响
-  return { ok: true, imported: drive.imported, total: drive.total };
+  return { ok: true, total: drive.total };
 }
 
 /**
@@ -1356,18 +1521,38 @@ function resetDrive(tabId) {
   return true;
 }
 
+/**
+ * 抓取收尾结果落一份到 session。
+ *
+ * drive 只活在 service worker 内存里，MV3 一回收就没了 —— 弹窗再打开会看到「什么都没跑过」，
+ * 可列表里明明躺着刚抓回来的十几集。存的是「当前页面版本 + 摘要」，换页 / 刷新后 rev 变了，
+ * 弹窗就不会把上一页的战绩糊到新页上。
+ */
+function persistRunResult() {
+  if (!drive) return;
+  const rec = {
+    tabId: drive.tabId,
+    rev: tabRev.get(drive.tabId) || 0,
+    rows: drive.rows || 0,
+    total: drive.total || 0,
+    done: drive.done || 0,
+    error: drive.error || '',
+    summary: drive.summary || '',
+    at: Date.now(),
+  };
+  try { sessionArea().set({ [LAST_RUN_KEY]: rec }); } catch (_) { }
+}
+
 function driveStatus() {
   if (!drive) return { running: false, idle: true };
+  // 只返回弹窗真正会显示的状态：旧的 imported / pushed / elapsed / scriptFile
+  // 是自动推送通道留下的字段，那一路已经封存，留在响应里只会误导维护者。
   return {
     running: drive.running,
     idle: false,
-    imported: drive.imported,
-    pushed: drive.pushed,
     rows: drive.rows,
     total: drive.total,
     done: drive.done,
-    elapsed: Math.round(((drive.finishedAt || Date.now()) - drive.startedAt) / 1000),
-    scriptFile: drive.scriptFile || '',
     panelShown: panelShownOf(drive.tabId),
     error: drive.error,
     summary: drive.summary,
@@ -1379,20 +1564,21 @@ function panelShownOf(tabId) {
 }
 
 /**
- * 轮询脚本面板，把新出现的行推给程序。
+ * 轮询脚本面板，把新出现的行收进弹窗列表（不再自动推给程序，由用户核对后手动推）。
  * 一次调用只做一轮（几百毫秒），由弹窗按节奏驱动 —— 长任务留在 SW 里等，
  * MV3 会在中途把 worker 回收，进度就断了。
  */
 async function driveTick() {
   if (!drive || !drive.running) return driveStatus();
-  drive.lastTick = Date.now();
 
   const r = await askFrame(drive.tabId, 0, { cmd: 'agentRows' });
   if (!r || !r.ok) {
     drive.running = false;
     drive.finishedAt = Date.now();
     drive.error = drive.error || '页面已关闭，或脚本面板不见了';
+    drive.summary = drive.summary || `抓取中断：${drive.error}`;
     driveStopTimer();
+    persistRunResult();
     return driveStatus();
   }
 
@@ -1404,25 +1590,29 @@ async function driveTick() {
     drive.finishedAt = Date.now();
     driveStopTimer();
     drive.summary = drive.rows
-      ? `脚本面板已关闭 · 已收 ${drive.rows} 集 · 已推送 ${drive.imported} 条`
+      ? `脚本面板已关闭 · 已收 ${drive.rows} 集 · 请在弹窗核对后手动推送`
       : '脚本面板已关闭，没收到结果';
+    driveStopTimer();
+    persistRunResult();
     return driveStatus();
   }
   if (panel.total) drive.total = panel.total;
   if (panel.done) drive.done = panel.done;
+  // 上一页残留的行不参与任何统计：它们既不是这一页的进度，也不该被收进列表
+  const live = drive.discard ? rows.filter(x => !drive.discard.has(signature(x.url))) : rows;
   // 只增不减：脚本重绘面板时会先把容器清空再逐行 append，正好被 700ms 这一拍撞上
   // 就会读到「行数变少」，进度条跟着往回缩。行本来只累积，取高水位就对了。
-  drive.rows = Math.max(drive.rows || 0, rows.length);
+  drive.rows = Math.max(drive.rows || 0, live.length);
 
   // 剧名改从脚本行名反推：面板行写的是 `剧名 第01集`，页面标题带的是站名尾巴。
   // 推给程序的「剧名《…》」和补名时用的剧名都用这一份，才和脚本一致。
-  const drama = dramaOfNames(rows.map(x => x.name));
+  const drama = dramaOfNames(live.map(x => x.name));
   if (drama && drama !== drive.title) drive.title = drama;
 
   // 新行按「流指纹」认，不按行号：面板是整块重绘的，行序会变、条数会来回跳，
   // 按行号切片既会漏（补在中间的行永远轮不到）也会重（重绘后同一行被当成新的）。
   const fresh = [];
-  for (const x of rows) {
+  for (const x of live) {
     if (!classify(x.url)) continue;          // 不是播放列表：推过去也是白搭
     const sig = signature(x.url);
     if (drive.sent.has(sig)) continue;
@@ -1431,10 +1621,7 @@ async function driveTick() {
     // 它们地址不同、指纹也不同，光靠 sent 拦不住，只能按集号收口。
     const epx = epMarkOf(x.name, x.url);
     if (epx > 0) {
-      if (drive.sentEp.has(epx)) {
-        drive.dupEp = (drive.dupEp || 0) + 1;
-        continue;
-      }
+      if (drive.sentEp.has(epx)) continue;
       drive.sentEp.add(epx);
     }
     drive.sent.add(sig);
@@ -1462,106 +1649,63 @@ async function driveTick() {
         referer: x.referer || '',
         ua: navigator.userAgent,
         cookie,
-        origin: (() => { try { return new URL(x.url).origin; } catch (_) { return ''; } })(),
+        origin: (() => {
+          // Origin 必须是「发起页」的来源，不能取媒体地址自己的 origin：
+          // 取媒体域名等于伪造一个同源请求，既没有意义，还会让 CDN 的跨域校验把请求判死。
+          try { return new URL(x.referer).origin; } catch (_) { return ''; }
+        })(),
         cdnAuth: '',
         ts: Date.now(),
         ep,
         fromScript: true,
       });
-      drive.outbox.push(toLine({
-        name,
-        url: x.url,
-        referer: x.referer || '',
-        ua: navigator.userAgent,
-        origin: (() => { try { return new URL(x.url).origin; } catch (_) { return ''; } })(),
-        cdnAuth: '',
-      }, cookie));
+      // ★ 不再自动推送：上面 upsert 已经把这一集放进弹窗列表，
+      // 由用户核对完再点「推送到程序」。自动推送队列就此封存，不再入队、不再发送。
     }
   }
 
-  if (!(await pushOutbox())) return driveStatus();
+  // 原先这里每拍调 pushOutbox 把新行推给程序；按要求改为纯采集，推送只由用户手动触发。
 
   const quiet = Date.now() - drive.lastGrow;
-  const complete = drive.total > 0 && drive.done >= drive.total;
+  // 开头 6 秒不判收尾：刚点完「开始」，脚本还没来得及把状态翻成「运行中」。
+  // 「跑完了」也必须过这道坎 —— 摘要里的 ✓ N / 共 N 是点「开始」之前那一拍的读数时，
+  // 一进 driveTick 就会被当成「已经完事」，后面脚本真正画出来的行全落空。
+  const warmup = Date.now() - drive.startedAt < 6000;
+  const complete = !warmup && drive.total > 0 && drive.done >= drive.total;
   // 面板状态能不能信：有停止按钮、或抓取中会把开始按钮置灰的脚本，能立刻判断「跑完了」；
   // 57短剧那种两者都没有的，只能靠静默时间（宁多等几秒，也别在慢站上提前收尾）
   const idlePanel = panel.present && panel.running === false;
   const fastIdle = idlePanel && (panel.hasStop || panel.startDisabled === true);
-  const gaveUp = drive.rows === 0 && Date.now() - drive.startedAt > 20000;
-  // 开头 6 秒不判收尾：刚点完「开始」，脚本还没来得及把状态翻成「运行中」
-  const warmup = Date.now() - drive.startedAt < 6000;
-  const settled = !warmup && drive.rows > 0 && quiet > (fastIdle ? 4000 : 12000);
+  // 有的脚本是「跑完才一次性画结果」（柚子 56 集一次渲染），抓的过程里行数一直是 0。
+  // 单看「20 秒没行」就把轮询停掉，会把还在跑的脚本误杀成 0 条。所以先看面板自己怎么说：
+  //   · 面板显示「还在跑」（停止按钮可见 / 开始按钮置灰）→ 继续等；
+  //   · 面板报出进度且没到总数（✓ N / 共 M）→ 继续等；
+  //   · 两者都没有、20 秒没动静才判死；再给 3 分钟硬上限，防脚本卡死不收尾。
+  const waiting = panel.running === true || (drive.total > 0 && drive.done < drive.total);
+  const silent = Date.now() - drive.startedAt;
+  const gaveUp = drive.rows === 0 && (silent > 180000 || (!waiting && silent > 20000));
+  // 光靠「静默多久」判完事会在慢站上误收尾：脚本还在逐集点、只是两集间隔超过 12 秒，
+  // 这里一停轮询，后面的行就永远进不来了。面板明确说「还在跑」时给到 45 秒硬上限。
+  const quietLimit = fastIdle ? 4000 : (panel.running === true ? 45000 : 12000);
+  const settled = !warmup && drive.rows > 0 && quiet > quietLimit;
 
-  if ((complete || settled || gaveUp) && drive.outbox.length === 0) {
+  if (complete || settled || gaveUp) {
     drive.running = false;
     drive.finishedAt = Date.now();
     driveStopTimer();
     drive.summary = drive.rows
       ? doneText(`脚本爬完 ${drive.rows} 集`)
       : '脚本没有产出结果（可能要手动点一下播放）';
+    persistRunResult();
   }
   return driveStatus();
 }
 
 /**
- * 把 outbox 里的行送进程序。
- *
- * 以前一次失败就结束整批，而脚本还在页面上爬、后面的行直接丢掉 —— 用户看到的就是
- * 「跑了 17 集，程序里只有 4 集」。现在：失败先留着（第一次还顺手唤醒程序），3 秒后重试，
- * 连续 5 次仍失败才收尾，并在摘要里写清有多少条没推出去。
- */
-async function pushOutbox() {
-  if (!drive || !drive.outbox.length) return true;
-  if (Date.now() < (drive.retryAt || 0)) return true;      // 退避中，下一拍再试
-
-  const batch = drive.outbox.slice();
-  const res = await pushLines(batch,
-    { title: drive.title, total: drive.total || drive.rows },
-    { wake: !drive.triedWake });                            // 只有第一次尝试去叫程序
-  drive.triedWake = true;
-
-  if (res.ok) {
-    drive.outbox = drive.outbox.slice(batch.length);       // 期间新进队的行留着
-    drive.pushed += batch.length;
-    drive.imported += res.added || 0;
-    // 真进去了才记「这一集推过」：程序没开时留着 outbox 重试，不该提前把集号划掉
-    const eps = pushedEpByTab.get(drive.tabId) || new Set();
-    for (const line of batch) {
-      const ep = epOfName(String(line).split('#')[0]);
-      if (ep > 0) eps.add(ep);
-    }
-    pushedEpByTab.set(drive.tabId, eps);
-    drive.pushFails = 0;
-    drive.retryAt = 0;
-    return true;
-  }
-
-  drive.pushFails = (drive.pushFails || 0) + 1;
-  drive.error = res.error || '推送失败';
-  if (drive.pushFails < 5) {
-    drive.retryAt = Date.now() + 3000;
-    return true;
-  }
-
-  drive.running = false;
-  drive.finishedAt = Date.now();
-  driveStopTimer();
-  drive.summary = `推送中断：${drive.error}（还有 ${drive.outbox.length} 条没推出去）`;
-  return false;
-}
-
-/**
- * 「已推送 N 条」这句话以前只报推出去的行数，里面混着程序判重跳过的那部分，
- * 看着像推成功了 17 条、程序里却只有 14 条。两个数都报出来，就不会再对不上。
+ * 摘要只说「收了多少、还没推」，不再报自动推送的数字 —— 现在根本没有自动推送。
  */
 function doneText(head) {
-  const pushed = drive.pushed || 0;
-  const added = drive.imported || 0;
-  const dup = Math.max(0, pushed - added);
-  const skip = drive.dupEp || 0;
-  return `${head} · 推给程序 ${pushed} 条` +
-    (dup ? `（程序新增 ${added}，重复 ${dup}）` : '') +
-    (skip ? `（已推过的 ${skip} 集跳过）` : '');
+  return `${head} · 已收 ${drive.rows || 0} 集，请在弹窗核对后手动推送`;
 }
 
 /** 点脚本自己的「停止」，已产出的行照收。 */
@@ -1576,6 +1720,7 @@ async function driveStop() {
   drive.summary = drive.rows
     ? doneText(`已停止 · 脚本出到 ${drive.rows} 集`)
     : '已请求停止';
+  persistRunResult();
   return driveStatus();
 }
 
@@ -1780,6 +1925,8 @@ async function scriptRun(tabId) {
     if (drive.tabId === tabId) return { ok: false, error: '脚本已经在跑了' };
     return { ok: false, error: '另一个标签页的脚本还在跑，先在那边点「停止」' };
   }
+  // 新一轮开始：上一批的收尾摘要别再挂在弹窗上
+  try { sessionArea().remove(LAST_RUN_KEY); } catch (_) { }
 
   const info = await siteInfoOf(tabId);
   if (!info.file) {
@@ -1810,8 +1957,13 @@ async function scriptRun(tabId) {
   // 用户之前手动点过「显示脚本面板」的，就尊重那个选择。
   await setPanelShown(tabId, panelShownOf(tabId));
 
-  const entry = book.get(tabId);
-  if (entry) { entry.scriptFile = info.file; entry.hasPanel = true; scheduleFlush(); }
+  // ★v17.14 必须先建条目再标记：脚本注入后的清单接口要走 gmFetch 跨域代理，
+  // 而代理只放行「这一页确实注入过脚本」（entry.hasPanel）的标签页。
+  // 以前这里直接 book.get，没打开过弹窗的页拿不到条目 → 接口被拒 → 退回逐集等广告。
+  const entry = await ensureEntry(tabId);
+  entry.scriptFile = info.file;
+  entry.hasPanel = true;
+  scheduleFlush();
 
   const r = await driveStart(tabId, true);
   return { ...r, file: info.file, name: info.name, panelShown: panelShownOf(tabId) };
@@ -1909,6 +2061,30 @@ async function readTextCapped(res, max) {
     at += take;
   }
   try { return new TextDecoder('utf-8').decode(all); } catch (_) { return ''; }
+}
+
+/** 弹窗问「脚本跑到哪了」：内存里的 drive 优先，SW 回收过就用落盘的收尾摘要。 */
+async function scriptStatusOf(tabId) {
+  // 后台定时器在跑时这里只读状态；service worker 被回收过（定时器没了）就补一拍，
+  // 免得弹窗一直停在旧数字上
+  if (drive && drive.running && !driveTimer) {
+    await driveTick();
+    driveKick();
+  }
+  if (drive) return { ok: true, ...driveStatus() };
+  // drive 只活在内存里：SW 回收后把收尾摘要从 session 里捞回来，
+  // 弹窗还能看到「爬完 N 集 / 已收 N 条」和下一步的推送入口。rev 变了（换页/刷新）就不认。
+  let rec = null;
+  try { rec = (await sessionArea().get(LAST_RUN_KEY))[LAST_RUN_KEY]; } catch (_) { }
+  if (rec && rec.tabId === tabId && rec.rev === (tabRev.get(tabId) || 0)) {
+    return {
+      ok: true, running: false, idle: false, finished: true,
+      rows: Number(rec.rows) || 0, total: Number(rec.total) || 0, done: Number(rec.done) || 0,
+      summary: String(rec.summary || ''), error: String(rec.error || ''),
+      panelShown: panelShownOf(tabId),
+    };
+  }
+  return { ok: true, running: false, idle: true };
 }
 
 // ---------------------------------------------------------------- 消息
@@ -2017,13 +2193,7 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       } else if (msg.cmd === 'scriptRun') {
         respond(await scriptRun(msg.tabId));
       } else if (msg.cmd === 'scriptStatus') {
-        // 后台定时器在跑时这里只读状态；service worker 被回收过（定时器没了）就补一拍，
-        // 免得弹窗一直停在旧数字上
-        if (drive && drive.running && !driveTimer) {
-          await driveTick();
-          driveKick();
-        }
-        respond({ ok: true, ...driveStatus() });
+        respond(await scriptStatusOf(msg.tabId));
       } else if (msg.cmd === 'panelShow') {
         // 页面上那块脚本面板：默认藏起来，想看时从弹窗放出来
         const ok = await setPanelShown(msg.tabId, !!msg.show);
@@ -2031,15 +2201,7 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       } else if (msg.cmd === 'scriptStop') {
         respond({ ok: true, ...(await driveStop()) });
       } else if (msg.cmd === 'clear') {
-        // 只清条目，不删整条记录：title / pageUrl 和「自动获取」的开着状态要留着，
-        // 否则清一次记录，正在抓的那一页就悄悄停了。
-        const e = book.get(msg.tabId);
-        if (e) { e.items = []; e.hidden = []; } else book.delete(msg.tabId);
-        // 用户主动「清空本页记录」＝ 重来一遍：集号记账跟着清，否则重抓会被当成「推过了」
-        pushedEpByTab.delete(msg.tabId);
-        // 暂存区也清：不然下一次点「自动获取」会把刚清掉的那批又补回来
-        preArm.delete(msg.tabId);
-        scheduleFlush();
+        clearTab(msg.tabId);
         respond({ ok: true });
       } else if (msg.cmd === 'ping') {
         respond(await pingProgram());

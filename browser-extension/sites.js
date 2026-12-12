@@ -541,12 +541,17 @@
 
   /** HTML 字符串上下文：后台静态抓取用（不渲染、不开页面）。 */
   function htmlCtx(html, pageUrl) {
+    // html 是字符串快照，内容不会变；下面几个方法全是「从同一份 HTML 里提取」，
+    // 反复调用只是把同一个正则重扫一遍（text() 还要把整页标签剥一次）。
+    // detect / plan / deepScan 会各取好几遍，所以这里按需算一次就存住。
+    let cScripts = null, cLd = null, cAnchors = null, cText = null;
     return {
       url: pageUrl,
       kind: 'html',
       doc: null,
       script: id => scriptBody(html, id),
       scripts: () => {
+        if (cScripts) return cScripts;
         const out = [];
         let budget = 2 * 1024 * 1024;      // 整页脚本总量给个上限：正则扫 8MB 会明显卡
         const re = /<script[^>]*>([\s\S]*?)<\/script>/gi;
@@ -558,9 +563,9 @@
           out.push(slice);
           budget -= slice.length;
         }
-        return out;
+        return (cScripts = out);
       },
-      ldJson: () => ldJsonBodies(html),
+      ldJson: () => (cLd || (cLd = ldJsonBodies(html))),
       bodyData: attr => {
         // 属性值里的 JSON 一定带双引号，所以不能用 [^"']*：得先记住开引号，再匹配到同一个引号
         const name = String(attr).replace(/^data-/, '').replace(/[^\w-]/g, '');
@@ -568,8 +573,8 @@
         const m = String(html || '').match(re);
         return m ? m[2].replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&') : '';
       },
-      anchors: () => htmlHrefs(html),
-      text: () => stripTags(html).slice(0, 30000),
+      anchors: () => (cAnchors || (cAnchors = htmlHrefs(html))),
+      text: () => (cText !== null ? cText : (cText = stripTags(html).slice(0, 30000))),
       title: () => htmlTitle(html),
       // 剧名要取 h1，不能直接拿 document.title：后者常带「第3集 - 在线观看 - 站点」，
       // 拼进任务名会变成「剧名 第3集 - 在线观看 第03集」
@@ -716,6 +721,16 @@
   }
 
   /** 从 DOM 选集元素里抠集号：优先属性（data-ep-id / data-testid），其次 href。 */
+  /** 当前页属于哪部剧（站点路径模板里的 id）。取不到返回空串。 */
+  function currentDramaId(adapter, pageUrl) {
+    const re = adapter && (adapter.idPath || adapter.epPath);
+    if (!re) return '';
+    try {
+      const m = new URL(String(pageUrl || '')).pathname.match(re);
+      return m && m[1] ? m[1] : '';
+    } catch (_) { return ''; }
+  }
+
   function epFromElement(adapter, ctx, el) {
     if (!adapter || !adapter.dom) return { n: 0, url: '' };
     const d = adapter.dom;
@@ -728,6 +743,22 @@
     const href = ctx.attrOf(el, 'href') || '';
     if (!href) return { n: 0, url: '' };
     const abs = absolute(href, ctx.url);
+
+    // 站点给了路径模板（epPath / idPath）就按它解析，因为它同时给出「剧 id」和「集号」——
+    // 这是唯一能区分「本剧第 N 集」与「推荐位里别的剧」的办法。
+    // 走下面的通用正则会出大错：/video/2639/ 里的 2639 是**另一部剧的 id**，
+    // 通用正则会把它当成「第 2639 集」，于是整部剧被认成 2639 集（实测黄豆站就是这样）。
+    if (adapter.epPath || adapter.idPath) {
+      const re = adapter.epPath || adapter.idPath;
+      let m = null;
+      try { m = new URL(abs || href, ctx.url || undefined).pathname.match(re); }
+      catch (_) { m = (abs || href).match(re); }
+      if (!m) return { n: 0, url: abs };
+      const curId = currentDramaId(adapter, ctx.url);
+      if (curId && m[1] && m[1] !== curId) return { n: 0, url: abs };   // 别的剧，不算本剧的集
+      return { n: m[2] ? (Number(m[2]) || 0) : 1, url: abs };
+    }
+
     const re = d.epHref || /(?:^|[/_=-])(\d{1,4})(?:[/_.-]|$)/;
     const m = (abs || href).match(re);
     return { n: m ? Number(m[1]) || 0 : 0, url: abs };

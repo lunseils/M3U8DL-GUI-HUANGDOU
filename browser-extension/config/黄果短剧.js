@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         黄果短剧爬取器（Pro v20.4 - Fluent 3 字段并发加速版）
+// @name         黄果短剧爬取器（Pro v20.5 - Fluent 3 字段并发加速版）
 // @namespace    http://tampermonkey.net/
-// @version      20.4
+// @version      20.5
 // @description  黄果短剧：Hook XHR/fetch 捕获 m3u8 + iframe 并发加速 + Fluent-M3U8 三字段（含 x-cdn-auth）
 // @author       You
 // @match        https://huangguoai.com/video/*
@@ -614,7 +614,7 @@
         panel.style.cssText = `position:fixed;top:12px;right:12px;z-index:2147483646;width:780px;max-width:94vw;max-height:90vh;overflow:auto;background:#18181b;color:#e4e4e7;font:12px/1.55 ui-monospace,Menlo,monospace;padding:14px;border-radius:10px;box-shadow:0 12px 48px rgba(0,0,0,0.75);border:1px solid #3f3f46;`;
         panel.innerHTML = `
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-                <b style="color:#fff;font-size:13px;">⚡ 黄果短剧 · Fluent-M3U8 三字段 v20.4</b>
+                <b style="color:#fff;font-size:13px;">⚡ 黄果短剧 · Fluent-M3U8 三字段 v20.5</b>
                 <button id="duanju-close" style="padding:3px 10px;cursor:pointer;background:#3f3f46;color:#e4e4e7;border:none;border-radius:4px;">✕</button>
             </div>
             <div style="margin-bottom:10px;display:flex;align-items:center;flex-wrap:wrap;gap:8px;">
@@ -1003,6 +1003,22 @@
         await Promise.allSettled(Array.from(executing));
     }
 
+    // ★ 从同源 iframe 的浏览器资源记录里直接读播放器拉到的 m3u8 完整地址。
+    // 站点把取址藏在加密接口里，真正的 .m3u8 是播放器随后发的资源请求；
+    // 而脚本只注入在顶层文档，动态创建的 iframe 里没有 hook，
+    // 原来只等 iframe 内部 postMessage 的 `huangguo:m3u8`，必然每集都超时。
+    // performance.getEntriesByType('resource') 对跨域资源的 name（完整 URL）可见，
+    // 且顶层可同源读子 iframe 的 performance，不需要 iframe 里再装一遍脚本。
+    function readPerfM3u8(iframe) {
+        try {
+            const w = iframe && iframe.contentWindow;
+            if (!w || !w.performance || typeof w.performance.getEntriesByType !== 'function') return [];
+            return w.performance.getEntriesByType('resource')
+                .map(e => e && e.name)
+                .filter(u => typeof u === 'string' && isM3u8Url(u));
+        } catch (e) { return []; }
+    }
+
     // ==================== 单集 iframe 加载（增强 URL 变体） ====================
     async function loadEpisodeViaIframe(ep, baseUrl) {
         if (state.shouldStop) return;
@@ -1038,7 +1054,10 @@
             iframe.setAttribute('allow', 'autoplay; encrypted-media');
 
             let listener = null;
+            let resolveCapture = null;
+            let perfTimer = null;
             const capturePromise = new Promise(resolve => {
+                resolveCapture = resolve;
                 listener = (e) => {
                     if (e.detail && e.detail.ep === ep) resolve('captured');
                 };
@@ -1046,8 +1065,27 @@
                 if (capturedByEp.has(ep) && capturedByEp.get(ep).length > 0) resolve('captured');
             });
 
+            // 资源记录兜底轮询：不看 iframe 里有没有脚本，只要播放器把 m3u8 拉出来就能拿到
+            const pollPerf = () => {
+                if (state.shouldStop) return;
+                const got = capturedByEp.has(ep) && capturedByEp.get(ep).length > 0;
+                if (!got) {
+                    const urls = readPerfM3u8(iframe);
+                    if (urls.length) {
+                        urls.forEach(u => recordCapture({ url: u, ep, source: 'performance' }));
+                        CrawlLog.debug(`第${pad(ep)}集 从 iframe 资源记录补获 ${urls.length} 条 m3u8`);
+                    }
+                }
+                if (capturedByEp.has(ep) && capturedByEp.get(ep).length > 0) {
+                    if (resolveCapture) resolveCapture('captured');
+                    return;
+                }
+                perfTimer = setTimeout(pollPerf, 250);
+            };
+
             iframe.src = epUrl;
             document.body.appendChild(iframe);
+            perfTimer = setTimeout(pollPerf, 200);
 
             try {
                 const result = await Promise.race([
@@ -1056,16 +1094,20 @@
                 ]);
                 if (result === 'timeout') {
                     await sleep(CONFIG.IFRAME_GRACE_MS);
+                    // 超时后的宽限期内仍可能刚把流拉出来，再扫一次资源记录
+                    pollPerf();
                 }
                 const ok = capturedByEp.has(ep) && capturedByEp.get(ep).length > 0;
                 if (ok) {
                     CrawlLog.ok(`第${pad(ep)}集 ✅ 捕获`);
                     if (listener) window.removeEventListener('huangguo:m3u8', listener);
+                    if (perfTimer) { clearTimeout(perfTimer); perfTimer = null; }
                     try { iframe.remove(); } catch (e) {}
                     return;
                 }
             } finally {
                 if (listener) window.removeEventListener('huangguo:m3u8', listener);
+                if (perfTimer) { clearTimeout(perfTimer); perfTimer = null; }
                 try { iframe.remove(); } catch (e) {}
             }
         }

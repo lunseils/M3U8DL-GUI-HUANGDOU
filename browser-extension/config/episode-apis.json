@@ -1,0 +1,126 @@
+﻿{
+  "//": "接口型站点「逐集取址」适配器：这些站的 m3u8 由播放接口下发（HTML 里一个都挖不到，播放器不发请求就永远没有地址），原项目油猴脚本就是这么逐集问接口的。一键分析照抄同一调法，第 1 集不再依赖「点播放器等它发流」。",
+  "//kind": "edge = 走 /api/edge/request 信封（外层 POST 的 body 里带 method/path/body）；post = 直接 POST 目标路径，一集一问；season = 一次 GET 返回整季清单（episodes[].videoUrl）",
+  "//placeholders": "path/body 里的 {id} {ep} {chapterId} 会被替换；{id} 依次取 idPattern/idFallbackPattern 对 pathname 的捕获组 1 → idJson → idSelector",
+  "//m3u8Paths": "响应 JSON 里取 m3u8 的路径，* 表示数组展开；全部取不到时对响应原文做一次 m3u8 正则兜底",
+  "//chapters": "从页面 JSON 取每集的分集 ID：格式 元素ID|数组键|字段名，如 page-data|player_episodes|id",
+  "//chaptersDom": "页内 JSON 没有分集表时的兜底：选集网格选择器 + 存分集 ID 的属性，如 [data-ep-list] li[data-chapter-id]",
+  "//idSelector": "URL 与页面 JSON 都取不到剧 ID 时的兜底：从页面元素属性取（香蕉的 contentId 在 <video data-id> 上）",
+  "//idJson": "从页面 JSON 取剧 ID：元素ID|字段（支持点路径），或 元素ID|@nuxt:锚字段:取值字段（Nuxt 扁平数组要先解引用）",
+  "//season": "season 专用：apiOrigin 给跨域接口的域；episodesPath/epNoField/epUrlField 指向分集数组；proxyPath 把裸 CDN 地址改写成解码代理（{path} = 去掉前导斜杠的路径）",
+  "apis": [
+    {
+      "id": "huangtao",
+      "site": "黄桃短剧",
+      "hosts": [
+        "mcdkghtu.cc",
+        "aihuangdou.com"
+      ],
+      "kind": "edge",
+      "path": "/api/videos/{id}/episodes/{ep}/playback",
+      "body": "{}",
+      "idPattern": "/video/(\\d+)",
+      "idFallbackPattern": "/drama/(\\d+)",
+      "m3u8Paths": [
+        "data.streams.main",
+        "data.src",
+        "data.video_url"
+      ],
+      "edgeEnvelope": "{\"method\":\"POST\",\"path\":\"%path%\",\"body\":\"%b64%\",\"content_type\":\"application/json\"}",
+      "headers": {},
+      "maxEps": 80
+    },
+    {
+      "id": "huanggua",
+      "site": "黄瓜短剧",
+      "hosts": [
+        "hgaihub.com"
+      ],
+      "kind": "edge",
+      "path": "/api/videos/{id}/play?ep={ep}&page_texts=0&playback_shell=1",
+      "body": "{}",
+      "idPattern": "/video/(\\d+)",
+      "idFallbackPattern": "/drama/(\\d+)",
+      "m3u8Paths": [
+        "data.streams.main",
+        "data.video_url",
+        "data.src"
+      ],
+      "edgeEnvelope": "{\"method\":\"GET\",\"path\":\"%path%\",\"body\":\"\",\"content_type\":\"\",\"channel_code\":\"\"}",
+      "headers": {},
+      "maxEps": 80
+    },
+    {
+      "id": "xiangjiao",
+      "site": "香蕉短剧",
+      "hosts": [
+        "xjdj01.com"
+      ],
+      "kind": "post",
+      "path": "/api/web/content/{id}/play",
+      "body": "{\"chapter_id\":\"{chapterId}\"}",
+      "idPattern": "/video/(\\d+)",
+      "idFallbackPattern": "/detail/(\\d+)",
+      "idJson": "page-data|id",
+      "idSelector": "video[data-id]",
+      "idAttr": "data-id",
+      "m3u8Paths": [
+        "data.sources.*.url",
+        "data.sources",
+        "data.url"
+      ],
+      "chapters": "page-data|player_episodes|id",
+      "chaptersDom": "[data-ep-list] li[data-chapter-id]",
+      "chaptersDomAttr": "data-chapter-id",
+      "httpMode": true,
+      "headers": {
+        "X-Lang": "zh-Hans"
+      },
+      "tokenFrom": "site-token",
+      "maxEps": 80
+    },
+    {
+      "id": "mama",
+      "site": "妈妈短剧",
+      "hosts": [
+        "mamatest.shop",
+        "mamaduanju.com"
+      ],
+      "kind": "post",
+      "path": "/_mama/api/drama/playInfo",
+      "body": "{\"dramaId\":\"{id}\",\"episodeIdx\":{ep},\"trialStartSec\":10,\"trial\":true}",
+      "idJson": "__NUXT_DATA__|@nuxt:episodes:id",
+      "m3u8Paths": [
+        "data.episode.hlsUrl",
+        "data.hlsUrl",
+        "data.url"
+      ],
+      "headers": {},
+      "tokenFrom": "mama_token",
+      "deviceFrom": "mama_device",
+      "youthHeader": true,
+      "maxEps": 80
+    },
+    {
+      "id": "2048",
+      "site": "2048短剧",
+      "hosts": [
+        "2048ai.vip"
+      ],
+      "kind": "season",
+      "apiOrigin": "https://mdaiapi.2346dv1m.work",
+      "path": "/api/v1/short-dramas/{id}?productId=1",
+      "idPattern": "/short-dramas/(\\d+)",
+      "episodesPath": "data.episodes",
+      "epNoField": "episodeNo",
+      "epUrlField": "videoUrl",
+      "proxyPath": "https://gwbe.jw5cqzrc.work/api/resource-pool/m3u8/decode/by/path?path={path}",
+      "proxyMatch": "^jp[a-z]/",
+      "previewProxyPath": "https://mdaiapi.2346dv1m.work/api/v1/m3u8/proxy?path={path}",
+      "previewMatch": "^short-drama-preview/",
+      "headers": {},
+      "maxEps": 80,
+      "titlePath": "data.episodes.0.title"
+    }
+  ]
+}

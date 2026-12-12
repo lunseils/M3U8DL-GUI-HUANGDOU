@@ -57,6 +57,26 @@ header {
 .status.offline .dot { background: var(--danger); }
 .status.unknown .dot { background: var(--warn); }
 
+/* 最近一次推送成功的状态条（自动 / 手动共用） */
+.push-status {
+  display: flex; align-items: center; gap: 7px;
+  margin: 8px 14px 0;
+  padding: 6px 9px;
+  border: 1px solid rgba(74, 222, 128, .26);
+  border-radius: 7px;
+  background: rgba(74, 222, 128, .07);
+  color: var(--ok);
+  font-size: 11px;
+}
+.push-status .ps-icon {
+  display: grid; place-items: center;
+  width: 15px; height: 15px;
+  border-radius: 50%;
+  background: rgba(74, 222, 128, .18);
+  font-size: 10px;
+}
+.push-status .ps-time { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+
 /* 顶部一行：标题 + 清空 + 自动获取。
    两个按钮都是「对这一页」的动作，所以并排、同高、常亮 —— 不靠 hover 才知道能点，
    弹窗里没有第二处入口能补救。 */
@@ -153,9 +173,8 @@ header {
   font-size: 10px;
 }
 .item .tag.mp4 { background: rgba(148, 163, 184, .14); color: #94a3b8; }
-/* 集号：一眼能对上「这是第几集」。来自一键抓取的那条略亮一点，跟页面嗅到的区分开 */
+/* 集号：一眼能对上「这是第几集」 */
 .item .tag.ep { background: rgba(148, 163, 184, .14); color: var(--muted); font-variant-numeric: tabular-nums; }
-.item .tag.ep.from-batch { background: rgba(34, 211, 238, .18); color: var(--accent); }
 .item .url {
   margin-top: 3px;
   font-size: 11px;
@@ -285,8 +304,6 @@ button.ghost:hover { color: var(--text); border-color: var(--muted); }
   font-size: 11px; color: var(--dim);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.batch-info b { color: var(--accent); font-weight: 600; }
-
 button.mini {
   flex: none;
   padding: 3px 8px;
@@ -298,27 +315,6 @@ button.mini {
 }
 button.mini:hover:not(:disabled) { color: var(--text); border-color: var(--muted); }
 button.mini.danger:hover:not(:disabled) { color: var(--danger); border-color: rgba(248, 113, 113, .5); }
-/* 「重抓这 N 集」：有失败集时唯一的下一步，给点存在感 */
-button.mini.retry { color: var(--accent); border-color: rgba(34, 211, 238, .35); }
-button.mini.retry:hover:not(:disabled) { background: rgba(34, 211, 238, .1); border-color: rgba(34, 211, 238, .6); }
-
-.batch-row { display: flex; align-items: center; gap: 8px; margin-top: 9px; }
-
-.range {
-  display: flex; align-items: center; gap: 4px;
-  font-size: 11px; color: var(--dim);
-}
-.batch input[type="number"] {
-  width: 54px;
-  padding: 3px 6px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  color: var(--text);
-  font: inherit; font-size: 12px;
-  text-align: center;
-}
-.batch input[type="number"]:focus { outline: none; border-color: rgba(34, 211, 238, .6); }
 
 /* 脚本选择：和右侧信息同一行，宽度按内容，长站名省略 */
 .site-pick {
@@ -337,19 +333,9 @@ button.mini.retry:hover:not(:disabled) { background: rgba(34, 211, 238, .1); bor
 /* 手动指定过脚本时点亮：看得出「现在不是自动识别」 */
 .site-pick.forced { color: var(--accent); border-color: rgba(34, 211, 238, .4); }
 
-.conc { display: flex; align-items: center; gap: 4px; font-size: 11px; color: var(--dim); }
-.conc select {
-  padding: 3px 4px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  color: var(--text);
-  font: inherit; font-size: 12px;
-}
+button.primary.small { padding: 6px 12px; font-size: 12px; }
 
-button.primary.small { margin-left: auto; padding: 6px 12px; font-size: 12px; }
-
-/* 两个入口并排：主按钮（按偏好决定是脚本还是插件）+ 另一个降级成透明底 */
+/* 按钮都靠右排：跑之前只有「运行」，跑完后「重新抓取」降级，「推送 N 条」升为主操作 */
 .batch-actions { display: flex; align-items: center; gap: 8px; margin-top: 9px; }
 .batch-actions > button:first-child { margin-left: auto; }
 .batch-actions button.small { margin-left: 0; padding: 6px 12px; font-size: 12px; }
@@ -385,8 +371,6 @@ button.primary.small { margin-left: auto; padding: 6px 12px; font-size: 12px; }
   margin-top: 6px;
   font-size: 11px; color: var(--dim);
 }
-.batch-msg .warn { color: var(--warn); }
-.batch-msg .bad { color: var(--danger); }
 
 .batch-hint {
   margin: 8px 0 0;

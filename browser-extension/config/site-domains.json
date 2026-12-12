@@ -1,0 +1,180 @@
+{
+  "//": "站点域名档案：latest = 目前最新发布域名，mirrors = 历史 / 备用域名。程序运行时会自动补充，可手工编辑。",
+  "sites": [
+    {
+      "id": "57",
+      "name": "57短剧",
+      "latest": "57duanju.net",
+      "mirrors": [
+        "57duanju.net",
+        "57chigua.co",
+        "57cg9.com"
+      ],
+      "checkedAt": "2026-12-11 01:10:00",
+      "note": "实测：57duanju.net 的 /dramas/{剧ID}/ 与 /events/{事件ID}/ 直接可用（首页 301 到 /aichengduanju/），是当前主域名；57chigua.co 首页能开，但分类页会跳回 57duanju.net；57cg9.com 返回 200、内容很薄。注意：curl / HttpClient 直连 57duanju.net 可能超时，内置浏览器正常 —— 不要因为 HTTP 探测失败就判它不可用（分析时已加「页面已有内容就不换域名」的保护）。"
+    },
+    {
+      "id": "huangguo",
+      "name": "黄果短剧",
+      "latest": "huangguoai.com",
+      "mirrors": [
+        "huangguoai.com",
+        "huangguoac.com",
+        "hgai53.com",
+        "qxeylvrkf.cc"
+      ],
+      "checkedAt": "2026-12-11 02:40:00",
+      "note": "实测 2026-12-11：huangguoai.com 详情页 /video/{剧ID}/、分集 /video/{剧ID}/ep-{集}/ 均可用，12 集剧 38 秒抓全 12/12。首页「永不失联」弹窗公布的中转域名是 hgai53.com；打开页面后站点会自行跳到 d2f1636icqru0f.cloudfront.net（CloudFront 中转，地址会轮换，不要写死），内容与主域名一致、相对路径照常可用。huangguoac.com 是「黄果漫剧」子品牌（/video/ 结构相同）。qxeylvrkf.cc 已死（DNS 无解析）。"
+    },
+    {
+      "id": "yeguo",
+      "name": "野果短剧",
+      "latest": "yeguodj.com",
+      "mirrors": [
+        "yeguodj.com",
+        "ygdj34.com",
+        "agvibdto.cc",
+        "jtzatly.cn"
+      ],
+      "checkedAt": "2026-12-11 02:40:00",
+      "note": "实测 2026-12-11：yeguodj.com 恢复可用（此前被联通反诈页顶替，现已正常），详情页 /drama/detail/{剧ID}/、分集 /drama/video/{集ID}/。ygdj34.com 首页返回 200 但标题为空（入口/中转页形态）。agvibdto.cc、jtzatly.cn 已死（DNS 无解析）。野果是 Nuxt + Tailwind 站，类名被哈希化、几乎没有稳定广告类名，只能靠年龄门的「继续」按钮。"
+    },
+    {
+      "id": "youzi",
+      "name": "柚子短剧",
+      "latest": "youzidj.com",
+      "mirrors": [
+        "youzidj.com",
+        "yzdju.cc"
+      ],
+      "checkedAt": "2026-12-11 02:40:00",
+      "note": "实测：两个域名都可用且标题一致；详情页 /dramas/{slug}/（有的站带 /season-1/episode-3/ 后缀），年龄门必须点「继续」，否则播放器不初始化。"
+    },
+    {
+      "id": "chengguo",
+      "name": "橙果短剧",
+      "latest": "chengguodj.com",
+      "mirrors": [
+        "chengguodj.com",
+        "vraufytk.cc"
+      ],
+      "checkedAt": "2026-12-11 02:40:00",
+      "note": "实测：chengguodj.com 可用；vraufytk.cc 已死（DNS 无解析），历史备用域名仍保留。详情页 /drama/{剧ID}（注意没有结尾斜杠），分集 /play/{剧ID}/{集}。"
+    },
+    {
+      "id": "lizhi",
+      "name": "荔枝短剧",
+      "latest": "liz01.com",
+      "mirrors": [
+        "liz01.com",
+        "liz02.com",
+        "liz03.com",
+        "liz04.com",
+        "liz05.com",
+        "liz06.com",
+        "liz07.com",
+        "liz08.com",
+        "lzweifwfs.cc"
+      ],
+      "checkedAt": "2026-12-11 02:40:00",
+      "note": "实测：liz01..liz08.com 与 lzweifwfs.cc 全部存活，标题都写「荔枝短剧官网liz01.com」，说明 liz01.com 是官方主域名，其余是镜像。详情页 /drama/{剧ID}/ep-1/，分集 /drama/{剧ID}/ep-{集}/。"
+    },
+    {
+      "id": "xiangjiao",
+      "name": "香蕉短剧",
+      "latest": "xjdj01.com",
+      "mirrors": [
+        "xjdj01.com",
+        "xjduanju.com"
+      ],
+      "checkedAt": "2026-12-11 02:40:00",
+      "note": "实测：两个域名都可用。详情页 /detail/{剧ID}/，分集 /video/{集ID}/ep-{集}/。站点有年龄门遮罩 + 搜索弹窗（.mi-modal / .mh-age__overlay），不点「进入」不初始化播放器。"
+    },
+    {
+      "id": "huangtao",
+      "name": "黄桃短剧",
+      "latest": "bf4a33.mcdkghtu.cc",
+      "mirrors": [
+        "bf4a33.mcdkghtu.cc",
+        "mcdkghtu.cc",
+        "aihuangdou.com"
+      ],
+      "checkedAt": "2026-12-11 08:10:00",
+      "note": "实测：aihuangdou.com 已失效（CONNECT 502），站内永久跳转页指向 bf4a33.mcdkghtu.cc（canonical 自指），主域 mcdkghtu.cc。详情页 /drama/{剧ID}/、播放 /video/{剧ID}/（同一 ID，两条路由必须同剧键），分集入口容器 #nineEpisodeGrid。"
+    },
+    {
+      "id": "huanggua",
+      "name": "黄瓜短剧",
+      "latest": "hgaihub.com",
+      "mirrors": [
+        "hgaihub.com"
+      ],
+      "checkedAt": "2026-12-11 02:40:00",
+      "note": "实测：hgaihub.com 可用，与黄果同一套模板（/video/{剧ID}/ + /video/{剧ID}/ep-{集}/、年龄门 .hg-age-modal）。"
+    },
+    {
+      "id": "huangdou",
+      "name": "黄豆魔改短剧",
+      "latest": "kkdrep8cb2.cc",
+      "mirrors": [
+        "kkdrep8cb2.cc"
+      ],
+      "checkedAt": "2026-12-11 10:05:00",
+      "note": "网页版只有 kkdrep8cb2.cc（Flutter Web SPA，flt-glass-pane，DOM 里没有 a[href]，路由 /splash → /home）。lyfxoxpf.cc 已变成「扫码/装 APP」落地页。抓流走无障碍语义树：点 flt-semantics-placeholder 开树 → 关闪屏与链式广告 → 读剧名/共N集/集数格（带金币价=会员专享）→ 只点免费集。清单形如 /api/drama/hls/{剧责}/{集}/play.m3u8?exp=&sig=&uid=，sig 与剧责+集号绑定，付费集只回 10 秒 preview-r10.mp4。归档：①轮换入口 hddj31.com / hddj32.com / hddj33.com（「正在打开…」页，从加密 d.txt 与 DoH TXT 双源取域名清单）；②官方发布页 kmdklery.cc / abhcfiyh.cc / yqsolrsm.cc / wbjurrcs.cc / wmychldk.cc（解出的 dl 清单：kmdklery.cc、abhcfiyh.cc、yqsolrsm.cc、wbjurrcs.cc、wmychldk.cc）；③APP 下载落地页 qmukej8r4.cc / yetypqgr.cc / c8dy2rawjg.cc / sxzehg3k.cc / tj9mtzwzp.cc / r6nywbzj.cc / yayqst35.cc —— 这三类是推广/跳转页，不是网页版，不能拿去抓流。"
+    },
+    {
+      "id": "aibyq",
+      "name": "AI不用钱",
+      "latest": "aibyq.cc",
+      "mirrors": [
+        "aibyq.cc",
+        "xactandhit.aibyq.cc"
+      ],
+      "checkedAt": "2026-12-11 12:30:00",
+      "note": "实测：aibyq.cc 根路径是「正在进入 AI短剧…」中转页，1.5 秒后 JS location.replace('/home/')；档案 entry 已直接写 /home/，收藏夹入口不再经过中转页。模板是 MacCMS（/template/cdj/，maccms.path），详情页 /detail/{剧ID}/、分集入口 .ep、播放页 /play/{剧ID}-{线路}-{集}/。广告形态：静态 HTML 与详情/播放页都很干净，没有 ssp 槽与下载浮标；home.js 里动态 append 的 .mac_pop/.mac_pop_msg 只用于「用户登录」和「数据报错」表单，不是广告，所以本站在去广告脚本里保持空 hide 规则是对的。左侧导航抽屉遮罩 .ai-side-mask 也不是广告，绝不能动。注意：2026-12-11 从本机直连该域被 Cloudflare 判「Edge IP Restricted」，经代理可取到完整 HTML —— 属网络环境而非站点问题。",
+      "entry": "/home/"
+    },
+    {
+      "id": "2048",
+      "name": "2048短剧",
+      "latest": "2048ai.vip",
+      "mirrors": [
+        "2048ai.vip"
+      ],
+      "checkedAt": "2026-12-11 02:40:00",
+      "note": "实测：2048ai.vip 可用。详情页 /media/short-dramas/{剧ID}/episodes/1，分集 /media/short-dramas/{剧ID}/episodes/{集}。播放地址走接口 data.episodes[].videoUrl（EpisodeJson 解析），整季一次给全，2026-12-11 实测 7/7 集完整。注意 .v32-preroll 由站点脚本管理，去广告脚本绝不能隐藏它。"
+    },
+    {
+      "id": "17rip",
+      "name": "17RIP",
+      "latest": "17rip.com",
+      "mirrors": [
+        "17rip.com"
+      ],
+      "checkedAt": "2026-12-11 02:40:00",
+      "note": "实测：17rip.com 恢复 200（此前一度打不开）。苹果 CMS 站：详情 /voddetail/{剧ID}.html，播放 /vodplay/{剧ID}-1-{集}.html。真流藏在 iframe 解析器的 ?url= 参数里（/m3u8/?url=<真实清单>），必须解出内层地址。重载后常白屏 20 秒，「空白文档但已有流」时提前收工。"
+    },
+    {
+      "id": "91crdj",
+      "name": "91成人短剧",
+      "latest": "91crdj.com",
+      "mirrors": [
+        "91crdj.com",
+        "91crdjai.com"
+      ],
+      "checkedAt": "2026-12-11 12:30:00",
+      "note": "实测：91crdj.com 已不再提供页面，直接 301 到 91crdjai.com；而 91crdjai.com 的 DNS 记录是 0.0.0.0 / ::（被黑洞，curl 报 502、TLS 连不上）。也就是说这个站目前没有可用入口，收藏夹里点开只会停在跳转失败上。等它再放新域名时把 latest 换掉即可。"
+    },
+    {
+      "id": "mama",
+      "name": "妈妈短剧",
+      "latest": "mamatest.shop",
+      "mirrors": [
+        "mamatest.shop",
+        "mamaduanju.com"
+      ],
+      "checkedAt": "2026-12-11 20:07:00",
+      "note": "主域 mamaduanju.com 已不可达（curl 报 TLS 失败，code=000）；脚本 @match 里的备用域 mamatest.shop 实测 200（130KB 首页）。"
+    }
+  ]
+}

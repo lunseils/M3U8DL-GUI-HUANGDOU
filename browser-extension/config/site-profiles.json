@@ -1,0 +1,534 @@
+{
+  "//": [
+    "站点爬取配置：每个收藏站点一条，程序与浏览器插件共用。",
+    "字段说明（改之前先读）：",
+    "  hosts           该站的域名（含已验证的镜像 / 备用域名），按后缀匹配，子域自动算命中。",
+    "  script          对应的 config/*.js；空串表示该站没有逐站脚本，走通用通路。",
+    "  strategy        script / adapter / player_json / dom —— 声明首选通路，仅用于诊断与日志，",
+    "                  实际执行仍按「脚本 → 适配器 → DOM 嗅探」既有顺序，不改变行为。",
+    "  episodeRoute    分集页地址模板：{id} 剧集 ID、{ep} 集号。页面没有可选集链接时按它构造补漏地址。",
+    "  detailRoute     详情页模板（从列表页进详情用）。",
+    "  episodeSelector 选集容器选择器，配合 totalAttr 读总集数。",
+    "  epStart         第 1 集地址是否省略集号（如 /video/34190/ 即第 1 集，/video/34190/2/ 是第 2 集）。",
+    "  ad.hide         CSS 隐藏（只改样式，不删节点 —— 删节点会让 Vue/React 组件崩、播放器不挂载）。",
+    "  ad.click        阻断型遮罩（年龄门 / 登录框 / 下载弹窗）的关闭或继续按钮：必须点，不能只隐藏。",
+    "  ad.unmask       解除播放器被广告接管时加的隐藏类。",
+    "  crawl           该站实测参数：concurrency 补漏并发（1~8）、episodeTimeoutMs 单集等待上限、",
+    "                  settleMs 抓到首条流后的静默收集时长。",
+    "验证方式：MCP 工具 site_profile 可在真机上把当前页的识别结果与这份配置对照；",
+    "         adblock_stats 可看本页广告命中数。改完不用重启，reload_profiles 立即生效。"
+  ],
+  "version": 2,
+  "updated": "2026-12-09",
+  "defaults": {
+    "strategy": "auto",
+    "concurrency": 3,
+    "maxConcurrency": 8,
+    "episodeTimeoutMs": 20000,
+    "settleMs": 800,
+    "epStart": false
+  },
+  "sites": [
+    {
+      "id": "huangguo",
+      "name": "黄果短剧",
+      "hosts": [
+        "huangguoai.com",
+        "huangguoac.com",
+        "qxeylvrkf.cc"
+      ],
+      "script": "黄果短剧.js",
+      "strategy": "script",
+      "detailRoute": "/video/{id}/",
+      "episodeRoute": "/video/{id}/ep-{ep}/",
+      "episodeSelector": "a[href*='/ep-'], [class*='episode-list'], [class*='episodeList']",
+      "epStart": false,
+      "ad": {
+        "hide": [
+          ".hg-ssp-slot",
+          ".hg-home-ssp-row",
+          ".home-popup",
+          ".home-popup__row",
+          ".hg-hero__ad-badge",
+          "#hg-age-modal-tpl",
+          ".hg-age-modal",
+          "#hgAuthModal",
+          "#hg-history-dialog",
+          ".vd-address-card",
+          ".hg-fab__dlwrap",
+          ".hg-fab__dlpill",
+          ".hg-fab__dlart",
+          ".hg-fab__dlclose",
+          "a.hg-web-play__action[href*='/download']"
+        ],
+        "click": [
+          ".hg-age-modal .hg-age-modal__btn--enter",
+          ".hg-age-modal__btn",
+          ".hg-history-dialog__close"
+        ],
+        "unmask": [
+          ".hg-web-play.is-media-hidden"
+        ]
+      },
+      "crawl": {
+        "concurrency": 4,
+        "episodeTimeoutMs": 14000,
+        "settleMs": 700
+      },
+      "note": "静态 SSR，播放器上 data-video/data-version 齐全；SSP 广告全在独立 aside 内，隐藏不影响播放器。"
+    },
+    {
+      "id": "huangdou",
+      "name": "黄豆魔改短剧",
+      "hosts": [
+        "kkdrep8cb2.cc",
+        "lyfxoxpf.cc"
+      ],
+      "script": "",
+      "strategy": "adapter",
+      "detailRoute": "",
+      "episodeRoute": "",
+      "episodeSelector": "",
+      "ad": {
+        "hide": [
+          "#bPcDownload",
+          "#androidModal",
+          ".b-pc-download",
+          ".b-pc-dialog",
+          ".b-pc-hero-download",
+          ".android-modal",
+          ".android-modal-pic",
+          ".android-modal-list"
+        ],
+        "click": [
+          "#androidModalBack",
+          ".b-pc-dialog-close"
+        ],
+        "unmask": []
+      },
+      "crawl": {
+        "concurrency": 3,
+        "episodeTimeoutMs": 16000,
+        "settleMs": 800
+      },
+      "note": "Flutter Web SPA（flt-glass-pane + CanvasKit）：DOM 里 0 个 a[href]、0 个 video，只能开无障碍语义树按坐标点。网页版只有 kkdrep8cb2.cc；lyfxoxpf.cc 已变成扫码装 APP 的落地页，登记它只为「命中后能认出这是黄豆」而不是当未知站。清单接口 /api/drama/hls/{剧责}/{集}/play.m3u8 的签名绑集号，不能自己拼，必须让播放器自己发。"
+    },
+    {
+      "id": "2048",
+      "name": "2048短剧",
+      "hosts": [
+        "2048ai.vip"
+      ],
+      "script": "2048短剧.js",
+      "strategy": "script",
+      "detailRoute": "/media/short-dramas/{id}/episodes/1",
+      "episodeRoute": "/media/short-dramas/{id}/episodes/{ep}",
+      "episodeSelector": "[data-testid^='episode-']",
+      "ad": {
+        "hide": [
+          "[class*='v32-banner']",
+          "[class*='v32-feed-slot']",
+          "[class*='v32-placement']",
+          "[class*='v32-list-footer']",
+          "[class*='sandboxed-ad-html']",
+          "[class*='countdown-ad']",
+          "[class*='floating-icon-ad']",
+          "[data-testid*='countdown-ad']"
+        ],
+        "click": [],
+        "unmask": [
+          ".portrait-video-player.is-media-hidden"
+        ]
+      },
+      "crawl": {
+        "concurrency": 2,
+        "episodeTimeoutMs": 20000,
+        "settleMs": 800
+      },
+      "note": "纯 SPA（首页 HTML 仅 3KB）。脚本走清单接口一次取全剧，不必逐集点播放；pre-roll（.v32-preroll）交给脚本自己隐藏，全局规则不得动它，否则脚本的广告判定失效。"
+    },
+    {
+      "id": "57",
+      "name": "57短剧",
+      "hosts": [
+        "57duanju.net",
+        "57cg9.com",
+        "57chigua.co"
+      ],
+      "script": "57短剧.js",
+      "strategy": "script",
+      "detailRoute": "/dramas/{id}/",
+      "episodeRoute": "",
+      "episodeSelector": "[data-play],[data-hls-src]",
+      "ad": {
+        "hide": [
+          "#ad-banner-slot",
+          "#age-gate",
+          "[id*='age-gate']",
+          "[class*='age-gate']",
+          "#rating-modal"
+        ],
+        "click": [
+          "#age-gate-enter",
+          "#rating-close"
+        ],
+        "unmask": []
+      },
+      "crawl": {
+        "concurrency": 4,
+        "episodeTimeoutMs": 16000,
+        "settleMs": 700
+      },
+      "note": "/dramas/{剧ID}/ 是详情页：每个 [data-play] 按钮是一个事件，data-play 里带 1~3 条 hls、data-play-title 带集号范围（1-2 / 3-5 / 第6集），全部事件合起来就是整部剧；/events/{事件ID}/ 是单集发布页，播放器在 [data-hls-src]。两处都有 #age-gate 年龄门，必须先点 #age-gate-enter。",
+      "prefetch": "on"
+    },
+    {
+      "id": "yeguo",
+      "name": "野果短剧",
+      "hosts": [
+        "yeguodj.com",
+        "agvibdto.cc",
+        "jtzatly.cn",
+        "ygdj34.com"
+      ],
+      "popupAllow": [
+        "zqpjyyqv.cc"
+      ],
+      "script": "野果短剧.js",
+      "strategy": "script",
+      "detailRoute": "/drama/detail/{id}/",
+      "episodeRoute": "/drama/video/{id}/ep-{ep}/",
+      "episodeSelector": "a[href*='/drama/video/']",
+      "ad": {
+        "hide": [],
+        "click": [
+          "#age-gate-boot .age-continue",
+          "#age-gate-boot button"
+        ],
+        "unmask": []
+      },
+      "crawl": {
+        "concurrency": 3,
+        "episodeTimeoutMs": 16000,
+        "settleMs": 800
+      },
+      "note": "Nuxt SSR；类名全部被 Tailwind 化，没有稳定广告类名，广告清理以站点脚本自带的弹窗清理为主，全局只负责年龄门放行。"
+    },
+    {
+      "id": "17rip",
+      "name": "17RIP",
+      "hosts": [
+        "17rip.com"
+      ],
+      "script": "",
+      "strategy": "player_json",
+      "detailRoute": "/voddetail/{id}.html",
+      "episodeRoute": "/vodplay/{id}-1-{ep}.html",
+      "episodeSelector": "",
+      "ad": {
+        "hide": [
+          "#appDownloadFloat",
+          "#appDownloadModal",
+          ".appdl-float",
+          ".appdl-modal",
+          ".appdl-panel",
+          ".tutu-banner",
+          ".mask-1",
+          ".mask2"
+        ],
+        "click": [
+          "#appDownloadDismiss",
+          ".appdl-dialog-close",
+          "[data-appdl-close]"
+        ],
+        "unmask": []
+      },
+      "crawl": {
+        "concurrency": 6,
+        "episodeTimeoutMs": 10000,
+        "settleMs": 600
+      },
+      "note": "苹果CMS 模板。实测本线路是解析器模式：真流不在 player_aaaa 里，而在播放器 iframe 的 src 参数中（jx.bfhsck.com/m3u8/?url=<清单>），已由「页面源码扫描 + 解析器解嵌」覆盖，无需重载。广告为 APP 下载浮层/弹窗，另有 #buffer / #install 两个 0×0 自加载 iframe（点击劫持容器，弹窗靠 NewWindowRequested 拦截）。"
+    },
+    {
+      "id": "huangtao",
+      "name": "黄桃短剧",
+      "hosts": [
+        "aihuangdou.com",
+        "mcdkghtu.cc",
+        "bf4a33.mcdkghtu.cc"
+      ],
+      "script": "黄桃短剧.js",
+      "strategy": "script",
+      "detailRoute": "/drama/{id}/",
+      "episodeRoute": "/video/{id}/{ep}/",
+      "episodeSelector": "#nineEpisodeGrid",
+      "totalAttr": "data-total",
+      "epStart": true,
+      "ad": {
+        "hide": [
+          ".pm-ssp-slot",
+          ".pm-ssp-card",
+          ".pm-ssp-standalone",
+          "[data-ssp-slot-key]",
+          ".nine-detail-promo",
+          "#nineAuthModal",
+          ".auth-backdrop",
+          ".auth-modal",
+          "#nineA2hs",
+          "#nineA2hsAdd",
+          ".a2hs-add",
+          ".nine-address-popup"
+        ],
+        "click": [
+          "#nineAuthClose",
+          ".auth-close",
+          ".nine-address-popup__close"
+        ],
+        "unmask": []
+      },
+      "crawl": {
+        "concurrency": 4,
+        "episodeTimeoutMs": 14000,
+        "settleMs": 700
+      },
+      "note": "详情页 /drama/{剧ID}/、分集 /video/{剧ID}/{集}/（同 ID，两条路由必须同剧键）。aihuangdou.com 已失效，现用随机子域 bf4a33.mcdkghtu.cc，主域 mcdkghtu.cc 必须登记（子域自动命中）。选集在 #nineEpisodeGrid[data-total]。"
+    },
+    {
+      "id": "youzi",
+      "name": "柚子短剧",
+      "hosts": [
+        "youzidj.com",
+        "yzdju.cc"
+      ],
+      "script": "柚子短剧.js",
+      "strategy": "script",
+      "detailRoute": "/dramas/{id}/",
+      "episodeRoute": "/dramas/{id}/season-1/episode-{ep}/",
+      "episodeSelector": ".series-episodes a[href*='/episode-'], .series-episode-grid a[href*='/episode-']",
+      "ad": {
+        "hide": [],
+        "click": [
+          "#youzi-browser-age-confirmation .age-continue",
+          "dialog.age-gate .age-continue"
+        ],
+        "unmask": []
+      },
+      "crawl": {
+        "concurrency": 3,
+        "episodeTimeoutMs": 18000,
+        "settleMs": 800
+      },
+      "note": "静态 SSR；剧 ID 是 slug（/dramas/ipartment/），分集是 /dramas/{slug}/season-1/episode-N/。年龄门必须点「继续」，否则播放器不初始化。"
+    },
+    {
+      "id": "aibyq",
+      "name": "AI不用钱",
+      "hosts": [
+        "aibyq.cc",
+        "xactandhit.aibyq.cc"
+      ],
+      "script": "",
+      "strategy": "adapter",
+      "detailRoute": "/detail/{id}/",
+      "episodeRoute": "",
+      "episodeSelector": ".ep",
+      "ad": {
+        "hide": [],
+        "click": [],
+        "unmask": []
+      },
+      "crawl": {
+        "concurrency": 3,
+        "episodeTimeoutMs": 16000,
+        "settleMs": 800
+      },
+      "note": "播放器是 #player / iframe 挂载，选中集在 .ep 列表；暂无逐站脚本，走适配器 + DOM 通路。页面里 .ai-side-mask 是导航抽屉遮罩、.hero-shade 是图片渐隐，均非广告，不得隐藏。"
+    },
+    {
+      "id": "91crdj",
+      "name": "91成人短剧",
+      "hosts": [
+        "91crdj.com"
+      ],
+      "script": "",
+      "strategy": "adapter",
+      "detailRoute": "",
+      "episodeRoute": "",
+      "episodeSelector": "",
+      "ad": {
+        "hide": [],
+        "click": [],
+        "unmask": []
+      },
+      "crawl": {
+        "concurrency": 2,
+        "episodeTimeoutMs": 20000,
+        "settleMs": 800
+      },
+      "note": "本机直连不可达（TCP 连接被重置，curl 返回 000），无法抓取页面结构：配置只保留域名与保守参数，广告规则留给通用层。能打开后再用 MCP 校准。"
+    },
+    {
+      "id": "chengguo",
+      "name": "橙果短剧",
+      "hosts": [
+        "chengguodj.com",
+        "vraufytk.cc"
+      ],
+      "script": "橙果短剧.js",
+      "strategy": "script",
+      "detailRoute": "/drama/{id}",
+      "episodeRoute": "/play/{id}/{ep}",
+      "episodeSelector": "a[href*='/play/']",
+      "ad": {
+        "hide": [
+          ".ssp-feed-slot",
+          ".ssp-feed-pair",
+          "[id^='banner_feed_inline_main_']",
+          ".download-shortcut",
+          ".home-banner-pc",
+          ".home-banner-h5",
+          ".site-promotion140__entry",
+          ".app-gate-h5-intro",
+          ".app-gate-pc-intro",
+          "[class*=\"app-gate\"]",
+          "[class*=\"download-shortcut\"]",
+          "[class*=\"download-label\"]",
+          "[class*=\"download-art\"]"
+        ],
+        "click": [],
+        "unmask": []
+      },
+      "crawl": {
+        "concurrency": 3,
+        "episodeTimeoutMs": 16000,
+        "settleMs": 800
+      },
+      "note": "Nuxt；详情 /drama/dj-xxxx，播放 /play/{slug}/{ep}。floating-shortcuts 里含「回到顶部」，不整块隐藏，只摘下载诱导那一块。",
+      "prefetch": "on"
+    },
+    {
+      "id": "huanggua",
+      "name": "黄瓜短剧",
+      "hosts": [
+        "hgaihub.com"
+      ],
+      "script": "黄瓜短剧.js",
+      "strategy": "script",
+      "detailRoute": "/video/{id}/",
+      "episodeRoute": "/video/{id}/ep-{ep}/",
+      "episodeSelector": "a[href*='/ep-'], a[href*='/video/'][href*='ep-']",
+      "epStart": false,
+      "ad": {
+        "hide": [
+          ".hg-ssp-slot",
+          ".hg-category-ad",
+          ".hg-age-modal",
+          "#hg-age-modal-tpl",
+          "#hgAuthModal",
+          "#hg-history-dialog",
+          ".hg-fab__dlwrap",
+          ".hg-fab__dlpill"
+        ],
+        "click": [
+          ".hg-age-modal .hg-age-modal__btn--enter",
+          ".hg-age-modal__btn"
+        ],
+        "unmask": []
+      },
+      "crawl": {
+        "concurrency": 4,
+        "episodeTimeoutMs": 14000,
+        "settleMs": 700
+      },
+      "note": "与黄果同一套 hg-* 前端；静态 SSR，播放器上 data-video 可直接拼 master.m3u8。"
+    },
+    {
+      "id": "xiangjiao",
+      "name": "香蕉短剧",
+      "hosts": [
+        "xjdj01.com",
+        "xjduanju.com"
+      ],
+      "script": "香蕉短剧.js",
+      "strategy": "script",
+      "detailRoute": "/detail/{id}/",
+      "episodeRoute": "/video/{id}/ep-{ep}/",
+      "episodeSelector": "a[href*='/video/'][href*='ep-']",
+      "ad": {
+        "hide": [
+          ".mi-modal",
+          ".mi-searchpop",
+          ".xj-appdl__badge",
+          ".mh-age__overlay",
+          ".xj-drawer-mask"
+        ],
+        "click": [
+          ".mh-age .mh-age__btn",
+          ".mh-age-wrap .mh-age__btn",
+          ".mi-modal__close"
+        ],
+        "unmask": []
+      },
+      "crawl": {
+        "concurrency": 4,
+        "episodeTimeoutMs": 14000,
+        "settleMs": 700
+      },
+      "note": "详情 /detail/{slug}/，分集 /video/{slug}/ep-{n}/；选集数据在 #page-data 内联 JSON。年龄门 #mh-age 必须点按钮，隐藏它会挡住播放器初始化。"
+    },
+    {
+      "id": "lizhi",
+      "name": "荔枝短剧",
+      "hosts": [
+        "lzweifwfs.cc",
+        "liz01.com",
+        "liz02.com",
+        "liz03.com",
+        "liz04.com",
+        "liz05.com",
+        "liz06.com",
+        "liz07.com",
+        "liz08.com",
+        "liz09.com",
+        "liz10.com"
+      ],
+      "script": "荔枝短剧.js",
+      "strategy": "script",
+      "detailRoute": "/drama/{id}/ep-1/",
+      "episodeRoute": "/drama/{id}/ep-{ep}/",
+      "episodeSelector": "a[href*='/ep-']",
+      "ad": {
+        "hide": [
+          ".float399",
+          ".float381",
+          ".float399__tool",
+          ".float381__btn",
+          ".site-promotion140__entry",
+          ".home-head__lead--daily"
+        ],
+        "click": [],
+        "unmask": []
+      },
+      "crawl": {
+        "concurrency": 3,
+        "episodeTimeoutMs": 18000,
+        "settleMs": 800
+      },
+      "note": "单页 HTML 近 750KB，解析慢、给足超时。不能隐藏 .ad-h5-recommend：它是「选集 / 推荐」抽屉，整块隐藏会连选集一起消失、直接抓不到集。播放器上盖着指向 yn2.top 的点击层，清单 manifest.m3u8 只有 CDP 真点击才拉（合成 play() 唤不起）。"
+    },
+    {
+      "id": "mama",
+      "name": "妈妈短剧",
+      "hosts": [
+        "mamatest.shop",
+        "mamaduanju.com"
+      ],
+      "script": "妈妈短剧.js",
+      "strategy": "script",
+      "detailRoute": "/drama/{slug}/",
+      "episodeRoute": "/drama/{slug}/ep-{ep}/",
+      "note": "路由是 /drama/{slug}/ep-N（slug 不是数字）；播放接口 /_mama/api/drama/playInfo 的 dramaId 只在 Nuxt payload 里，URL 上取不到，所以没进 episode-apis.json。mamaduanju.com 已不可达（TLS 握手失败），mamatest.shop 是脚本 @match 里的备用域，实测 200。"
+    }
+  ]
+}

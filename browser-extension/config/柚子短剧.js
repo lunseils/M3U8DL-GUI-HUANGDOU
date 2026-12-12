@@ -1,11 +1,13 @@
 // ==UserScript==
-// @name         柚子短剧 M3U8 爬取器（Pro v1.0 · youzidj.com）
+// @name         柚子短剧 M3U8 爬取器（Pro v1.1 · youzidj.com / yzdju.cc 镜像）
 // @namespace    http://tampermonkey.net/
-// @version      1.0
+// @version      1.1
 // @description  柚子短剧：Performance+XHR+fetch+MSE Hook 捕获 m3u8 + iframe 并发逐集 + Fluent-M3U8 三字段；适配 /dramas/<slug>/season-N/episode-N/ 播放页
 // @author       You
 // @match        *://youzidj.com/*
 // @match        *://*.youzidj.com/*
+// @match        *://yzdju.cc/*
+// @match        *://*.yzdju.cc/*
 // @grant        GM_xmlhttpRequest
 // @grant        GM_setValue
 // @grant        GM_getValue

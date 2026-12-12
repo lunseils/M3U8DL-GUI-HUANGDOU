@@ -61,7 +61,7 @@
     return (window.__m3u8dlGmMenus.length);
   };
 
-  window.GM_info = { scriptHandler: 'M3U8DL 推送器', version: '3.0.0', script: { name: sid } };
+  window.GM_info = { scriptHandler: 'M3U8DL 推送器', version: '3.3.6', script: { name: sid } };
 
   // ---------------------------------------------------------------- GM_xmlhttpRequest
 
@@ -139,8 +139,14 @@
         })
         .catch(err => {
           clearTimeout(timer);
-          const e = err && err.name === 'AbortError' ? new Error('GM_xmlhttpRequest 超时') : err;
-          if (typeof opts.onerror === 'function') opts.onerror(e);
+          // 和跨域那条走一样的出口：有 ontimeout 就先给超时，别统一塞成 onerror
+          if (err && err.name === 'AbortError') {
+            const e = new Error('GM_xmlhttpRequest 超时');
+            if (typeof opts.ontimeout === 'function') opts.ontimeout(e);
+            else if (typeof opts.onerror === 'function') opts.onerror(e);
+            return;
+          }
+          if (typeof opts.onerror === 'function') opts.onerror(err);
         });
       return;
     }

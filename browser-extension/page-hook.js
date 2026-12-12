@@ -23,6 +23,18 @@
   var sent = 0;
   var seen = Object.create(null);
 
+  // content-length 是 CORS 安全列表内的响应头，所以跨域也能读。
+  // 在 clone/stringify **之前**用它排除超大响应：那些 2~4MB 的 JS bundle、接口分页，
+  // 读出来再 indexOf 排除的代价是 clone 一整份 body（内存翻倍）+ 全文解码，
+  // 而里面出现 m3u8 的概率接近零（真出现也会被 webRequest / DOM 扫描兜住）。
+  function tooBig(n) {
+    return typeof n === 'number' && isFinite(n) && n > MAX_TEXT;
+  }
+  function lenOf(v) {
+    var n = parseInt(v, 10);
+    return isNaN(n) ? -1 : n;
+  }
+
   // 只认 m3u8（mpd 一并收，程序侧也支持）
   var RE = /(?:https?:\/\/|\/\/|\/)[^\s"'`<>\\]{1,1200}?\.(?:m3u8|mpd)(?:\?[^\s"'`<>\\]*)?/gi;
 
@@ -88,6 +100,8 @@
                 if (!res || res.type === 'opaque') return;
                 var ct = String(res.headers.get('content-type') || '').toLowerCase();
                 if (ct && !/json|text|javascript|xml/.test(ct)) return;
+                // 超大的先排除，避免 clone 一整份 body
+                if (tooBig(lenOf(res.headers.get('content-length')))) return;
                 res.clone().text().then(function (t) { scanText(t, url); }).catch(function () { });
               } catch (_) { }
             }).catch(function () { });
@@ -111,9 +125,17 @@
         var self = this;
         self.addEventListener('load', function () {
           try {
+            // 先看 Content-Length 再决定要不要碰 body：下面是同步路径，
+            // 对几 MB 的 json 对象做 JSON.stringify 会把主线程卡住几十毫秒。
+            if (tooBig(lenOf(self.getResponseHeader('Content-Length')))) return;
             var rt = self.responseType;
-            if (rt === '' || rt === 'text') scanText(self.responseText, self.__m3u8dlUrl);
-            else if (rt === 'json' && self.response) scanText(JSON.stringify(self.response), self.__m3u8dlUrl);
+            if (rt === '' || rt === 'text') {
+              var t = self.responseText;
+              if (t && t.length > MAX_TEXT) return;
+              scanText(t, self.__m3u8dlUrl);
+            } else if (rt === 'json' && self.response) {
+              scanText(JSON.stringify(self.response), self.__m3u8dlUrl);
+            }
           } catch (_) { }
         });
       } catch (_) { }

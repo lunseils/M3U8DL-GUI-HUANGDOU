@@ -221,9 +221,38 @@ function pickPlayable(urls) {
   return (clean.length ? clean : urls)[0];
 }
 
+/**
+ * 每标签列表的裁剪：脚本行与嗅探行分开算配额。
+ *
+ * 页面嗅探（webRequest）会随播放不停往列表里加东西 —— 广告、码率变体、下一集预加载，
+ * 留太多只会把 session 存储撑爆，所以嗅探行只留最近 maxSniff 条。
+ * 但脚本一次性交出来的整部剧不能按这个尺度砍：56 集的剧按 40 条裁，
+ * 用户看到就是「少了一半」，被裁掉的还正好是排在后面的那些集（新条目反而在表头）。
+ * 所以脚本/批量行单独给配额（一集一条，够装下一部超长剧）。
+ *
+ * items 按「新→旧」排列（入库用 unshift），保持原顺序返回。
+ */
+function trimTabItems(items, maxSniff, maxScript) {
+  const list = Array.isArray(items) ? items : [];
+  const sn = maxSniff > 0 ? maxSniff : 0;
+  const sc = maxScript > 0 ? maxScript : 0;
+  let nSn = 0, nSc = 0;
+  const keep = new Set();
+  for (const x of list) {
+    if (x && (x.fromScript || x.fromBatch)) {
+      if (nSc++ >= sc) continue;
+    } else if (nSn++ >= sn) {
+      continue;
+    }
+    keep.add(x);
+  }
+  if (keep.size === list.length) return list;
+  return list.filter(x => keep.has(x));
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     extractM3u8, collectEpisodeUrls, episodeNumberNear,
-    signature, analyzeDuplicates, pickHit, pickPlayable, unescapePayload, VOLATILE_PARAMS,
+    signature, analyzeDuplicates, pickHit, pickPlayable, trimTabItems, unescapePayload, VOLATILE_PARAMS,
   };
 }

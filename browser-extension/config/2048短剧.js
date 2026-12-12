@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         2048短剧v17.12
+// @name         2048短剧v17.15
 // @namespace    http://tampermonkey.net/
-// @version      17.12
-// @description  2048ai.vip 短剧：抓 m3u8 + 广告隐藏（v17.12：广告全部改为 CSS 隐藏，不再删 DOM，修 Vue patch 崩溃导致 video 不挂载、m3u8 全抓不到）
+// @version      17.15
+// @description  2048ai.vip 短剧：抓 m3u8 + 自动去广告（v17.15：CDN 裸地址改写成解码代理地址，修复推送后清单 403 无法下载）
 // @author       You
 // @match        *://2048ai.vip/*
 // @match        *://*.2048ai.vip/*
@@ -42,6 +42,14 @@
         POPUP_AD_INTERVAL: 500,
         POPUP_AD_THROTTLE: 200,
         SKIP_CLICK_INTERVAL_MS: 180,   // 反复点"跳过广告"的节流
+        // ★v17.14 清单直取：详情接口一次返回整部剧的 m3u8，不必逐集点播放等 pre-roll
+        API_BASE: 'https://mdaiapi.2346dv1m.work/api/v1',
+        API_TIMEOUT_MS: 12000,
+        // ★v17.15 CDN 裸地址（/jpd/xxx.m3u8）没有鉴权参数，直连必 403；
+        // 站点播放器会先过「解码代理」换来带 auth_key 的清单，这里照抄同一规则。
+        REWRITE_PROXY: true,
+        M3U8_PROXY: 'https://gwbe.jw5cqzrc.work/api/resource-pool/m3u8/decode/by/path',
+        M3U8_PREVIEW_PROXY: 'https://mdaiapi.2346dv1m.work/api/v1/m3u8/proxy',
         RENDER_EVERY_N: 3,
         RESTORE_ORIGINAL_EP: true,
         ACCEL_AD_TIMER: true,
@@ -178,6 +186,114 @@
         return location.origin + getUrlPrefix() + '/short-dramas/' + dramaId + '/episodes/' + ep;
     }
 
+    // ==================== 播放地址改写（★v17.15） ====================
+    // 详情接口给的是 CDN 裸地址（…/jpd/2026…/xxx.m3u8）。这类地址不带任何鉴权参数，
+    // 直接请求必得 403（实测：UA / Referer / Origin 任意组合、甚至真实浏览器顶层导航均 403，
+    // 同域图片却是 200 —— 说明不是防盗链，而是该路径只能经解码代理取）。
+    // 站点播放器（assets/videoPlayback-*.js）的做法是改写成：
+    //   /api/resource-pool/m3u8/decode/by/path?path=<去掉前导斜杠的路径>
+    // 代理返回的清单里分片已带 auth_key，落到签名 CDN，可直连下载。
+    function toPlayableUrl(raw) {
+        if (!raw || typeof raw !== 'string') return raw;
+        if (!CONFIG.REWRITE_PROXY) return raw;
+
+        const viaProxy = p => (/^short-drama-preview\//i.test(p)
+            ? CONFIG.M3U8_PREVIEW_PROXY
+            : CONFIG.M3U8_PROXY) + '?path=' + encodeURIComponent(p);
+
+        // 接口偶尔直接给相对路径（jpe/…）。这种情况绝不能拿去和播放页碰成
+        // /media/short-dramas/355/jpe/… —— 拼出来的地址连前缀规则都对不上。
+        const bare = raw.replace(/^\/+/, '');
+        if (/^(?:jp[a-z]|short-drama-preview)\/[^\s?]*\.m3u8$/i.test(bare)) return viaProxy(bare);
+
+        let u;
+        try { u = new URL(raw, location.href); } catch (e) { return raw; }
+
+        const p = u.pathname || '';
+        if (/\/api\/v1\/m3u8\/proxy$/i.test(p)) return raw;       // 已经是预览代理地址
+        if (/\/m3u8\/decode\/by\/path$/i.test(p)) return raw;     // 已经是解码代理地址
+
+        const path = p.replace(/^\/+/, '');
+        if (!path || !/\.m3u8$/i.test(path)) return raw;
+        if (/^short-drama-preview\//i.test(path)) return viaProxy(path);
+
+        // 与站点判定一致：媒体路径（jpd/jpe/jpf/jpg）且本身不带 query 的裸地址才需要改写
+        if (!/^jp[a-z]\//i.test(path) || u.search) return raw;
+        return viaProxy(path);
+    }
+
+    // ==================== ★v17.14 清单直取 ====================
+    // 站点详情接口一次返回整部剧的 videoUrl；走它就不用逐集点播放、不必等 pre-roll 广告。
+    // 油猴用原生 GM_xmlhttpRequest；扩展里 gm-shim 会转成后台 fetch（不受 CORS 限制）。
+    function gmGetText(url, timeoutMs) {
+        return new Promise((resolve, reject) => {
+            let done = false;
+            const finish = (ok, value) => { if (done) return; done = true; ok ? resolve(value) : reject(value); };
+            try {
+                GM_xmlhttpRequest({
+                    method: 'GET', url, timeout: timeoutMs || CONFIG.API_TIMEOUT_MS,
+                    onload: r => {
+                        const st = r && Number(r.status);
+                        if (st >= 200 && st < 300) finish(true, String((r && r.responseText) || ''));
+                        else finish(false, new Error('接口 HTTP ' + st));
+                    },
+                    onerror: e => finish(false, new Error((e && e.error) || (e && e.message) || '接口请求失败')),
+                    ontimeout: () => finish(false, new Error('接口请求超时')),
+                });
+            } catch (e) { finish(false, e); }
+        });
+    }
+
+    async function fetchPlaylist(dramaId) {
+        if (!dramaId) return null;
+        const api = CONFIG.API_BASE + '/short-dramas/' + encodeURIComponent(dramaId) + '?productId=1';
+        let json;
+        try {
+            const text = await gmGetText(api);
+            json = JSON.parse(text);
+            if (!json || json.code !== 200 || !json.data) throw new Error('返回格式异常');
+        } catch (e) {
+            console.log('[2048ai] 清单接口不可用，回退逐集抓取：' + ((e && e.message) || e));
+            return null;
+        }
+
+        const episodes = Array.isArray(json.data.episodes) ? json.data.episodes : [];
+        // 接口里偶发相对地址（如 jpf/2026.../x.m3u8）。用同剧任意一条绝对地址取媒体域名，
+        // 否则相对地址会被插件按「当前播放页」解析，推出一条根本打不开的链接。
+        let mediaBase = '';
+        for (const e of episodes) {
+            try {
+                const u = new URL(String((e && e.videoUrl) || ''));
+                if (u.protocol === 'https:' || u.protocol === 'http:') { mediaBase = u.origin + '/'; break; }
+            } catch (_) { }
+        }
+        const seen = new Set();
+        const results = [];
+        for (const e of episodes) {
+            const ep = Number(e && e.episodeNo);
+            let videoUrl = String((e && e.videoUrl) || '');
+            if (videoUrl && mediaBase && !/^https?:\/\//i.test(videoUrl)) {
+                try { videoUrl = new URL(videoUrl, mediaBase).href; } catch (_) { }
+            }
+            if (!Number.isInteger(ep) || ep <= 0 || seen.has(ep) || !isM3u8Url(videoUrl)) continue;
+            seen.add(ep);
+            results.push({
+                url: buildEpisodeUrl(dramaId, ep),
+                title: '第' + ep + '集',
+                dateText: '', timestamp: ep,
+                epInfo: { start: ep, end: ep },
+                baseTitle: cleanDramaTitle(json.data.title || '') || ('短剧' + dramaId),
+                videos: [toPlayableUrl(videoUrl)],
+            });
+        }
+        if (!results.length) {
+            console.log('[2048ai] 清单接口没有可用 m3u8，回退逐集抓取');
+            return null;
+        }
+        results.sort((a, b) => a.epInfo.start - b.epInfo.start);
+        return results;
+    }
+
     // ==================== m3u8 收集器 ====================
     const TRACKER = { byEp: new Map(), onChange: null, dramaId: null };
 
@@ -199,6 +315,7 @@
 
         let abs = rawUrl;
         try { abs = new URL(rawUrl, location.href).href; } catch (e) {}
+        abs = toPlayableUrl(abs);
         // ★v17.12 去掉纯 #片段，避免同一条地址因 fragment 不同被算两条
         const key = abs.split('#')[0];
 
@@ -305,7 +422,7 @@
             } catch (e) {}
         };
 
-        console.log('[2048ai] ✅ Hook 已安装 (v17.12)');
+        console.log('[2048ai] ✅ Hook 已安装 (v17.14)');
     })();
 
     // ==================== 广告倒计时加速 ====================
@@ -349,7 +466,7 @@
         try { wSi.toString = () => _str_si; } catch (e) {}
         window.setInterval = wSi;
 
-        console.log('[2048ai] ⏩ 广告倒计时加速已启用 (v17.12)');
+        console.log('[2048ai] ⏩ 广告倒计时加速已启用 (v17.14)');
     })();
 
     // ==================== ★v17.12 广告统一用 CSS 隐藏 ====================
@@ -529,8 +646,20 @@
         '[aria-label*="推广入口"]',
         '[aria-label*="广告入口"]',
         '[class*="v32-placement"]',
-        // ★v17.12 移除了 [class*="v32-list-footer"]：它很可能是"加载更多集数"的
-        // 底栏，隐藏后分段列表点不出来，属于误伤。
+        // ★v17.13 恢复 v32-list-footer：从站点前端包 AdV32ListFooter 组件确认，
+        // 它只渲染 R10 banner + R09 icon 两个广告位，没有"加载更多集数"逻辑
+        // （那个是 .short-drama-home__load-more，不受影响）。v17.12 的移除是误判。
+        '[class*="v32-list-footer"]',
+        // ★v17.13 真站开发者调试补齐：以下节点在首页/播放页可见，旧规则一条都没命中，
+        // 只写 CSS 隐藏、节点留在 DOM 里给 Vue 用（v17.12 的教训）。
+        'section[aria-label*="Banner 广告"]',
+        '[class*="v32-banner"]',
+        '[class*="v32-feed-slot"]',
+        '[class*="sandboxed-ad-html"]',   // 广告 iframe（srcdoc）
+        '[class*="between-ad"]',
+        '[class*="return-home-top-ad"]',
+        '[class*="app-download-backdrop"]',
+        '[class*="app-download-prompt"]',
     ];
     const SOFT_AD_SELECTORS = [
         '[class*="popup-ad"]', '[class*="ad-popup"]', '[class*="ad-modal"]',
@@ -1226,6 +1355,32 @@
         const dramaId = getCurrentDramaId();
         if (!dramaId) { setStatus('❌ 当前页面不是剧集页'); return; }
 
+        // ★v17.14 清单直取：一次请求拿整部剧的 m3u8，不点集数按钮、不等 pre-roll 广告。
+        // 接口不可用/没地址时才走原来的逐集抓取，保证老行为仍在。
+        isRunning = true;
+        state.shouldStop = false;
+        setStartButtonState(true);
+        setStatus('正在读取整部剧清单...');
+        const direct = await fetchPlaylist(dramaId);
+        if (state.shouldStop) {
+            isRunning = false;
+            setStartButtonState(false);
+            return;
+        }
+        if (direct && direct.length) {
+            TRACKER.byEp.clear();
+            TRACKER.dramaId = dramaId;
+            renderResults(direct);
+            persistResults(direct, true);
+            try { GM_setValue('2048ai_last_result', JSON.stringify(direct)); } catch (e) {}
+            const n = direct.reduce((s, r) => s + r.videos.length, 0);
+            console.log('[2048ai] ⚡ 清单直取 ' + direct.length + ' 集 / ' + n + ' 条 m3u8，跳过逐集广告等待');
+            setStatus(`✅ 清单直取完成 · ${direct.length} 集 · M3U8=${n} · 未等待广告`);
+            isRunning = false;
+            setStartButtonState(false);
+            return;
+        }
+
         setStatus('正在采集全部集数...');
         const eps = await extractAllEpisodeNumbers();
         if (!eps.length) { setStatus('❌ 未找到剧集列表'); return; }
@@ -1342,21 +1497,23 @@
         state.shouldStop = false;
     }
 
-    function crawlCurrentPageOnly() {
+    async function crawlCurrentPageOnly() {
         ensurePanel();
         const info = parseEpisodeInfo(location.pathname);
         if (!info) { alert('当前页面不是剧集页'); return; }
         trackerCheckDrama();
         const ep = info.episode;
         const dramaId = info.dramaId;
+        const playlist = await fetchPlaylist(dramaId);
+        const direct = playlist && playlist.find(r => r.epInfo.start === ep);
         const set = TRACKER.byEp.get(ep);
-        const videos = set ? Array.from(set) : [];
+        const videos = direct ? direct.videos : (set ? Array.from(set) : []);
         const result = {
             url: location.href,
             title: `第${ep}集`,
             dateText: '', timestamp: ep,
             epInfo: { start: ep, end: ep },
-            baseTitle: extractDramaTitle() || ('短剧' + dramaId),
+            baseTitle: (direct && direct.baseTitle) || extractDramaTitle() || ('短剧' + dramaId),
             videos,
         };
         renderResults([result]);
@@ -1364,7 +1521,7 @@
         if (!videos.length) {
             setStatus(`⚠️ 第${ep}集暂无 m3u8，请等待视频加载或手动点一下集数按钮`);
         } else {
-            setStatus(`✅ 当前页提取完成 · 第${ep}集 · ${videos.length} 个`);
+            setStatus(`✅ 当前页提取完成 · 第${ep}集 · ${videos.length} 个${direct ? '（清单直取）' : ''}`);
         }
     }
 

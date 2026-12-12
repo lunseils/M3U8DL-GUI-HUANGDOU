@@ -26,6 +26,25 @@
   const CURRENT_SEL = '#duanju-current';
   const HIDE_STYLE_ID = 'm3u8dl-panel-hidden';
 
+  // 路由标记：这一帧属于哪个文档、文档里换过几次页。
+  //
+  // 为什么要报给后台：SPA 站换剧不重新加载文档，脚本面板和它画出来的行都还留在 DOM 上，
+  // 后台若无条件把面板里的行当成「当前这一页的结果」，就会把上一部剧的链接收进新剧的列表
+  // （用户看到的就是「清空记录后，新剧页跑出来的还是上一部的集」）。
+  //
+  // pushState 的钩子只在隔离世界里生效，页面自己（MAIN world）调 pushState 我们看不到，
+  // 所以在每次被查询时比一次 href：变了就把代次 +1。查询发生在「运行脚本抓取」与每拍收行时，
+  // 足够覆盖换剧这个动作。
+  const DOC_ID = Math.random().toString(36).slice(2, 10);
+  let routeGen = 0;
+  let routeHref = location.href;
+
+  function routeState() {
+    const href = location.href;
+    if (href !== routeHref) { routeHref = href; routeGen += 1; }
+    return { doc: DOC_ID, gen: routeGen, href };
+  }
+
   // 只收播放列表：面板偶尔混进 mp4 / 封面图，推过去只会变成一条必然失败的任务
   const MEDIA_RE = /\.(?:m3u8|mpd)(?:$|[?#])/i;
 
@@ -58,6 +77,18 @@
    * 不是 http(s) 或不是播放列表的返回空串，由调用方丢掉。
    */
   function cleanUrl(raw, base) {
+    const s = pageUrl(raw, base);
+    return s && MEDIA_RE.test(s) ? s : '';
+  }
+
+  /**
+   * 页面地址（不是媒体地址）的清洗：还原实体、去掉粘贴带上的引号、按当前页补全。
+   *
+   * 行的 `data-video-referer` 写的就是「这一集所在的页面」，不是 m3u8 —— 以前这里套用了
+   * cleanUrl，媒体后缀那道过滤会把页面地址整条拒掉，于是每行的 referer 都退化成「当前页」：
+   * 在列表页整部剧一次抓完时，所有任务带的都是列表页，而不是各自那一集的地址。
+   */
+  function pageUrl(raw, base) {
     let s = decodeText(raw).trim();
     if (!s) return '';
     s = s.replace(/^[\s"'`(<\[【]+/, '').replace(/[\s"'`)>\]】，,。；;、]+$/, '');
@@ -65,7 +96,7 @@
     try {
       const u = new URL(s, base || location.href);
       if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
-      return MEDIA_RE.test(u.href) ? u.href : '';
+      return u.href;
     } catch (_) {
       return '';
     }
@@ -121,10 +152,14 @@
       const key = streamKey(url);
       if (seen.has(key)) continue;
       seen.add(key);
+      // 行自己写的参考页（脚本逐集抓的时候就是那一集的地址）；没写时才兜底到本文档。
+      // refFrom 让调用方分得清这两种情况：兜底的地址不能拿来证明「这一行属于当前这部剧」。
+      const rawRef = pageUrl(el.getAttribute('data-video-referer'), location.href);
       out.push({
         url,
         name: rowName(el),
-        referer: cleanUrl(el.getAttribute('data-video-referer'), location.href) || location.href,
+        referer: rawRef || location.href,
+        refFrom: rawRef ? 'row' : 'page',
       });
     }
     return out;
@@ -195,6 +230,7 @@
       return {
         ok: true,
         href: location.href,
+        route: routeState(),
         title: document.title || '',
         panel: panelState(),
       };
@@ -202,7 +238,7 @@
 
     /** 脚本已经跑出来的结果 */
     agentRows() {
-      return { ok: true, rows: rows(), panel: panelState(), href: location.href };
+      return { ok: true, rows: rows(), panel: panelState(), href: location.href, route: routeState() };
     },
 
     /** 显示 / 隐藏脚本面板：插件运行时默认藏起来，用户想在页面上看时再放出来 */

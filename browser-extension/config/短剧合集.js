@@ -1,7 +1,8 @@
 // ==UserScript==
 // @name         短剧 M3U8 爬取器合集（8 站合一 · 域名自动分发）
 // @namespace    http://tampermonkey.net/
-// @version      1.1
+// @version      1.3
+// @note         野果模块内联自 config/野果短剧.js（v18.10）—— 改野果时必须两处同步，否则合集里的旧模块会盖掉单站脚本
 // @description  整合 57短剧 / 2048 / 橙果 / 黄瓜 / 黄果 / 荔枝 / 野果 / 柚子；按域名自动启用对应模块，保留各站点原有 Hook 逻辑
 // @author       You
 // @run-at       document-start
@@ -219,13 +220,13 @@ let k=[],R=null;function j(){return k}function I(e,t){if(k=e||[],t){R&&(clearTim
 function A(e,t){return e.map(e=>{const n=location.origin+"/video/"+t.id+"/"+(1===e.ep?"":"ep-"+e.ep+"/"),o=e.urls&&e.urls.length?e.urls.slice():e.url?[e.url]:[];return{url:n,title:`第${s(e.ep)}集`,timestamp:e.ep,epInfo:{start:e.ep,end:e.ep},baseTitle:t.name,videos:o,_error:e.error||(o.length?null:"未捕获")}})}
 function O(e,t,n){const o=function(){let e=document.getElementById("duanju-ctxmenu");return e||(e=document.createElement("div"),e.id="duanju-ctxmenu",e.style.cssText="position:fixed;z-index:2147483647;background:#27272a;color:#e4e4e7;border:1px solid #3f3f46;border-radius:6px;padding:4px 0;min-width:240px;box-shadow:0 10px 30px rgba(0,0,0,0.65);font:12px/1.5 ui-monospace,Menlo,monospace;display:none;user-select:none;",document.body.appendChild(e),document.addEventListener("click",()=>{e.style.display="none"},!0),document.addEventListener("contextmenu",t=>{t.target.closest("#duanju-ctxmenu")||(e.style.display="none")},!0),document.addEventListener("scroll",()=>{e.style.display="none"},!0),window.addEventListener("blur",()=>{e.style.display="none"}),document.addEventListener("keydown",t=>{"Escape"===t.key&&(e.style.display="none")}),e)}();o.innerHTML=n.map((e,t)=>`<div class="duanju-ctx-item" data-idx="${t}" style="padding:6px 14px;cursor:pointer;white-space:nowrap;">${i(e.label)}</div>`).join(""),o.style.display="block",o.style.left="0px",o.style.top="0px";const r=o.getBoundingClientRect();let a=e,l=t;a+r.width>window.innerWidth-4&&(a=window.innerWidth-r.width-8),l+r.height>window.innerHeight-4&&(l=window.innerHeight-r.height-8),a<4&&(a=4),l<4&&(l=4),o.style.left=a+"px",o.style.top=l+"px",o.querySelectorAll(".duanju-ctx-item").forEach(e=>{e.onmouseenter=()=>e.style.background="#3f3f46",e.onmouseleave=()=>e.style.background="transparent",e.onclick=t=>{t.stopPropagation();const r=+e.dataset.idx;try{n[r].onClick()}catch(e){console.error(e)}o.style.display="none"}})}function D(e,n,o){const r=g(),a=[{label:"📋 复制 m3u8 地址",onClick:()=>u(e).then(()=>N("✅ 已复制 m3u8 地址"))},{label:"📋 复制文件名",onClick:()=>u(n+".ts").then(()=>N("✅ 已复制文件名"))},{label:"📋 复制 Fluent-M3U8 条目（3 字段）",onClick:()=>u(z(n,e,o)).then(()=>N("✅ 已复制 Fluent-M3U8"))}];return r&&a.push({label:"🔑 复制 x-cdn-auth 头",onClick:()=>u(`${r.key}: ${r.value}`).then(()=>N("✅ 已复制 x-cdn-auth"))}),a.push({label:"📋 复制 yt-dlp 命令（备用）",onClick:()=>u(function(e,n,o){const r=t.SAVE_DIR?t.SAVE_DIR.replace(/\\/g,"/"):"",a=[`yt-dlp "${l(e)}"`];a.push(`-o "${l((n||"video")+".%(ext)s")}"`),r&&a.push(`-P "${l(r)}"`);t.EMBED_REFERER&&a.push(`--referer "${l(o||location.href)}"`);t.EMBED_USER_AGENT&&a.push(`--user-agent "${l(t.USER_AGENT)}"`);if(t.EMBED_COOKIE){const e=document.cookie||"";e&&a.push(`--add-header "Cookie: ${l(e)}"`)}t.EMBED_ORIGIN&&a.push(`--add-header "Origin: ${l(location.origin)}"`);const i=g();i&&t.EMBED_CDN_AUTH&&a.push(`--add-header "${i.key}: ${l(i.value)}"`);return a.join(" ")}
 (e,n,o)).then(()=>N("✅ 已复制 yt-dlp 命令"))},{label:"🌐 在新标签页打开",onClick:()=>{window.open(e,"_blank")}}),a}
-function U(){let e=document.getElementById("duanju-panel");if(e)return e;var n;e=document.createElement("div"),e.id="duanju-panel",e.style.cssText="position:fixed;top:12px;right:12px;z-index:2147483646;width:780px;max-width:94vw;max-height:90vh;overflow:auto;background:#18181b;color:#e4e4e7;font:12px/1.55 ui-monospace,Menlo,monospace;padding:14px;border-radius:10px;box-shadow:0 12px 48px rgba(0,0,0,0.75);border:1px solid #3f3f46;",e.innerHTML=`\n                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">\n                    <b style="color:#fff;font-size:13px;">⚡ 黄果短剧 · Fluent-M3U8 三字段 v20.4</b>\n                    <button id="duanju-close" style="padding:3px 10px;cursor:pointer;background:#3f3f46;color:#e4e4e7;border:none;border-radius:4px;">✕</button>\n                </div>\n                <div style="margin-bottom:10px;display:flex;align-items:center;flex-wrap:wrap;gap:8px;">\n                    <button id="duanju-start" style="padding:8px 18px;cursor:pointer;background:#2563eb;color:#fff;border:none;border-radius:6px;font-weight:bold;font-size:13px;">🚀 并发深度爬取</button>\n                    <button id="duanju-current" style="padding:8px 18px;cursor:pointer;background:#7c3aed;color:#fff;border:none;border-radius:6px;font-weight:bold;font-size:13px;">🎬 抓取当前页</button>\n                    <button id="duanju-stop" style="padding:8px 12px;cursor:pointer;background:#dc2626;color:#fff;border:none;border-radius:6px;font-weight:bold;font-size:13px;display:none;">⏹ 停止</button>\n                    <label style="color:#a1a1aa;font-size:11px;"><input id="duanju-referer" type="checkbox" ${t.EMBED_REFERER?"checked":""}> Referer</label>\n                    <label style="color:#a1a1aa;font-size:11px;"><input id="duanju-ua" type="checkbox" ${t.EMBED_USER_AGENT?"checked":""}> UA</label>\n                    <label style="color:#a1a1aa;font-size:11px;"><input id="duanju-cookie" type="checkbox" ${t.EMBED_COOKIE?"checked":""}> Cookie</label>\n                    <label style="color:#a1a1aa;font-size:11px;"><input id="duanju-origin" type="checkbox" ${t.EMBED_ORIGIN?"checked":""}> Origin</label>\n                    <label style="color:#a1a1aa;font-size:11px;"><input id="duanju-cdnauth" type="checkbox" ${t.EMBED_CDN_AUTH?"checked":""}> x-cdn-auth</label>\n                    <span id="duanju-start-hint" style="color:#71717a;font-size:11px;flex-basis:100%;">就绪 · 并发=${t.IFRAME_CONCURRENCY} · 单集超时=${t.IFRAME_TIMEOUT_MS/1e3}s</span>\n                </div>\n                <div style="margin-bottom:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">\n                    <label style="color:#a1a1aa;font-size:11px;display:flex;align-items:center;gap:4px;flex:1;min-width:280px;">保存目录:\n                        <input id="duanju-savedir" type="text" value="${t.SAVE_DIR}" style="flex:1;background:#27272a;border:1px solid #3f3f46;color:#e4e4e7;border-radius:4px;padding:4px 8px;font:inherit;">\n                    </label>\n                    <span style="color:#71717a;font-size:11px;">字段: <b style="color:#22d3ee;">name|url|完整请求</b></span>\n                </div>\n                <div id="duanju-auth-info" style="margin-bottom:10px;padding:6px 10px;background:#14532d;border:1px solid #166534;border-radius:5px;color:#4ade80;font-size:11px;line-height:1.5;"></div>\n                <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;align-items:center;">\n                    <button id="duanju-copy-m3u8" style="padding:6px 16px;cursor:pointer;background:#0891b2;color:#fff;border:none;border-radius:5px;font-weight:bold;font-size:12px;">📋 复制 Fluent-M3U8</button>\n                    <button id="duanju-copy-auth" style="padding:6px 14px;cursor:pointer;background:#ca8a04;color:#fff;border:none;border-radius:5px;font-weight:bold;font-size:12px;">🔑 复制 x-cdn-auth</button>\n                    <button id="duanju-preview" style="padding:5px 12px;cursor:pointer;background:#3f3f46;color:#e4e4e7;border:none;border-radius:5px;">预览</button>\n                    <button id="duanju-log-toggle" style="padding:5px 12px;cursor:pointer;background:#3f3f46;color:#e4e4e7;border:none;border-radius:5px;">📜 日志</button>\n                    <button id="duanju-debug-toggle" style="padding:5px 12px;cursor:pointer;background:#3f3f46;color:#a1a1aa;border:none;border-radius:5px;">🐛 Debug: OFF</button>\n                    <button id="duanju-status-toggle" style="padding:5px 12px;cursor:pointer;background:#3f3f46;color:#e4e4e7;border:none;border-radius:5px;">📊 状态</button>\n                </div>\n                <div id="duanju-aux-bar" style="display:none;gap:6px;flex-wrap:wrap;margin-bottom:10px;align-items:center;">\n                    <button id="duanju-log-copy" style="padding:5px 12px;cursor:pointer;background:#3f3f46;color:#e4e4e7;border:none;border-radius:5px;">📋 复制日志</button>\n                    <button id="duanju-log-download" style="padding:5px 12px;cursor:pointer;background:#3f3f46;color:#e4e4e7;border:none;border-radius:5px;">💾 下载</button>\n                    <button id="duanju-log-clear" style="padding:5px 12px;cursor:pointer;background:#7f1d1d;color:#e4e4e7;border:none;border-radius:5px;">🗑 清空日志</button>\n                    <label style="color:#a1a1aa;font-size:11px;cursor:pointer;"><input id="duanju-autoscroll" type="checkbox" checked> 自动滚动</label>\n                    <span id="duanju-log-count" style="color:#71717a;font-size:11px;align-self:center;"></span>\n                </div>\n                <div id="duanju-status" style="color:#a1a1aa;margin-bottom:6px;">就绪</div>\n                <div id="duanju-progress" style="display:none;margin-bottom:10px;">\n                    <div style="height:6px;background:#27272a;border-radius:3px;overflow:hidden;">\n                        <div id="duanju-progress-bar" style="height:100%;width:0%;background:linear-gradient(90deg,#2563eb,#16a34a);transition:width 0.15s;"></div>\n                    </div>\n                </div>\n                <div id="duanju-summary" style="margin-bottom:10px;color:#a1a1aa;"></div>\n                <div id="duanju-list"></div>\n                <pre id="duanju-preview-box" style="display:none;margin-top:12px;padding:10px;background:#0a0a0a;border-radius:6px;max-height:300px;overflow:auto;color:#4ade80;font-size:11px;white-space:pre-wrap;word-break:break-all;"></pre>\n                <pre id="duanju-log-box" style="display:none;margin-top:12px;padding:10px;background:#0a0a0a;border-radius:6px;max-height:360px;overflow:auto;font-size:11px;white-space:pre-wrap;word-break:break-all;line-height:1.5;"></pre>\n                <pre id="duanju-status-box" style="display:none;margin-top:12px;padding:10px;background:#0a0a0a;border-radius:6px;max-height:280px;overflow:auto;color:#67e8f9;font-size:11px;white-space:pre-wrap;word-break:break-all;line-height:1.5;"></pre>\n            `,document.body.appendChild(e),(n=e.querySelector("#duanju-list"))&&!n.__duanjuCtxBound&&(n.__duanjuCtxBound=!0,n.addEventListener("contextmenu",e=>{const t=e.target.closest(".duanju-video-row");if(!t)return;e.preventDefault(),e.stopPropagation();const n=t.dataset.videoUrl||"",o=t.dataset.videoName||"video",r=t.dataset.videoReferer||location.href;n&&O(e.clientX,e.clientY,D(n,o,r))})),B(),C(),e.querySelector("#duanju-close").onclick=()=>e.remove(),e.querySelector("#duanju-start").onclick=()=>K(),e.querySelector("#duanju-stop").onclick=()=>{r.shouldStop=!0,y.warn("用户请求停止"),N("⏹ 已请求停止")},e.querySelector("#duanju-current").onclick=()=>{setTimeout(()=>{try{Y()}catch(e){N("❌ "+e.message)}},0)},e.querySelector("#duanju-referer").onchange=e=>{t.EMBED_REFERER=e.target.checked},e.querySelector("#duanju-ua").onchange=e=>{t.EMBED_USER_AGENT=e.target.checked},e.querySelector("#duanju-cookie").onchange=e=>{t.EMBED_COOKIE=e.target.checked},e.querySelector("#duanju-origin").onchange=e=>{t.EMBED_ORIGIN=e.target.checked},e.querySelector("#duanju-cdnauth").onchange=e=>{t.EMBED_CDN_AUTH=e.target.checked,C()},e.querySelector("#duanju-savedir").oninput=e=>{t.SAVE_DIR=e.target.value.trim()},e.querySelector("#duanju-copy-m3u8").onclick=()=>{const e=j();if(!e.length)return void alert("还没有爬取结果");const t=G(e);t.length?u(X(t)).then(()=>N("✅ 已复制 Fluent-M3U8（3 字段）")):alert("没有可导出的 m3u8 地址")},e.querySelector("#duanju-copy-auth").onclick=()=>{const e=g();e?u(`${e.key}: ${e.value}`).then(()=>{N(`✅ 已复制: ${e.key}: ${e.value}`),y.ok(`x-cdn-auth = ${e.key}: ${e.value}`)}):alert("页面中没有 cdnAuthKey/cdnAuthValue")},e.querySelector("#duanju-preview").onclick=()=>{const n=e.querySelector("#duanju-preview-box");if("block"===n.style.display)return void(n.style.display="none");const o=j(),r=P(o,t.M3U8_OUTPUT_SUFFIX),a=X(G(o)),i=g(),l=i?`[第 3 字段] ${i.key} = ${i.value}\n`:"";n.textContent=`[保存目录] ${t.SAVE_DIR}\n[格式] Fluent-M3U8 3 字段：name|url|完整请求\n${l}━━━ ${r} ━━━\n\n`+(a||"(空)"),n.style.display="block"};const o=e.querySelector("#duanju-aux-bar"),a=e.querySelector("#duanju-log-box"),i=e.querySelector("#duanju-status-box"),l=e.querySelector("#duanju-log-toggle"),s=e.querySelector("#duanju-debug-toggle"),c=e.querySelector("#duanju-status-toggle");function d(){o.style.display="block"===a.style.display||"block"===i.style.display?"flex":"none"}l.onclick=()=>{const e="block"!==a.style.display;a.style.display=e?"block":"none",l.style.background=e?"#1e3a8a":"#3f3f46",d(),e&&(E(),x())},s.onclick=()=>{const e=!y.debugEnabled;y.setDebug(e),s.textContent="🐛 Debug: "+(e?"ON":"OFF"),s.style.color=e?"#4ade80":"#a1a1aa",s.style.background=e?"#14532d":"#3f3f46"},c.onclick=()=>{const e="block"!==i.style.display;i.style.display=e?"block":"none",c.style.background=e?"#1e3a8a":"#3f3f46",d(),e&&(S(),$||($=setInterval(S,500)))},e.querySelector("#duanju-log-copy").onclick=()=>{const e=y.toText();e?u(e).then(()=>N("✅ 日志已复制")):alert("暂无日志")},e.querySelector("#duanju-log-download").onclick=()=>{const e=y.toText();if(!e)return void alert("暂无日志");const t=new Blob([e],{type:"text/plain;charset=utf-8"}),n=URL.createObjectURL(t),o=new Date,r=e=>String(e).padStart(2,"0"),a=`huangguo_log_${o.getFullYear()}${r(o.getMonth()+1)}${r(o.getDate())}_${r(o.getHours())}${r(o.getMinutes())}${r(o.getSeconds())}.txt`,i=document.createElement("a");i.href=n,i.download=a,document.body.appendChild(i),i.click(),setTimeout(()=>{URL.revokeObjectURL(n),i.remove()},1e3)},e.querySelector("#duanju-log-clear").onclick=()=>{confirm("确定清空所有日志？")&&(y.clear(),y.info("日志已清空"))};const p=e.querySelector("#duanju-autoscroll");return p.checked=y.autoScroll,p.onchange=e=>y.setAutoScroll(e.target.checked),e}function C(){const e=document.getElementById("duanju-auth-info");if(!e)return;const n=g();if(n){const o=t.EMBED_CDN_AUTH?n.value:"(未启用)";e.style.background=t.EMBED_CDN_AUTH?"#14532d":"#422006",e.style.borderColor=t.EMBED_CDN_AUTH?"#166534":"#854d0e",e.style.color=t.EMBED_CDN_AUTH?"#4ade80":"#fbbf24",e.innerHTML=`✅ 3 字段模式已启用 · 第 3 字段 <b>${i(n.key)}</b> = <code>${i(o)}</code>`}else e.style.background="#422006",e.style.borderColor="#854d0e",e.style.color="#fbbf24",e.innerHTML="⚠️ 页面未发现 cdnAuthKey/cdnAuthValue，第 3 字段将为空"}function N(e){const t=document.getElementById("duanju-status");t&&(t.textContent=e)}function L(e,t){const n=document.getElementById("duanju-progress"),o=document.getElementById("duanju-progress-bar");n&&o&&(n.style.display="block",o.style.width=(t>0?Math.round(100*e/t):0)+"%")}function B(){const e=document.getElementById("duanju-progress");e&&(e.style.display="none")}function F(e){const n=document.getElementById("duanju-start"),o=document.getElementById("duanju-current"),r=document.getElementById("duanju-stop"),a=document.getElementById("duanju-start-hint");n&&(e?(n.disabled=!0,n.textContent="⏳ 爬取中...",n.style.background="#525252",o&&(o.disabled=!0,o.style.opacity="0.5"),r&&(r.style.display="inline-block"),a&&(a.textContent="正在并发加载 iframe 并 Hook m3u8…")):(n.disabled=!1,n.textContent="🚀 并发深度爬取",n.style.background="#2563eb",o&&(o.disabled=!1,o.style.opacity="1"),r&&(r.style.display="none"),a&&(a.textContent=`就绪 · 并发=${t.IFRAME_CONCURRENCY} · 单集超时=${t.IFRAME_TIMEOUT_MS/1e3}s`),B()))}
+function U(){let e=document.getElementById("duanju-panel");if(e)return e;var n;e=document.createElement("div"),e.id="duanju-panel",e.style.cssText="position:fixed;top:12px;right:12px;z-index:2147483646;width:780px;max-width:94vw;max-height:90vh;overflow:auto;background:#18181b;color:#e4e4e7;font:12px/1.55 ui-monospace,Menlo,monospace;padding:14px;border-radius:10px;box-shadow:0 12px 48px rgba(0,0,0,0.75);border:1px solid #3f3f46;",e.innerHTML=`\n                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">\n                    <b style="color:#fff;font-size:13px;">⚡ 黄果短剧 · Fluent-M3U8 三字段 v20.5</b>\n                    <button id="duanju-close" style="padding:3px 10px;cursor:pointer;background:#3f3f46;color:#e4e4e7;border:none;border-radius:4px;">✕</button>\n                </div>\n                <div style="margin-bottom:10px;display:flex;align-items:center;flex-wrap:wrap;gap:8px;">\n                    <button id="duanju-start" style="padding:8px 18px;cursor:pointer;background:#2563eb;color:#fff;border:none;border-radius:6px;font-weight:bold;font-size:13px;">🚀 并发深度爬取</button>\n                    <button id="duanju-current" style="padding:8px 18px;cursor:pointer;background:#7c3aed;color:#fff;border:none;border-radius:6px;font-weight:bold;font-size:13px;">🎬 抓取当前页</button>\n                    <button id="duanju-stop" style="padding:8px 12px;cursor:pointer;background:#dc2626;color:#fff;border:none;border-radius:6px;font-weight:bold;font-size:13px;display:none;">⏹ 停止</button>\n                    <label style="color:#a1a1aa;font-size:11px;"><input id="duanju-referer" type="checkbox" ${t.EMBED_REFERER?"checked":""}> Referer</label>\n                    <label style="color:#a1a1aa;font-size:11px;"><input id="duanju-ua" type="checkbox" ${t.EMBED_USER_AGENT?"checked":""}> UA</label>\n                    <label style="color:#a1a1aa;font-size:11px;"><input id="duanju-cookie" type="checkbox" ${t.EMBED_COOKIE?"checked":""}> Cookie</label>\n                    <label style="color:#a1a1aa;font-size:11px;"><input id="duanju-origin" type="checkbox" ${t.EMBED_ORIGIN?"checked":""}> Origin</label>\n                    <label style="color:#a1a1aa;font-size:11px;"><input id="duanju-cdnauth" type="checkbox" ${t.EMBED_CDN_AUTH?"checked":""}> x-cdn-auth</label>\n                    <span id="duanju-start-hint" style="color:#71717a;font-size:11px;flex-basis:100%;">就绪 · 并发=${t.IFRAME_CONCURRENCY} · 单集超时=${t.IFRAME_TIMEOUT_MS/1e3}s</span>\n                </div>\n                <div style="margin-bottom:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">\n                    <label style="color:#a1a1aa;font-size:11px;display:flex;align-items:center;gap:4px;flex:1;min-width:280px;">保存目录:\n                        <input id="duanju-savedir" type="text" value="${t.SAVE_DIR}" style="flex:1;background:#27272a;border:1px solid #3f3f46;color:#e4e4e7;border-radius:4px;padding:4px 8px;font:inherit;">\n                    </label>\n                    <span style="color:#71717a;font-size:11px;">字段: <b style="color:#22d3ee;">name|url|完整请求</b></span>\n                </div>\n                <div id="duanju-auth-info" style="margin-bottom:10px;padding:6px 10px;background:#14532d;border:1px solid #166534;border-radius:5px;color:#4ade80;font-size:11px;line-height:1.5;"></div>\n                <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;align-items:center;">\n                    <button id="duanju-copy-m3u8" style="padding:6px 16px;cursor:pointer;background:#0891b2;color:#fff;border:none;border-radius:5px;font-weight:bold;font-size:12px;">📋 复制 Fluent-M3U8</button>\n                    <button id="duanju-copy-auth" style="padding:6px 14px;cursor:pointer;background:#ca8a04;color:#fff;border:none;border-radius:5px;font-weight:bold;font-size:12px;">🔑 复制 x-cdn-auth</button>\n                    <button id="duanju-preview" style="padding:5px 12px;cursor:pointer;background:#3f3f46;color:#e4e4e7;border:none;border-radius:5px;">预览</button>\n                    <button id="duanju-log-toggle" style="padding:5px 12px;cursor:pointer;background:#3f3f46;color:#e4e4e7;border:none;border-radius:5px;">📜 日志</button>\n                    <button id="duanju-debug-toggle" style="padding:5px 12px;cursor:pointer;background:#3f3f46;color:#a1a1aa;border:none;border-radius:5px;">🐛 Debug: OFF</button>\n                    <button id="duanju-status-toggle" style="padding:5px 12px;cursor:pointer;background:#3f3f46;color:#e4e4e7;border:none;border-radius:5px;">📊 状态</button>\n                </div>\n                <div id="duanju-aux-bar" style="display:none;gap:6px;flex-wrap:wrap;margin-bottom:10px;align-items:center;">\n                    <button id="duanju-log-copy" style="padding:5px 12px;cursor:pointer;background:#3f3f46;color:#e4e4e7;border:none;border-radius:5px;">📋 复制日志</button>\n                    <button id="duanju-log-download" style="padding:5px 12px;cursor:pointer;background:#3f3f46;color:#e4e4e7;border:none;border-radius:5px;">💾 下载</button>\n                    <button id="duanju-log-clear" style="padding:5px 12px;cursor:pointer;background:#7f1d1d;color:#e4e4e7;border:none;border-radius:5px;">🗑 清空日志</button>\n                    <label style="color:#a1a1aa;font-size:11px;cursor:pointer;"><input id="duanju-autoscroll" type="checkbox" checked> 自动滚动</label>\n                    <span id="duanju-log-count" style="color:#71717a;font-size:11px;align-self:center;"></span>\n                </div>\n                <div id="duanju-status" style="color:#a1a1aa;margin-bottom:6px;">就绪</div>\n                <div id="duanju-progress" style="display:none;margin-bottom:10px;">\n                    <div style="height:6px;background:#27272a;border-radius:3px;overflow:hidden;">\n                        <div id="duanju-progress-bar" style="height:100%;width:0%;background:linear-gradient(90deg,#2563eb,#16a34a);transition:width 0.15s;"></div>\n                    </div>\n                </div>\n                <div id="duanju-summary" style="margin-bottom:10px;color:#a1a1aa;"></div>\n                <div id="duanju-list"></div>\n                <pre id="duanju-preview-box" style="display:none;margin-top:12px;padding:10px;background:#0a0a0a;border-radius:6px;max-height:300px;overflow:auto;color:#4ade80;font-size:11px;white-space:pre-wrap;word-break:break-all;"></pre>\n                <pre id="duanju-log-box" style="display:none;margin-top:12px;padding:10px;background:#0a0a0a;border-radius:6px;max-height:360px;overflow:auto;font-size:11px;white-space:pre-wrap;word-break:break-all;line-height:1.5;"></pre>\n                <pre id="duanju-status-box" style="display:none;margin-top:12px;padding:10px;background:#0a0a0a;border-radius:6px;max-height:280px;overflow:auto;color:#67e8f9;font-size:11px;white-space:pre-wrap;word-break:break-all;line-height:1.5;"></pre>\n            `,document.body.appendChild(e),(n=e.querySelector("#duanju-list"))&&!n.__duanjuCtxBound&&(n.__duanjuCtxBound=!0,n.addEventListener("contextmenu",e=>{const t=e.target.closest(".duanju-video-row");if(!t)return;e.preventDefault(),e.stopPropagation();const n=t.dataset.videoUrl||"",o=t.dataset.videoName||"video",r=t.dataset.videoReferer||location.href;n&&O(e.clientX,e.clientY,D(n,o,r))})),B(),C(),e.querySelector("#duanju-close").onclick=()=>e.remove(),e.querySelector("#duanju-start").onclick=()=>K(),e.querySelector("#duanju-stop").onclick=()=>{r.shouldStop=!0,y.warn("用户请求停止"),N("⏹ 已请求停止")},e.querySelector("#duanju-current").onclick=()=>{setTimeout(()=>{try{Y()}catch(e){N("❌ "+e.message)}},0)},e.querySelector("#duanju-referer").onchange=e=>{t.EMBED_REFERER=e.target.checked},e.querySelector("#duanju-ua").onchange=e=>{t.EMBED_USER_AGENT=e.target.checked},e.querySelector("#duanju-cookie").onchange=e=>{t.EMBED_COOKIE=e.target.checked},e.querySelector("#duanju-origin").onchange=e=>{t.EMBED_ORIGIN=e.target.checked},e.querySelector("#duanju-cdnauth").onchange=e=>{t.EMBED_CDN_AUTH=e.target.checked,C()},e.querySelector("#duanju-savedir").oninput=e=>{t.SAVE_DIR=e.target.value.trim()},e.querySelector("#duanju-copy-m3u8").onclick=()=>{const e=j();if(!e.length)return void alert("还没有爬取结果");const t=G(e);t.length?u(X(t)).then(()=>N("✅ 已复制 Fluent-M3U8（3 字段）")):alert("没有可导出的 m3u8 地址")},e.querySelector("#duanju-copy-auth").onclick=()=>{const e=g();e?u(`${e.key}: ${e.value}`).then(()=>{N(`✅ 已复制: ${e.key}: ${e.value}`),y.ok(`x-cdn-auth = ${e.key}: ${e.value}`)}):alert("页面中没有 cdnAuthKey/cdnAuthValue")},e.querySelector("#duanju-preview").onclick=()=>{const n=e.querySelector("#duanju-preview-box");if("block"===n.style.display)return void(n.style.display="none");const o=j(),r=P(o,t.M3U8_OUTPUT_SUFFIX),a=X(G(o)),i=g(),l=i?`[第 3 字段] ${i.key} = ${i.value}\n`:"";n.textContent=`[保存目录] ${t.SAVE_DIR}\n[格式] Fluent-M3U8 3 字段：name|url|完整请求\n${l}━━━ ${r} ━━━\n\n`+(a||"(空)"),n.style.display="block"};const o=e.querySelector("#duanju-aux-bar"),a=e.querySelector("#duanju-log-box"),i=e.querySelector("#duanju-status-box"),l=e.querySelector("#duanju-log-toggle"),s=e.querySelector("#duanju-debug-toggle"),c=e.querySelector("#duanju-status-toggle");function d(){o.style.display="block"===a.style.display||"block"===i.style.display?"flex":"none"}l.onclick=()=>{const e="block"!==a.style.display;a.style.display=e?"block":"none",l.style.background=e?"#1e3a8a":"#3f3f46",d(),e&&(E(),x())},s.onclick=()=>{const e=!y.debugEnabled;y.setDebug(e),s.textContent="🐛 Debug: "+(e?"ON":"OFF"),s.style.color=e?"#4ade80":"#a1a1aa",s.style.background=e?"#14532d":"#3f3f46"},c.onclick=()=>{const e="block"!==i.style.display;i.style.display=e?"block":"none",c.style.background=e?"#1e3a8a":"#3f3f46",d(),e&&(S(),$||($=setInterval(S,500)))},e.querySelector("#duanju-log-copy").onclick=()=>{const e=y.toText();e?u(e).then(()=>N("✅ 日志已复制")):alert("暂无日志")},e.querySelector("#duanju-log-download").onclick=()=>{const e=y.toText();if(!e)return void alert("暂无日志");const t=new Blob([e],{type:"text/plain;charset=utf-8"}),n=URL.createObjectURL(t),o=new Date,r=e=>String(e).padStart(2,"0"),a=`huangguo_log_${o.getFullYear()}${r(o.getMonth()+1)}${r(o.getDate())}_${r(o.getHours())}${r(o.getMinutes())}${r(o.getSeconds())}.txt`,i=document.createElement("a");i.href=n,i.download=a,document.body.appendChild(i),i.click(),setTimeout(()=>{URL.revokeObjectURL(n),i.remove()},1e3)},e.querySelector("#duanju-log-clear").onclick=()=>{confirm("确定清空所有日志？")&&(y.clear(),y.info("日志已清空"))};const p=e.querySelector("#duanju-autoscroll");return p.checked=y.autoScroll,p.onchange=e=>y.setAutoScroll(e.target.checked),e}function C(){const e=document.getElementById("duanju-auth-info");if(!e)return;const n=g();if(n){const o=t.EMBED_CDN_AUTH?n.value:"(未启用)";e.style.background=t.EMBED_CDN_AUTH?"#14532d":"#422006",e.style.borderColor=t.EMBED_CDN_AUTH?"#166534":"#854d0e",e.style.color=t.EMBED_CDN_AUTH?"#4ade80":"#fbbf24",e.innerHTML=`✅ 3 字段模式已启用 · 第 3 字段 <b>${i(n.key)}</b> = <code>${i(o)}</code>`}else e.style.background="#422006",e.style.borderColor="#854d0e",e.style.color="#fbbf24",e.innerHTML="⚠️ 页面未发现 cdnAuthKey/cdnAuthValue，第 3 字段将为空"}function N(e){const t=document.getElementById("duanju-status");t&&(t.textContent=e)}function L(e,t){const n=document.getElementById("duanju-progress"),o=document.getElementById("duanju-progress-bar");n&&o&&(n.style.display="block",o.style.width=(t>0?Math.round(100*e/t):0)+"%")}function B(){const e=document.getElementById("duanju-progress");e&&(e.style.display="none")}function F(e){const n=document.getElementById("duanju-start"),o=document.getElementById("duanju-current"),r=document.getElementById("duanju-stop"),a=document.getElementById("duanju-start-hint");n&&(e?(n.disabled=!0,n.textContent="⏳ 爬取中...",n.style.background="#525252",o&&(o.disabled=!0,o.style.opacity="0.5"),r&&(r.style.display="inline-block"),a&&(a.textContent="正在并发加载 iframe 并 Hook m3u8…")):(n.disabled=!1,n.textContent="🚀 并发深度爬取",n.style.background="#2563eb",o&&(o.disabled=!1,o.style.opacity="1"),r&&(r.style.display="none"),a&&(a.textContent=`就绪 · 并发=${t.IFRAME_CONCURRENCY} · 单集超时=${t.IFRAME_TIMEOUT_MS/1e3}s`),B()))}
 function P(e,n=""){const o=function(e){if(!e)return"untitled";let t=String(e).replace(/[<>:"/\\|?*\x00-\x1F]/g,"_").replace(/\s+/g," ").replace(/^[\s.]+|[\s.]+$/g,"").trim();return/^(CON|PRN|AUX|NUL|COM\d|LPT\d)$/i.test(t)&&(t="_"+t),t.length>80&&(t=t.slice(0,80).trim()),t||"untitled"}(function(e){const t=e.map(e=>(e.baseTitle||"").trim()).filter(Boolean);if(!t.length)return"黄果短剧";let n=t[0];for(let e=1;e<t.length;e++){let o=0;for(;o<n.length&&o<t[e].length&&n[o]===t[e][o];)o++;if(n=n.slice(0,o).trim(),!n)break}return n=n.replace(/[\s\-_·,，。.、:：]+$/,""),n&&n.length>=2?n:t[0]}(e));return o+(n||"")+t.OUTPUT_EXT}function q(e){const t=e.baseTitle||"",n=`第${s(e.seq)}集`,o=e.original||n;return t?`${t} ${o}`:o}function G(e){const t=[];for(const n of e){const e=(n.videos||[]).filter(c);if(!e.length)continue;const o=n.url||location.href,{start:r=0,end:a=0}=n.epInfo||{},i=r>0&&a>=r,l=i&&r===a,u=n.baseTitle||"";for(let n=0;n<e.length;n++){let a=0,c="";l&&e.length>1?(a=r,c=f(e[n],n),c&&(c="_"+c)):i&&(a=r+n);const d=a>0?`第${s(a)}集${c}`:"",p={url:e[n],seq:a>0?a:n+1,original:d,baseTitle:u,referer:o,name:""};p.name=q(p),t.push(p)}}return t}
 function H(e,n){const o=[];let r=null;try{r=new URL(e||location.href,location.href)}catch(e){}o.push("GET "+(r?r.href:e||"")+" HTTP/1.1"),r&&o.push("Host: "+r.host),o.push("Referer: "+(n||location.href));try{o.push("User-Agent: "+(t.USER_AGENT||navigator.userAgent||""))}catch(e){}try{const e=document.cookie||"";e&&o.push("Cookie: "+e)}catch(e){}try{o.push("Origin: "+location.origin)}catch(e){}
 try{if("function"==typeof getFingerprintHeaders){const t=getFingerprintHeaders(e);for(const e in t)null!=t[e]&&""!==t[e]&&o.push(e+": "+t[e])}}catch(e){}
 try{{const e=g();e&&e.key&&e.value&&o.push(e.key+": "+e.value)}}catch(e){}return o.join("; ")}function z(e,n,o){const r={name:d(e||"video"),url:d(n),referer:t.EMBED_REFERER?d(o||location.href):"",ua:t.EMBED_USER_AGENT?d(t.USER_AGENT):"",cookie:t.EMBED_COOKIE?p():"","full-request":H(n,o)};return t.M3U8_FIELDS.map(e=>null!=r[e]?String(r[e]):"").join(t.M3U8_FIELD_SEP)}function X(e){return e.map(e=>z(e.name,e.url,e.referer)).join("\n")}function V(e){const n=document.getElementById("duanju-list"),o=document.getElementById("duanju-summary");if(!n)return;const r=G(e),a=new Map;r.forEach(e=>a.set(e.url,e));const l=e.length?P(e,t.M3U8_OUTPUT_SUFFIX):"—";let s="";e.forEach((e,t)=>{s+='<div style="margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid #27272a;">';const n=(e.videos||[]).filter(c),o=n.map(e=>a.get(e)?.name||"").filter(Boolean)[0]||e.title,r=n.length?"✅":e._error?"❌":"⏳";s+=`<div style="color:#fbbf24;font-weight:bold;">${r} [${t+1}] ${i(o)}</div>`,n.length?n.forEach(t=>{const n=a.get(t),o=n?n.name+".ts":"video.ts",r=n&&n.referer||e.url||location.href;s+=`<div class="duanju-video-row" data-video-url="${i(t)}" data-video-name="${i(n?n.name:"video")}" data-video-referer="${i(r)}" style="margin-left:6px;word-break:break-all;cursor:context-menu;padding:2px 4px;">\n                            <span style="color:#22d3ee;font-weight:bold;">${i(o)}</span>\n                            <div style="color:#4ade80;margin-left:6px;">${i(t)}</div>\n                        </div>`}):s+=`<div style="color:#f87171;margin-left:6px;font-size:11px;">❌ ${i(e._error||"未捕获 m3u8")}</div>`,s+="</div>"}),n.innerHTML=s;const u=e.reduce((e,t)=>e+(t.videos||[]).filter(c).length,0),d=e.filter(e=>(e.videos||[]).some(c)).length,p=e.filter(e=>!(e.videos||[]).some(c)).length,g=G(e);o.innerHTML=`\n                <span style="color:#4ade80;">✓ ${d}</span> /\n                <span style="color:#f87171;">✗ ${p}</span> · 共 ${e.length} 集 ·\n                <span style="color:#22d3ee;">${u}</span> 条<br>\n                <span style="color:#e4e4e7;">📄 文件名: </span><span style="color:#22d3ee;">${i(l)}</span>\n                <span style="color:#71717a;">(${g.length} 行 · 3 字段)</span>\n            `,I(e,!1),x()}
 async function W(e,n){if(r.shouldStop)return;if(_.has(e)&&_.get(e).length>0)return void y.info(`第${s(e)}集 ✅ 已捕获，跳过`);const o=n.replace(/\/$/,""),i=[];1===e&&i.push(n),i.push(n+"ep-"+e+"/"),e>1&&(i.push(o+"/?ep="+e),i.push(o+"/?__view=mobile&ep="+e),i.push(o+"/?from="+e));
-const l=[];i.forEach(e=>{l.indexOf(e)<0&&l.push(e)});for(let n=0;n<l.length;n++){if(r.shouldStop)return;if(_.has(e)&&_.get(e).length>0)return void(n>0&&y.ok(`第${s(e)}集 ✅ 通过 URL 变体捕获`));const o=l[n];y.info(`📺 第${s(e)}集 加载中… (尝试 ${n+1}/${l.length}) ${o}`);const i=document.createElement("iframe");i.style.cssText="position:fixed;left:0;top:0;width:2px;height:2px;opacity:0.01;pointer-events:none;border:0;z-index:-1;",i.setAttribute("allow","autoplay; encrypted-media");let c=null;const u=new Promise(t=>{c=n=>{n.detail&&n.detail.ep===e&&t("captured")},window.addEventListener("huangguo:m3u8",c),_.has(e)&&_.get(e).length>0&&t("captured")});i.src=o,document.body.appendChild(i);try{"timeout"===await Promise.race([u,a(t.IFRAME_TIMEOUT_MS).then(()=>"timeout")])&&await a(t.IFRAME_GRACE_MS);if(_.has(e)&&_.get(e).length>0){y.ok(`第${s(e)}集 ✅ 捕获`),c&&window.removeEventListener("huangguo:m3u8",c);try{i.remove()}catch(e){}return}}finally{c&&window.removeEventListener("huangguo:m3u8",c);try{i.remove()}catch(e){}}}y.warn(`第${s(e)}集 ⚠️ 所有 URL 变体均未捕获（手动播放后重试）`)}
+const l=[];i.forEach(e=>{l.indexOf(e)<0&&l.push(e)});for(let n=0;n<l.length;n++){if(r.shouldStop)return;if(_.has(e)&&_.get(e).length>0)return void(n>0&&y.ok(`第${s(e)}集 ✅ 通过 URL 变体捕获`));const o=l[n];y.info(`📺 第${s(e)}集 加载中… (尝试 ${n+1}/${l.length}) ${o}`);const i=document.createElement("iframe");i.style.cssText="position:fixed;left:0;top:0;width:2px;height:2px;opacity:0.01;pointer-events:none;border:0;z-index:-1;",i.setAttribute("allow","autoplay; encrypted-media");let c=null,h=null,dTimer=null;const u=new Promise(t=>{h=t;c=n=>{n.detail&&n.detail.ep===e&&t("captured")},window.addEventListener("huangguo:m3u8",c),_.has(e)&&_.get(e).length>0&&t("captured")});const d=()=>{if(r.shouldStop)return;if(!(_.has(e)&&_.get(e).length>0)){let n=[];try{n=(i.contentWindow&&i.contentWindow.performance?i.contentWindow.performance.getEntriesByType("resource"):[]).map(e=>e&&e.name).filter(e=>typeof e==="string"&&/m3u8/i.test(e))}catch(e){}n.length&&n.forEach(n=>w({url:n,ep:e,source:"performance"}))}if(_.has(e)&&_.get(e).length>0){h&&h("captured");return}dTimer=setTimeout(d,250)};i.src=o,document.body.appendChild(i);dTimer=setTimeout(d,200);try{"timeout"===await Promise.race([u,a(t.IFRAME_TIMEOUT_MS).then(()=>"timeout")])&&(await a(t.IFRAME_GRACE_MS),d());if(_.has(e)&&_.get(e).length>0){y.ok(`第${s(e)}集 ✅ 捕获`),c&&window.removeEventListener("huangguo:m3u8",c);dTimer&&clearTimeout(dTimer);try{i.remove()}catch(e){}return}}finally{c&&window.removeEventListener("huangguo:m3u8",c);dTimer&&clearTimeout(dTimer);try{i.remove()}catch(e){}}}y.warn(`第${s(e)}集 ⚠️ 所有 URL 变体均未捕获（手动播放后重试）`)}
 async function K(){if(n)return;U(),C();const e=T();if(!e)return y.error("无法从页面解析剧集信息（#videoInitialData 与 ld+json 均失败）"),void N("❌ 无法获取剧集信息");y.info("══════════════════════════════════════"),y.info(`🚀 并发深度爬取 | ${e.name} | 总集数=${e.total}`),y.info(`并发=${t.IFRAME_CONCURRENCY} · 单集超时=${t.IFRAME_TIMEOUT_MS/1e3}s`),y.info("输出：Fluent-M3U8 3 字段（name|url|完整请求）");const o=g();o&&y.info(`x-cdn-auth = ${o.key}: ${o.value}`),n=!0,r.shouldStop=!1,F(!0),L(0,e.total),window.__huangguo_captured&&window.__huangguo_captured.forEach(w);const a=location.origin+"/video/"+e.id+"/",i=performance.now();let l=0;for(let t=1;t<=e.total;t++)_.has(t)&&_.get(t).length>0&&l++;l>0&&y.info(`已有 ${l} 集已捕获，自动跳过`);let u=l;L(u,e.total);const d=[];for(let t=1;t<=e.total;t++)_.has(t)&&_.get(t).length>0||d.push(async()=>{r.shouldStop||(await W(t,a),u++,L(u,e.total),N(`⚡ ${u}/${e.total} · 第${s(t)}集完成`))});await async function(e,t){const n=new Set;for(const o of e){if(r.shouldStop)break;const e=Promise.resolve().then(()=>o());let a;a=e.finally(()=>n.delete(a)),n.add(a),n.size>=t&&await Promise.race(n)}await Promise.allSettled(Array.from(n))}(d,t.IFRAME_CONCURRENCY);const p=[];for(let t=1;t<=e.total;t++){const e=(_.get(t)||[]).filter(c),n=[];e.forEach(e=>{n.indexOf(e)<0&&n.push(e)}),p.push({ep:t,url:n[0]||null,urls:n,error:n.length?null:"未捕获"})}const f=A(p,e);V(f),I(f,!0);const h=p.filter(e=>e.url).length,m=p.length-h,b=((performance.now()-i)/1e3).toFixed(1);y.info("──────────────────────────────────────"),y.info(`📊 汇总: 成功 ${h} / 失败 ${m} / 总计 ${p.length} · 用时 ${b}s`),y.info("══════════════════════════════════════"),N(`✅ 完成 · ${h}/${p.length} 集 · 用时 ${b}s`),n=!1,F(!1),r.shouldStop=!1}function Y(){if(o)return;o=!0,setTimeout(()=>{o=!1},500),U();const e=T();if(!e)return void alert("无法获取剧集信息");const t=e.currentEp,n=(_.get(t)||[]).filter(c);if(!n.length)return y.warn(`当前页 第${t}集 尚未捕获 m3u8，请先播放视频`),void N("⚠️ 请先播放视频，Hook 会自动捕获");const r=A([{ep:t,url:n[0],urls:n,error:null}],e);V(r),I(r,!0),y.ok(`抓取当前页 · 第${t}集 · ${n.length} 个 m3u8`),N(`✅ 当前页第${t}集已提取`)}
 function J(){if(!document.body)return void setTimeout(J,100);y.load(),U();const e=document.getElementById("duanju-debug-toggle");e&&(e.textContent="🐛 Debug: "+(y.debugEnabled?"ON":"OFF"),e.style.color=y.debugEnabled?"#4ade80":"#a1a1aa",e.style.background=y.debugEnabled?"#14532d":"#3f3f46");const n=document.getElementById("duanju-autoscroll");n&&(n.checked=y.autoScroll),y.info(`面板已就绪 | ${location.host}${location.pathname}`),N("就绪，等待页面加载...");let o=0;const r=setInterval(()=>{o++;const e=T();if(e){clearInterval(r),C(),y.info(`SPA 就绪 | ${e.name} | ${e.total} 集`),N(`就绪 · ${e.name} · 共 ${e.total} 集`);const n=document.getElementById("duanju-start-hint");n&&(n.textContent=`就绪 · 并发=${t.IFRAME_CONCURRENCY} · 单集超时=${t.IFRAME_TIMEOUT_MS/1e3}s`)}else o>60&&(clearInterval(r),y.warn("页面 meta 加载超时"),N("⚠️ 页面 meta 加载超时"))},100)}GM_registerMenuCommand("🎬 抓取当前页视频",()=>{U();try{Y()}catch(e){alert("失败: "+e.message)}}),GM_registerMenuCommand("🚀 并发深度爬取",()=>{U(),K()}),GM_registerMenuCommand("🔑 复制 x-cdn-auth",()=>{const e=g();e?u(`${e.key}: ${e.value}`).then(()=>alert(`已复制: ${e.key}: ${e.value}`)):alert("页面中没有 cdnAuthKey/cdnAuthValue")}),GM_registerMenuCommand("🐛 切换 Debug 模式",()=>{U(),y.setDebug(!y.debugEnabled);const e=document.getElementById("duanju-debug-toggle");e&&(e.textContent="🐛 Debug: "+(y.debugEnabled?"ON":"OFF"),e.style.color=y.debugEnabled?"#4ade80":"#a1a1aa",e.style.background=y.debugEnabled?"#14532d":"#3f3f46")}),GM_registerMenuCommand("📜 导出日志到剪贴板",()=>{U();const e=y.toText();e?u(e).then(()=>alert("日志已复制（"+y.count()+" 条）")):alert("暂无日志")}),"loading"===document.readyState?document.addEventListener("DOMContentLoaded",J):J()}(),
 0===t.indexOf("/drama/")&&(/^liz\d+\.com$/.test(e)||/^lizdj\d+\.com$/.test(e))&&function(){const e="v20.6",t=new Map,n=new Set,o=function(){try{return window.top!==window.self}catch(e){return!0}}();
@@ -262,46 +263,1952 @@ async function Y(){if(!g){g=!0;try{F();const e=D();if(!e)return void alert("请�
 async function J(){if(p)return;F();const e=D();if(!e)return T.error("无法解析剧集信息"),void P("❌ 请进入播放页");T.info("══════════════════════════════════════"),T.info(`🚀 开始 | ${e.name} | ID=${e.id} | 总集=${e.total} | 当前=${e.currentEp}`),p=!0,f.shouldStop=!1,H(!0),q(0,e.total);const n=performance.now();l();const o=[];let r=0;const a=t.get(e.currentEp)||[];a.length?(o.push({ep:e.currentEp,url:a[0]}),T.ok(`第${b(e.currentEp)}集 ✅ [主窗口 Performance]`),r++,q(r,e.total)):T.warn(`第${b(e.currentEp)}集 ⚠️ 主窗口尚未捕获，将走 iframe`);const i=function(e){const t=new Map;document.querySelectorAll(".play-ep-grid a.play-ep").forEach(e=>{const n=e.getAttribute("href"),o=n?.match(/\/ep-(\d+)/);o&&t.set(parseInt(o[1],10),new URL(n,location.origin).href)});const n=[];for(let o=1;o<=e.total;o++)n.push({ep:o,url:t.get(o)||`${location.origin}/drama/${e.id||"drama"}/ep-${o}/`});return n}(e).filter(t=>t.ep!==e.currentEp||!a.length),c=i.map(({ep:t,url:n})=>async()=>{if(f.shouldStop)return r++,q(r,e.total),{ep:t,url:null,error:"已取消"};P(`⚡ ${r}/${e.total} · iframe 抓取第${b(t)}集...`);const o=await(a=n,i=t,new Promise(e=>{const t=document.createElement("iframe");t.style.cssText="position:fixed;left:-9999px;top:-9999px;width:1280px;height:720px;border:0;visibility:hidden;",t.src=a;let n=!1;const o=[];let r=null,l=null;const c=a=>{if(!n){n=!0,r&&clearTimeout(r),l&&window.removeEventListener("message",l);try{t.remove()}catch(e){}T.debug(`iframe 完成 · 第${i}集 · ${a} · 捕获=${o.length}`),e(o)}};l=e=>{e.data&&"liz-m3u8"===e.data.type&&e.data.ep===i&&(o.includes(e.data.url)||o.push(e.data.url),r&&clearTimeout(r),r=setTimeout(()=>c("captured"),s.IFRAME_SETTLE_MS))},window.addEventListener("message",l),t.addEventListener("load",()=>{try{const e=t.contentDocument;if(!e)return;setTimeout(()=>{try{const t=e.querySelector('.player__play, .vp-center button[aria-label="播放"]');t&&t.click()}catch(e){}},200)}catch(e){}}),setTimeout(()=>c("timeout"),s.IFRAME_TIMEOUT_MS),document.body.appendChild(t)}));var a,i;return r++,q(r,e.total),o.length?(T.ok(`第${b(t)}集 ✅ [iframe]`),{ep:t,url:o[0]}):(T.warn(`第${b(t)}集 ⚠️ iframe 未捕获`),{ep:t,url:null,error:"iframe 未捕获"})}),u=await async function(e,t){const n=[],o=[];for(const r of t){const a=Promise.resolve().then(()=>r());if(n.push(a),e<=t.length){const t=a.then(()=>o.splice(o.indexOf(t),1),()=>o.splice(o.indexOf(t),1));o.push(t),o.length>=e&&await Promise.race(o)}}return Promise.all(n)}(s.CONCURRENCY,c);o.push(...u),o.sort((e,t)=>e.ep-t.ep),K(N(o,e));const d=o.filter(e=>e.url).length,g=((performance.now()-n)/1e3).toFixed(1);T.info(`📊 完成: 成功 ${d}/${o.length} · 用时 ${g}s`),P(`✅ ${d}/${o.length} 集 · ${g}s`),p=!1,H(!1),f.shouldStop=!1}
 function Q(){if(!document.body)return void setTimeout(Q,100);T.load(),F();const t=document.getElementById("duanju-debug-toggle");t&&(t.textContent="🐛 Debug: "+(T.debugEnabled?"ON":"OFF"),t.style.color=T.debugEnabled?"#4ade80":"#a1a1aa",t.style.background=T.debugEnabled?"#14532d":"#3f3f46");const n=document.getElementById("duanju-autoscroll");n&&(n.checked=T.autoScroll),T.info(`面板就绪 (${e}) | ${location.host}${location.pathname}`);
 try{const e=d(location.href);T.debug("指纹头:\n"+Object.entries(e).map(([e,t])=>`  ${e}: ${t}`).join("\n"))}catch(e){}window.addEventListener("liz-m3u8",e=>{const{ep:t}=e.detail||{};T.ok(`捕获 · 第${b(t)}集 m3u8`),P(`✅ 第${t}集已捕获，可点「抓取当前页」`)}),i(),setTimeout(l,800),setTimeout(l,2e3);let o=0;const r=setInterval(()=>{o++;const e=D();if(e){clearInterval(r),T.info(`就绪 | ${e.name} | ${e.total}集 | 当前${e.currentEp}集`),P(`就绪 · ${e.name} · 共${e.total}集`);const t=document.getElementById("duanju-start-hint");t&&(t.textContent="点击「开始爬取」批量抓取（iframe 模式）")}else o>60&&(clearInterval(r),T.warn("meta 解析超时，请确认在 /drama/{id}/ep-{n}/ 页面"),P("⚠️ 请进入播放页"))},100)}GM_registerMenuCommand("🎬 抓取当前页视频",()=>{F(),Y()}),GM_registerMenuCommand("🚀 打开面板 / 抓取全部集",()=>{F(),J()}),GM_registerMenuCommand("🐛 切换 Debug 模式",()=>{F(),T.setDebug(!T.debugEnabled);const e=document.getElementById("duanju-debug-toggle");e&&(e.textContent="🐛 Debug: "+(T.debugEnabled?"ON":"OFF"),e.style.color=T.debugEnabled?"#4ade80":"#a1a1aa",e.style.background=T.debugEnabled?"#14532d":"#3f3f46")}),GM_registerMenuCommand("📜 导出日志到剪贴板",()=>{F();const e=T.toText();e?_(e).then(()=>{T.info("日志已复制"),alert("日志已复制（"+T.count()+" 条）")}):alert("暂无日志")}),"loading"===document.readyState?document.addEventListener("DOMContentLoaded",Q):Q()}(),
-(/(?:^|\.)agvibdto\.cc$/.test(e)||/(?:^|\.)yeguodj\.com$/.test(e)||/(?:^|\.)jtzatly\.cn$/.test(e))&&function(){if(function(){try{return window.top!==window.self}catch(e){return!0}}())return;
-const e={EPISODE_WAIT_MS:1e4,EPISODE_WAIT_AD_MS:25e3,EPISODE_POLL_MS:30,NAV_TIMEOUT_MS:4e3,NAV_VERIFY_TIMEOUT_MS:4e3,NAV_SETTLE_MS:120,NAV_DRAWER_WAIT_MS:1600,AD_CLEAN_INTERVAL:300,AD_CLEAN_EPISODES:[1],POPUP_AD_INTERVAL:1500,POPUP_AD_THROTTLE:100,RENDER_EVERY_N:3,RESTORE_ORIGINAL_EP:!0,
-AUTO_CLOSE_DOWNLOAD_POPUP:!0,// 是否自动点击“前往下载页”按钮
-DOWNLOAD_POPUP_TEXT:"前往下载页",// 按钮文本
-DOWNLOAD_POPUP_CLICK_GAP:1200,// 同一按钮最小点击间隔
-DOWNLOAD_POPUP_BLOCK_NAV:!0,// 点击时是否禁止打开新网页
-TXT_NAMING:"title-ep",M3U8_TXT_FORMAT:"fluent",M3U8_FIELDS:["name","url","full-request"],M3U8_FIELD_SEP:"#",OUTPUT_EXT:".txt",M3U8_OUTPUT_SUFFIX:"_m3u8",PAD_WIDTH:2,SAVE_DIR:"E:/Downloads",EMBED_REFERER:!0,EMBED_USER_AGENT:!0,USER_AGENT:navigator.userAgent||"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36",EMBED_COOKIE:!0,EMBED_ORIGIN:!0,EMBED_CDN_AUTH:!1,LOG_MAX_MEM:2e3,LOG_MAX_PERSIST:500};let t=!1;const n={shouldStop:!1,currentEp:0,currentCrawlEp:0},o=e=>new Promise(t=>setTimeout(t,e));
-function r(e){return String(null==e?"":e).replace(/[&<>"']/g,e=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[e]))}function a(e){return String(null==e?"":e).replace(/"/g,'\\"')}function i(t){return String(t).padStart(e.PAD_WIDTH,"0")}function l(e){return/\.m3u8(?:\?|#|$)/i.test(e||"")}function s(e,t){if(!e)return"";const n=e.match(/(\d{3,4})[pP](?:\.m3u8|\?|\/|$)/);if(n)return n[1]+"p";const o=e.match(/[_\-/](1080|720|540|480|360)(?:[_\-/.]|$)/);return o?o[1]+"p":t>0?"v"+(t+1):""}function c(e){return navigator.clipboard?.writeText?navigator.clipboard.writeText(e):new Promise((t,n)=>{const o=document.createElement("textarea");o.value=e,o.style.cssText="position:fixed;top:-1000px;left:-1000px;opacity:0;",document.body.appendChild(o),o.select();try{document.execCommand("copy"),t()}catch(e){n(e)}document.body.removeChild(o)})}function u(){try{return document.cookie||""}catch{return""}}function d(){return location.origin}
-function p(t,n){const o=[];let r=null;try{r=new URL(t||location.href,location.href)}catch(e){}o.push("GET "+(r?r.href:t||"")+" HTTP/1.1"),r&&o.push("Host: "+r.host),o.push("Referer: "+(n||location.href));try{o.push("User-Agent: "+(e.USER_AGENT||navigator.userAgent||""))}catch(e){}try{const e=document.cookie||"";e&&o.push("Cookie: "+e)}catch(e){}try{o.push("Origin: "+location.origin)}catch(e){}
-try{if("function"==typeof getFingerprintHeaders){const e=getFingerprintHeaders(t);for(const t in e)null!=e[t]&&""!==e[t]&&o.push(t+": "+e[t])}}catch(e){}
-try{if("function"==typeof getCdnAuth){const e=getCdnAuth();e&&e.key&&e.value&&o.push(e.key+": "+e.value)}}catch(e){}return o.join("; ")}function g(t,n,o){const r={name:t||"video",url:n,referer:e.EMBED_REFERER?o||location.href:"",ua:e.EMBED_USER_AGENT?e.USER_AGENT:"",cookie:e.EMBED_COOKIE?u():"","full-request":p(n,o)};return(e.M3U8_FIELDS||["name","url"]).map(e=>null!=r[e]?String(r[e]):"").join(e.M3U8_FIELD_SEP||"#")}
-const f={INFO:"#93c5fd",OK:"#4ade80",WARN:"#fbbf24",ERROR:"#f87171",DEBUG:"#a1a1aa"},h={entries:[],debugEnabled:!1,autoScroll:!0,_saveTimer:null,_fmt(e){const t=new Date(e),n=e=>String(e).padStart(2,"0");return`${t.getFullYear()}-${n(t.getMonth()+1)}-${n(t.getDate())} ${n(t.getHours())}:${n(t.getMinutes())}:${n(t.getSeconds())}`},add(t,n){if("DEBUG"===t&&!this.debugEnabled)return;const o={ts:Date.now(),level:t,msg:String(n)};this.entries.push(o),this.entries.length>e.LOG_MAX_MEM&&this.entries.splice(0,this.entries.length-e.LOG_MAX_MEM);const r=String(t||"INFO").padEnd(5);console.log(`[野果] [${r}] ${n}`),m(),this._scheduleSave()},info(e){this.add("INFO",e)},ok(e){this.add("OK",e)},warn(e){this.add("WARN",e)},error(e){this.add("ERROR",e)},debug(e){this.add("DEBUG",e)},setDebug(e){this.debugEnabled=!!e;try{GM_setValue("2048ai_debug",!!e)}catch(e){}this.add("INFO","Debug 模式已 "+(e?"开启":"关闭")),m()},setAutoScroll(e){this.autoScroll=!!e;try{GM_setValue("2048ai_autoscroll",!!e)}catch(e){}},_scheduleSave(){this._saveTimer||(this._saveTimer=setTimeout(()=>{this._saveTimer=null,this.save()},1500))},save(){try{const t=this.entries.slice(-e.LOG_MAX_PERSIST);GM_setValue("2048ai_logs",JSON.stringify(t))}catch(e){}},load(){try{const e=JSON.parse(GM_getValue("2048ai_logs","[]"));Array.isArray(e)&&(this.entries=e.filter(e=>e&&e.ts&&"string"==typeof e.msg))}catch(e){this.entries=[]}try{this.debugEnabled=!!GM_getValue("2048ai_debug",!1)}catch(e){}try{this.autoScroll=!1!==GM_getValue("2048ai_autoscroll",!0)}catch(e){}},clear(){this.entries=[];try{GM_setValue("2048ai_logs","[]")}catch(e){}m()},toText(){return this.entries.map(e=>{const t=String(e.level||"INFO").padEnd(5);return`[${this._fmt(e.ts)}] [${t}] ${e.msg}`}).join("\n")},count(){return this.entries.length},stats(){const e={INFO:0,OK:0,WARN:0,ERROR:0,DEBUG:0};for(const t of this.entries)null!=e[t.level]&&e[t.level]++;return e}};let y=!1;function m(){y||(y=!0,requestAnimationFrame(()=>{y=!1,b(),E()}))}function b(){const e=document.getElementById("duanju-log-box");if(!e||"none"===e.style.display)return;if(!h.entries.length)return void(e.innerHTML='<span style="color:#71717a;">(暂无日志)</span>');const t=h.entries.map(e=>{const t=f[e.level]||"#e4e4e7";return`<span style="color:#525252;">[${h._fmt(e.ts)}]</span> <span style="color:${t};">[${String(e.level||"INFO").padEnd(5)}]</span> <span style="color:#e4e4e7;">${r(e.msg)}</span>`}).join("\n");e.innerHTML=t,h.autoScroll&&(e.scrollTop=e.scrollHeight)}function E(){const e=document.getElementById("duanju-log-count");if(!e)return;const t=h.stats();e.innerHTML=`共 ${h.count()} 条 · <span style="color:${f.INFO};">I:${t.INFO}</span> <span style="color:${f.OK};">O:${t.OK}</span> <span style="color:${f.WARN};">W:${t.WARN}</span> <span style="color:${f.ERROR};">E:${t.ERROR}</span> <span style="color:${f.DEBUG};">D:${t.DEBUG}</span>`}
-let x=null;function _(){const o=document.getElementById("duanju-status-box");if(!o||"none"===o.style.display)return;const r=[];if(r.push(`URL           : ${location.href}`),r.push(`isRunning     : ${t}`),r.push(`shouldStop    : ${n.shouldStop}`),r.push(`currentCrawlEp: ${n.currentCrawlEp}`),r.push(`dramaId       : ${T.dramaId||"(空)"}`),r.push(`byEp.size     : ${T.byEp.size}`),r.push(`当前集(URL)   : ${J()}`),r.push("自动关闭下载弹窗: "+(e.AUTO_CLOSE_DOWNLOAD_POPUP?"✅ 开启":"❌ 关闭")),T.byEp.size){const e=[],t=Array.from(T.byEp.entries()).sort((e,t)=>e[0]-t[0]);for(const[n,o]of t)e.push(`ep${i(n)}=${o.size}`);r.push(`m3u8 分布     : ${e.join("  ")}`)}r.push("--- DOM 探测 ---"),r.push(`episode-list  : ${document.querySelectorAll(".episode-list a[href]").length} 个链接`),r.push(`全部 <a href> : ${document.querySelectorAll("a[href]").length} 个`),r.push("选集按钮      : "+(X()?"✅ 有":"❌ 无")),r.push(`全 N 集 UI    : ${V()||"(未找到)"}`),r.push("DPlayer       : "+(document.querySelector(".dplayer")?"✅ 有":"❌ 无")),r.push(`<video> src   : ${(()=>{const e=document.querySelector("video");if(!e)return"(无 video)";const t=e.src||"";return t.length>80?t.slice(0,80)+"…":t||"(空)"})()}`),r.push("广告监控      : "+(F?"✅ 运行中":"❌ 未启动")),o.textContent=r.join("\n")}
-const v=/\/drama\/video\/(\d+)(?:\/ep-(\d+))?\/?/;function w(e){if(!e)return null;const t=String(e).match(v);return t?{dramaId:t[1],episode:t[2]?parseInt(t[2],10):1}:null}function $(){const e=w(location.pathname);return e?e.dramaId:null}function S(e,t){const n=location.origin+"/drama/video/"+e+"/";return 1===t?n:n+"ep-"+t+"/"}function M(e,t){const n="/drama/video/"+e+"/";return 1===t?n:n+"ep-"+t+"/"}
-const T={byEp:new Map,onChange:null,dramaId:null};function k(){const e=$();return e&&e!==T.dramaId&&(T.byEp.clear(),T.dramaId=e,h.debug(`切换剧集 ID=${e}，清空 m3u8 收集器`)),e}
-!function(){const e=e=>{if(!e||!/\.m3u8/i.test(e))return;let t=n.currentCrawlEp;if(!t){const e=w(location.pathname);t=e?e.episode:0}t&&function(e,t){if(!e)return;if(!t||"string"!=typeof t)return;if(/^blob:|^data:|^about:|^chrome/i.test(t))return;if(!/\.m3u8(\?|#|$)/i.test(t))return;k();let n=t;n.startsWith("//")?n=location.protocol+n:n.startsWith("/")&&(n=location.origin+n);let o=T.byEp.get(e);o||(o=new Set,T.byEp.set(e,o)),o.has(n)||(o.add(n),1===o.size?h.info(`第${i(e)}集 捕获首个 m3u8: ${n.length>120?n.slice(0,120)+"…":n}`):h.debug(`第${i(e)}集 +1 m3u8 (共 ${o.size}): ${n.length>100?n.slice(0,100)+"…":n}`),T.onChange&&T.onChange())}(t,e)};try{const t=window.fetch;if("function"==typeof t){const n=t.toString(),o=function(){try{const t=arguments[0],n="string"==typeof t?t:t&&t.url;n&&e(n)}catch(e){}return t.apply(this,arguments)};try{o.toString=()=>n}catch(e){}try{Object.defineProperty(o,"name",{value:"fetch",configurable:!0})}catch(e){}window.fetch=o}}catch(e){}try{const t=XMLHttpRequest.prototype.open,n=t.toString(),o=function(n,o){try{o&&e(o)}catch(e){}return t.apply(this,arguments)};try{o.toString=()=>n}catch(e){}XMLHttpRequest.prototype.open=o}catch(e){}setTimeout(()=>h.info("Hook 已安装（fetch + XHR）"),0)}();
-const R=['[data-testid="short-drama-countdown-ad"]','[data-testid*="countdown-ad"]','[class*="countdown-ad"]'],j=['[data-testid="short-drama-countdown-ad-skip"]','[data-testid*="ad-skip"]','[class*="skip-ad"]','[class*="ad-skip"]','[class*="home-bottom-popup-close"]','[class*="return-home-icon-close"]','[class*="return-home-close-button"]'];function I(e){if(!e)return;const t={bubbles:!0,cancelable:!0,view:window};try{e.dispatchEvent(new PointerEvent("pointerdown",t))}catch(e){}try{e.dispatchEvent(new MouseEvent("mousedown",t))}catch(e){}try{e.dispatchEvent(new PointerEvent("pointerup",t))}catch(e){}try{e.dispatchEvent(new MouseEvent("mouseup",t))}catch(e){}try{e.click()}catch(e){}}
-function A(){for(const e of j)try{document.querySelectorAll(e).forEach(e=>I(e))}catch(e){}for(const e of R)try{document.querySelectorAll(e).forEach(e=>{try{e.remove()}catch(e){}})}catch(e){}}
-const O=['[data-testid="short-drama-countdown-ad"]','[data-testid*="countdown-ad"]','[class*="countdown-ad"]','[class*="floating-icon-ad"]','[class*="home-bottom-popup"]','[class*="return-home-modal"]','aside[aria-label*="推广"]','aside[aria-label*="广告"]','[aria-label*="推广入口"]','[aria-label*="广告入口"]','a[data-event="ad_click"][data-ad_type="banner"]'],D=['[class*="popup-ad"]','[class*="ad-popup"]','[class*="ad-modal"]','[class*="ad-overlay"]','[class*="ad-banner"]','[class*="ad-wrapper"]','[id*="ad-popup"]','[id*="ad-modal"]','[id*="ad-overlay"]','[data-testid*="ad-modal"]','[data-testid*="ad-popup"]','[data-testid*="ad-overlay"]'],U=["#duanju-panel","#duanju-ctxmenu",".video-js",".portrait-video-player",".short-drama-player-view__main",".short-drama-player-view__titlebar",".episode-list",".dplayer","header","nav","footer"];function C(e){if(!e)return!0;for(const t of U)try{if(e.closest(t))return!0}catch(e){}return!1}
-let N=0;function L(){if(!e.AUTO_CLOSE_DOWNLOAD_POPUP)return!1;const t=Date.now();if(t-N<e.DOWNLOAD_POPUP_CLICK_GAP)return!1;const n=function(){const t=(e.DOWNLOAD_POPUP_TEXT||"").replace(/\s+/g,"");if(!t)return null;const n=document.querySelectorAll('button, a, div, span, p, [role="button"], [class*="btn"], [class*="button"]');for(const e of n){if(!z(e))continue;if((e.textContent||"").replace(/\s+/g,"")!==t)continue;
-let n=!1;for(const o of e.children)if((o.textContent||"").replace(/\s+/g,"")===t){n=!0;break}if(!n)return e}return null}();if(!n)return!1;N=t;const o=function(t){if(!t)return!1;
-let n=t;for(let e=0;e<4&&n.parentElement;e++){const e=n.tagName,t=n.getAttribute("role");if(n.onclick||"button"===t||"BUTTON"===e||"A"===e)break;n=n.parentElement}const o=n.getBoundingClientRect(),r=o.left+o.width/2,a=o.top+o.height/2,i={bubbles:!0,cancelable:!0,composed:!0,view:window,clientX:r,clientY:a,screenX:r,screenY:a,button:0,buttons:1,pointerId:1,isPrimary:!0,pointerType:"mouse"},l=window.open,s=window.location.assign,c=window.location.replace;let u=!1;if(e.DOWNLOAD_POPUP_BLOCK_NAV){window.open=function(){return u=!0,null};try{window.location.assign=function(){u=!0},window.location.replace=function(){u=!0}}catch(e){}}try{const t=["pointerover","pointerenter","pointerdown","mousedown","pointerup","mouseup","click"];for(const o of t){let t;try{t=o.startsWith("pointer")&&window.PointerEvent?new PointerEvent(o,i):new MouseEvent(o,i)}catch(e){t=document.createEvent("MouseEvents"),t.initEvent(o,!0,!0)}
-"click"===o&&e.DOWNLOAD_POPUP_BLOCK_NAV&&t.preventDefault(),n.dispatchEvent(t)}}finally{if(e.DOWNLOAD_POPUP_BLOCK_NAV){window.open=l;try{window.location.assign=s,window.location.replace=c}catch(e){}}}return u}(n);return h.info(`🎯 检测到「${e.DOWNLOAD_POPUP_TEXT}」按钮，已自动点击${o?"（拦截到跳转）":""}`),!0}function B(){
-try{L()}catch(e){}let e=0;for(const t of O.concat(D))try{document.querySelectorAll(t).forEach(t=>{if(!C(t))try{t.remove(),e++}catch(e){}})}catch(e){}return e>0&&h.debug(`移除 ${e} 个弹窗广告元素`),e}let F=null,P=null,q=!1;function G(){q||(q=!0,setTimeout(()=>{q=!1,B()},e.POPUP_AD_THROTTLE||100))}
-function H(){try{const e=document.querySelector("main h1, section h1, h1");if(e){const t=e.textContent.trim();if(t)return t}}catch(e){}try{const e=document.querySelector('nav[aria-label="面包屑"] li:last-child span');if(e&&e.textContent.trim())return e.textContent.trim()}catch(e){}try{return(document.title||"").replace(/\s*[-|_·—]\s*(野果短剧|2048ai).*$/i,"").replace(/\s*第\s*\d+\s*集.*$/i,"").trim()}catch(e){return""}}
-function z(e){if(!e)return!1;try{const t=window.getComputedStyle(e);if("none"===t.display||"hidden"===t.visibility)return!1;if(0===parseFloat(t.opacity))return!1;let n=e.parentElement;for(;n;){const e=window.getComputedStyle(n);if("none"===e.display||"hidden"===e.visibility)return!1;n=n.parentElement}return!0}catch(e){return!0}}function X(){try{const e=document.querySelectorAll("button");for(const t of e)if(z(t)&&/选集/.test(t.textContent||""))return t;for(const t of e)if(/选集\s*全/.test(t.textContent||""))return t}catch(e){}return null}function V(){try{const e=document.querySelectorAll("button");for(const t of e){const e=(t.textContent||"").match(/全\s*(\d+)\s*集/);if(e)return parseInt(e[1],10)}}catch(e){}return 0}function W(e,t){if(t||(t=$()),!t)return null;const n=M(t,e).replace(/\/$/,"");let o=null;try{for(const e of document.querySelectorAll("a[href]")){let t=e.getAttribute("href")||"";try{t=new URL(t,location.origin).pathname}catch(e){}if(t.replace(/\/$/,"")===n&&(o||(o=e),z(e)))return e}}catch(e){}return o}async function K(e,t){const r=Date.now()+t,a=e.replace(/\/$/,"");for(;Date.now()<r;){if(n.shouldStop)return!1;if(location.pathname.replace(/\/$/,"")===a)return!0;await o(50)}return!1}async function Y(){const e=new Set;if(function(){const e=new Set;try{document.querySelectorAll(".episode-list a[href]").forEach(t=>{const n=w(t.getAttribute("href"));n&&e.add(n.episode)})}catch(e){}return e}().forEach(t=>e.add(t)),0===e.size){const t=V();if(t>0){for(let n=1;n<=t;n++)e.add(n);h.info(`从 UI「全 ${t} 集」推断出 ${t} 集`)}}else h.info(`从 .episode-list 读取到 ${e.size} 集`);return Array.from(e).sort((e,t)=>e-t)}
-function J(){const e=w(location.pathname);return e?e.episode:0}async function Q(t,r){if(n.shouldStop)return!1;const a=location.pathname;if(J()===r)return h.debug(`第${i(r)}集 已在目标 URL，无需导航`),!0;const l=M(t,r);h.debug(`第${i(r)}集 导航开始 | 从 ${a} → ${l}`);let s=W(r,t);if(s&&z(s)){if(h.debug(`第${i(r)}集 [1] 找到可见链接，点击`),I(s),await K(l,e.NAV_TIMEOUT_MS))return await o(e.NAV_SETTLE_MS),h.debug(`第${i(r)}集 [1] 成功（用时 ${e.NAV_TIMEOUT_MS}ms 内）`),!0;h.debug(`第${i(r)}集 [1] 点击未生效 → 尝试 [2]`)}else h.debug(`第${i(r)}集 [1] 未找到可见链接`);const c=X();if(c){h.debug(`第${i(r)}集 [2] 点击「选集」按钮，等待抽屉`),I(c);let a=null;const s=Date.now()+(e.NAV_DRAWER_WAIT_MS||1600);for(;Date.now()<s;){if(n.shouldStop)return!1;if(a=W(r,t),a&&z(a))break;await o(80)}if(a&&z(a)){if(h.debug(`第${i(r)}集 [2] 抽屉中找到链接，点击`),I(a),await K(l,e.NAV_TIMEOUT_MS))return await o(e.NAV_SETTLE_MS),h.debug(`第${i(r)}集 [2] 成功`),!0;h.debug(`第${i(r)}集 [2] 抽屉点击未生效 → 尝试 [3]`)}else h.debug(`第${i(r)}集 [2] 抽屉打开但未找到链接`)}else h.debug(`第${i(r)}集 [2] 未找到「选集」按钮`);return h.debug(`第${i(r)}集 [3] fallback pushState`),function(e){h.debug(`pushState → ${e}`);try{history.pushState({},"",e);try{window.dispatchEvent(new PopStateEvent("popstate",{state:{}}))}catch(e){}try{window.dispatchEvent(new HashChangeEvent("hashchange"))}catch(e){}try{window.dispatchEvent(new Event("locationchange"))}catch(e){}}catch(e){h.warn("forceNavigate 失败: "+e.message)}}(l),await K(l,e.NAV_VERIFY_TIMEOUT_MS)?(await o(e.NAV_SETTLE_MS),h.debug(`第${i(r)}集 [3] 成功`),!0):(h.warn(`第${i(r)}集 三层导航全部失败（当前 ${location.pathname}）`),!1)}
-async function Z(t,r){const a=Date.now()+r,l=e.AD_CLEAN_EPISODES.includes(t);let s=0;const c=l?60:e.EPISODE_POLL_MS,u=Date.now();for(;Date.now()<a;){if(n.shouldStop)return!1;const r=T.byEp.get(t);if(r&&r.size>0)return h.debug(`第${i(t)}集 命中 m3u8（等待 ${Date.now()-u}ms）`),!0;const a=Date.now();l&&a-s>=e.AD_CLEAN_INTERVAL&&(s=a,A()),await o(c)}return h.debug(`第${i(t)}集 等待 m3u8 结束（超时）`),!1}
-function ee(e,t,n){const o=
-function(){let e=document.getElementById("duanju-ctxmenu");return e||(e=document.createElement("div"),e.id="duanju-ctxmenu",e.style.cssText="position:fixed;z-index:2147483647;background:#27272a;color:#e4e4e7;border:1px solid #3f3f46;border-radius:6px;padding:4px 0;min-width:240px;box-shadow:0 10px 30px rgba(0,0,0,0.65);font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;display:none;user-select:none;",document.body.appendChild(e),document.addEventListener("click",()=>{e.style.display="none"},!0),document.addEventListener("contextmenu",t=>{t.target.closest("#duanju-ctxmenu")||(e.style.display="none")},!0),document.addEventListener("scroll",()=>{e.style.display="none"},!0),window.addEventListener("blur",()=>{e.style.display="none"}),document.addEventListener("keydown",t=>{"Escape"===t.key&&(e.style.display="none")}),e)}();o.innerHTML=n.map((e,t)=>`<div class="duanju-ctx-item" data-idx="${t}" style="padding:6px 14px;cursor:pointer;white-space:nowrap;">${r(e.label)}</div>`).join(""),o.style.display="block",o.style.left="0px",o.style.top="0px";const a=o.getBoundingClientRect();let i=e,l=t;i+a.width>window.innerWidth-4&&(i=window.innerWidth-a.width-8),l+a.height>window.innerHeight-4&&(l=window.innerHeight-a.height-8),i<4&&(i=4),l<4&&(l=4),o.style.left=i+"px",o.style.top=l+"px",o.querySelectorAll(".duanju-ctx-item").forEach(e=>{e.onmouseenter=()=>e.style.background="#3f3f46",e.onmouseleave=()=>e.style.background="transparent",e.onclick=t=>{t.stopPropagation();const r=+e.dataset.idx;try{n[r].onClick()}catch(e){console.error(e)}o.style.display="none"}})}function te(t,n,o){const r=n+".ts";return[{label:"📋 复制 m3u8 地址",onClick:()=>c(t).then(()=>ce("✅ 已复制 m3u8 地址"))},{label:"📋 复制文件名",onClick:()=>c(r).then(()=>ce("✅ 已复制文件名"))},{label:"📋 复制「文件名|地址」",onClick:()=>c(`${r}|${t}`).then(()=>ce("✅ 已复制"))},{label:"📋 复制 Fluent-M3U8 条目",onClick:()=>c(g(n,t,o)).then(()=>ce("✅ 已复制"))},{label:"📋 复制 N_m3u8DL-RE 命令",onClick:()=>c(function(t,n,o){const r=e.SAVE_DIR?e.SAVE_DIR.replace(/\\/g,"/"):"",i=[`N_m3u8DL-RE "${a(t)}"`];if(i.push(`--save-name "${a(n||"video")}"`),r&&i.push(`--save-dir "${a(r)}"`),e.EMBED_REFERER&&i.push(`--referer "${a(o||location.href)}"`),e.EMBED_USER_AGENT&&i.push(`-H "User-Agent: ${a(e.USER_AGENT)}"`),e.EMBED_COOKIE){const e=u();e&&i.push(`-H "Cookie: ${a(e)}"`)}return e.EMBED_ORIGIN&&i.push(`-H "Origin: ${a(d())}"`),i.join(" ")}(t,n,o)).then(()=>ce("✅ 已复制"))},{label:"🌐 在新标签页打开",onClick:()=>{window.open(t,"_blank")}}]}
-let ne=[],oe=null;function re(){return ne}function ae(e,t){if(ne=e||[],t){oe&&(clearTimeout(oe),oe=null);try{GM_setValue("2048ai_current",JSON.stringify(ne))}catch(e){}}else oe||(oe=setTimeout(()=>{oe=null;try{GM_setValue("2048ai_current",JSON.stringify(ne))}catch(e){}},800))}
-let ie=!1,le=null;function se(){let o=document.getElementById("duanju-panel");if(o)return o;var r;o=document.createElement("div"),o.id="duanju-panel",o.style.cssText="position:fixed;top:12px;right:12px;z-index:2147483646;width:780px;max-width:94vw;max-height:90vh;overflow:auto;background:#18181b;color:#e4e4e7;font:12px/1.55 ui-monospace,Menlo,monospace;padding:14px;border-radius:10px;box-shadow:0 12px 48px rgba(0,0,0,0.75);border:1px solid #3f3f46;",o.innerHTML=`\n                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">\n                    <b style="color:#fff;font-size:13px;">⚡ 野果短剧 · Fluent-M3U8 三字段</b>\n                    <button id="duanju-close" style="padding:3px 10px;cursor:pointer;background:#3f3f46;color:#e4e4e7;border:none;border-radius:4px;">✕</button>\n                </div>\n                <div style="margin-bottom:10px;display:flex;align-items:center;flex-wrap:wrap;gap:8px;">\n                    <button id="duanju-start" style="padding:8px 18px;cursor:pointer;background:#2563eb;color:#fff;border:none;border-radius:6px;font-weight:bold;font-size:13px;">🚀 开始爬取</button>\n                    <button id="duanju-current" style="padding:8px 18px;cursor:pointer;background:#7c3aed;color:#fff;border:none;border-radius:6px;font-weight:bold;font-size:13px;">🎬 抓取当前页</button>\n                    <button id="duanju-stop" style="padding:8px 12px;cursor:pointer;background:#dc2626;color:#fff;border:none;border-radius:6px;font-weight:bold;font-size:13px;display:none;">⏹ 停止</button>\n                    <label style="color:#a1a1aa;font-size:11px;"><input id="duanju-referer" type="checkbox" ${e.EMBED_REFERER?"checked":""}> Referer</label>\n                    <label style="color:#a1a1aa;font-size:11px;"><input id="duanju-cdnauth" type="checkbox" ${e.EMBED_CDN_AUTH?"checked":""}> x-cdn-auth</label>\n                    <label style="color:#a1a1aa;font-size:11px;"><input id="duanju-ua" type="checkbox" ${e.EMBED_USER_AGENT?"checked":""}> UA</label>\n                    <label style="color:#a1a1aa;font-size:11px;"><input id="duanju-cookie" type="checkbox" ${e.EMBED_COOKIE?"checked":""}> Cookie</label>\n                    <label style="color:#a1a1aa;font-size:11px;"><input id="duanju-origin" type="checkbox" ${e.EMBED_ORIGIN?"checked":""}> Origin</label>\n                    <label style="color:#a1a1aa;font-size:11px;"><input id="duanju-auto-close-popup" type="checkbox" ${e.AUTO_CLOSE_DOWNLOAD_POPUP?"checked":""}> 自动关闭“${e.DOWNLOAD_POPUP_TEXT}”</label>\n                    <span id="duanju-start-hint" style="color:#71717a;font-size:11px;flex-basis:100%;">就绪，等待开始</span>\n                </div>\n                <div style="margin-bottom:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">\n                    <label style="color:#a1a1aa;font-size:11px;display:flex;align-items:center;gap:4px;flex:1;min-width:280px;">保存目录:\n                        <input id="duanju-savedir" type="text" value="${e.SAVE_DIR}" style="flex:1;background:#27272a;border:1px solid #3f3f46;color:#e4e4e7;border-radius:4px;padding:4px 8px;font:inherit;">\n                    </label>\n                    <label style="color:#a1a1aa;font-size:11px;">M3U8 格式:\n                        <select id="duanju-m3u8-format" style="background:#27272a;border:1px solid #3f3f46;color:#e4e4e7;border-radius:4px;padding:3px 6px;font:inherit;">\n                            <option value="fluent" ${"fluent"===e.M3U8_TXT_FORMAT?"selected":""}>Fluent-M3U8</option>\n                            <option value="n-m3u8dl-re" ${"n-m3u8dl-re"===e.M3U8_TXT_FORMAT?"selected":""}>N_m3u8DL-RE</option>\n                            <option value="url-only" ${"url-only"===e.M3U8_TXT_FORMAT?"selected":""}>仅 URL</option>\n                        </select>\n                    </label>\n                </div>\n                <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;align-items:center;">\n                    <button id="duanju-copy-m3u8" style="padding:6px 16px;cursor:pointer;background:#0891b2;color:#fff;border:none;border-radius:5px;font-weight:bold;font-size:12px;">📋 复制 m3u8</button>\n                    <button id="duanju-preview" style="padding:5px 12px;cursor:pointer;background:#3f3f46;color:#e4e4e7;border:none;border-radius:5px;">预览</button>\n                    <button id="duanju-log-toggle" style="padding:5px 12px;cursor:pointer;background:#3f3f46;color:#e4e4e7;border:none;border-radius:5px;">📜 日志</button>\n                    <button id="duanju-debug-toggle" style="padding:5px 12px;cursor:pointer;background:#3f3f46;color:#a1a1aa;border:none;border-radius:5px;">🐛 Debug: OFF</button>\n                    <button id="duanju-status-toggle" style="padding:5px 12px;cursor:pointer;background:#3f3f46;color:#e4e4e7;border:none;border-radius:5px;">📊 状态</button>\n                </div>\n                <div id="duanju-aux-bar" style="display:none;gap:6px;flex-wrap:wrap;margin-bottom:10px;align-items:center;">\n                    <button id="duanju-log-copy" style="padding:5px 12px;cursor:pointer;background:#3f3f46;color:#e4e4e7;border:none;border-radius:5px;">📋 复制日志</button>\n                    <button id="duanju-log-download" style="padding:5px 12px;cursor:pointer;background:#3f3f46;color:#e4e4e7;border:none;border-radius:5px;">💾 下载</button>\n                    <button id="duanju-log-clear" style="padding:5px 12px;cursor:pointer;background:#7f1d1d;color:#e4e4e7;border:none;border-radius:5px;">🗑 清空日志</button>\n                    <label style="color:#a1a1aa;font-size:11px;cursor:pointer;"><input id="duanju-autoscroll" type="checkbox" checked> 自动滚动</label>\n                    <span id="duanju-log-count" style="color:#71717a;font-size:11px;align-self:center;"></span>\n                </div>\n                <div id="duanju-status" style="color:#a1a1aa;margin-bottom:6px;">就绪，等待开始</div>\n                <div id="duanju-progress" style="display:none;margin-bottom:10px;">\n                    <div style="height:6px;background:#27272a;border-radius:3px;overflow:hidden;">\n                        <div id="duanju-progress-bar" style="height:100%;width:0%;background:linear-gradient(90deg,#2563eb,#16a34a);transition:width 0.15s;"></div>\n                    </div>\n                </div>\n                <div id="duanju-summary" style="margin-bottom:10px;color:#a1a1aa;"></div>\n                <div id="duanju-list"></div>\n                <pre id="duanju-preview-box" style="display:none;margin-top:12px;padding:10px;background:#0a0a0a;border-radius:6px;max-height:300px;overflow:auto;color:#4ade80;font-size:11px;white-space:pre-wrap;word-break:break-all;"></pre>\n                <pre id="duanju-log-box" style="display:none;margin-top:12px;padding:10px;background:#0a0a0a;border-radius:6px;max-height:360px;overflow:auto;font-size:11px;white-space:pre-wrap;word-break:break-all;line-height:1.5;"></pre>\n                <pre id="duanju-status-box" style="display:none;margin-top:12px;padding:10px;background:#0a0a0a;border-radius:6px;max-height:280px;overflow:auto;color:#67e8f9;font-size:11px;white-space:pre-wrap;word-break:break-all;line-height:1.5;"></pre>\n            `,document.body.appendChild(o),(r=o.querySelector("#duanju-list"))&&!r.__duanjuCtxBound&&(r.__duanjuCtxBound=!0,r.addEventListener("contextmenu",e=>{const t=e.target.closest(".duanju-video-row");if(!t)return;e.preventDefault(),e.stopPropagation();const n=t.dataset.videoUrl||"",o=t.dataset.videoName||"video",r=t.dataset.videoReferer||location.href;n&&ee(e.clientX,e.clientY,te(n,o,r))})),
-e.M3U8_TXT_FORMAT="fluent";try{const e=o.querySelector("#duanju-m3u8-format");if(e){const t=e.closest("label");t?t.style.display="none":e.style.display="none"}}catch(e){}de(),o.querySelector("#duanju-close").onclick=()=>o.remove(),o.querySelector("#duanju-start").onclick=()=>
-async function(){if(t)return;se();const o=$();if(!o)return h.error("当前页面不是剧集页，无法开始"),void ce("❌ 当前页面不是剧集页");h.info("══════════════════════════════════════"),h.info(`🚀 开始爬取 | URL=${location.href}`),h.debugEnabled||h.info("提示：点击「🐛 Debug」可查看详细步骤日志");ce("正在采集全部集数...");const r=await Y();if(!r.length)return h.error("未找到剧集列表"),void ce("❌ 未找到剧集列表");const a=H()||"短剧"+o,l=function(){const e=w(location.pathname);return e?e.episode:0}();t=!0,n.shouldStop=!1,pe(!0),h.info(`📖 剧名=${a} | ID=${o} | 总集数=${r.length} | 起始集=${l}`),T.dramaId!==o?(h.info(`切换剧集 ${T.dramaId||"(空)"} → ${o}，清空收集器`),T.byEp.clear(),T.dramaId=o):h.debug(`保留已有 m3u8 数据（同剧集 ${o}，共 ${T.byEp.size} 集已缓存）`);const s=document.getElementById("duanju-list");s&&(s.innerHTML="");const c=document.getElementById("duanju-summary");c&&(c.innerHTML="");const u=document.getElementById("duanju-preview-box");u&&(u.style.display="none",u.textContent="");ue(0,r.length);const d=performance.now(),p=new Map;r.forEach(e=>{p.set(e,{url:S(o,e),title:`第${e}集`,dateText:"",timestamp:e,epInfo:{start:e,end:e},baseTitle:a,videos:[]})});let g=0,f=0,y=0;for(let t=0;t<r.length;t++){const a=r[t];if(n.shouldStop){h.warn(`用户中断，停止于第 ${a} 集`);break}const l=performance.now();h.debug(`── [${t+1}/${r.length}] 第${i(a)}集 开始处理`);const s=T.byEp.get(a);if(s&&s.size>0){h.info(`第${i(a)}集 已有 m3u8 (${s.size} 个)，跳过导航`),y++,be(t+1,r.length,p,d);continue}n.currentCrawlEp=a;if(!await Q(o,a)){g++,h.warn(`第${i(a)}集 导航失败，跳过本集`),n.currentCrawlEp=0,be(t+1,r.length,p,d);continue}const c=e.AD_CLEAN_EPISODES.includes(a),u=c?e.EPISODE_WAIT_AD_MS:e.EPISODE_WAIT_MS;h.debug(`第${i(a)}集 等待 m3u8（timeout=${u}ms, 广告集=${c}）`);const m=await Z(a,u);n.currentCrawlEp=0;const b=((performance.now()-l)/1e3).toFixed(2);if(m){const e=(T.byEp.get(a)||new Set).size;h.ok(`第${i(a)}集 ✅ 抓到 ${e} 个 m3u8 (用时 ${b}s)`),y++}else h.warn(`第${i(a)}集 ⚠️ 等待 m3u8 超时 ${b}s（可能是广告集或加载慢）`),f++;be(t+1,r.length,p,d)}const m=Array.from(p.values()).map(e=>{const t=T.byEp.get(e.epInfo.start);return{...e,videos:t?Array.from(t):[]}});me(m),ae(m,!0),GM_setValue("2048ai_last_result",JSON.stringify(m)),e.RESTORE_ORIGINAL_EP&&!n.shouldStop&&l&&(n.currentCrawlEp=0,h.info(`↩ 返回原集第 ${l} 集`),await Q(o,l));n.currentCrawlEp=0;const b=m.reduce((e,t)=>e+t.videos.length,0),E=m.filter(e=>0===e.videos.length).map(e=>e.epInfo.start),x=((performance.now()-d)/1e3).toFixed(1),_=(x/r.length).toFixed(2);h.info("──────────────────────────────────────"),h.info(`📊 汇总: 成功 ${y} 集 / 超时 ${f} 集 / 导航失败 ${g} 集`),h.info(`📊 m3u8 总数=${b} | 用时 ${x}s (${_}s/集)`),E.length&&h.warn(`⚠️ 未捕获集数: ${E.join(", ")}`);let v;h.info("══════════════════════════════════════"),n.shouldStop?v=`⏹ 已停止 · ${m.length-E.length}/${m.length} 集 · M3U8=${b} · ${x}s`:(v=`✅ 完成 · ${m.length-E.length}/${m.length} 集 · M3U8=${b} · 用时 ${x}s (${_}s/集)`,E.length&&(v+=` · 未捕获: ${E.join(",")}`));ce(v),t=!1,pe(!1),n.shouldStop=!1}(),o.querySelector("#duanju-stop").onclick=()=>{n.shouldStop=!0,h.warn("用户请求停止"),ce("⏹ 已请求停止，等待当前集完成...")},o.querySelector("#duanju-current").onclick=()=>{setTimeout(()=>{try{!function(){se();const e=w(location.pathname);if(!e)return void alert("当前页面不是剧集页");k();const t=e.episode,n=e.dramaId,o=T.byEp.get(t),r=o?Array.from(o):[],a={url:location.href,title:`第${t}集`,dateText:"",timestamp:t,epInfo:{start:t,end:t},baseTitle:H()||"短剧"+n,videos:r};me([a]),ae([a],!0),r.length?(h.ok(`抓取当前页 · 第${t}集 · ${r.length} 个 m3u8`),ce(`✅ 第${t}集 · ${r.length} 个 m3u8`)):(h.warn(`抓取当前页 · 第${t}集 暂无 m3u8`),ce(`⚠️ 第${t}集暂无 m3u8，请等待视频加载或手动点一下集数按钮`))}
-()}catch(e){ce("❌ "+e.message)}},0)},o.querySelector("#duanju-referer").onchange=t=>{e.EMBED_REFERER=t.target.checked},o.querySelector("#duanju-ua").onchange=t=>{e.EMBED_USER_AGENT=t.target.checked},o.querySelector("#duanju-cookie").onchange=t=>{e.EMBED_COOKIE=t.target.checked},o.querySelector("#duanju-origin").onchange=t=>{e.EMBED_ORIGIN=t.target.checked,o.querySelector("#duanju-cdnauth").onchange=t=>{e.EMBED_CDN_AUTH=t.target.checked}},o.querySelector("#duanju-auto-close-popup").onchange=t=>{e.AUTO_CLOSE_DOWNLOAD_POPUP=t.target.checked,h.info(`自动关闭“${e.DOWNLOAD_POPUP_TEXT}”${t.target.checked?"已开启":"已关闭"}`)},o.querySelector("#duanju-savedir").oninput=t=>{e.SAVE_DIR=t.target.value.trim()},o.querySelector("#duanju-m3u8-format").onchange=t=>{e.M3U8_TXT_FORMAT=t.target.value,ce("✅ 格式已切换: "+e.M3U8_TXT_FORMAT)},o.querySelector("#duanju-copy-m3u8").onclick=()=>{const e=re();if(!e.length)return void alert("还没有爬取结果");const t=he(e);t.length?c(ye(t)).then(()=>ce("✅ 已复制")):alert("没有可导出的 m3u8 地址")},o.querySelector("#duanju-preview").onclick=()=>{const t=o.querySelector("#duanju-preview-box");if("block"===t.style.display)return void(t.style.display="none");const n=re(),r=ge(n,e.M3U8_OUTPUT_SUFFIX),a=ye(he(n));t.textContent=`[保存目录] ${e.SAVE_DIR}\n[M3U8 格式] ${e.M3U8_TXT_FORMAT}\n\n━━━ ${r} ━━━\n\n`+(a||"(空)"),t.style.display="block"};const a=o.querySelector("#duanju-aux-bar"),l=o.querySelector("#duanju-log-box"),s=o.querySelector("#duanju-status-box"),u=o.querySelector("#duanju-log-toggle"),d=o.querySelector("#duanju-debug-toggle"),p=o.querySelector("#duanju-status-toggle");function g(){const e="block"===l.style.display||"block"===s.style.display;a.style.display=e?"flex":"none"}u.onclick=()=>{const e="block"!==l.style.display;l.style.display=e?"block":"none",u.style.background=e?"#1e3a8a":"#3f3f46",g(),e&&(b(),E())},d.onclick=()=>{const e=!h.debugEnabled;h.setDebug(e),d.textContent="🐛 Debug: "+(e?"ON":"OFF"),d.style.color=e?"#4ade80":"#a1a1aa",d.style.background=e?"#14532d":"#3f3f46"},p.onclick=()=>{const e="block"!==s.style.display;s.style.display=e?"block":"none",p.style.background=e?"#1e3a8a":"#3f3f46",g(),e&&(_(),x||(x=setInterval(_,500)))},o.querySelector("#duanju-log-copy").onclick=()=>{const e=h.toText();e?c(e).then(()=>{h.info("日志已复制到剪贴板"),ce("✅ 日志已复制")}):alert("暂无日志")},o.querySelector("#duanju-log-download").onclick=()=>{const e=h.toText();if(!e)return void alert("暂无日志");const t=new Blob([e],{type:"text/plain;charset=utf-8"}),n=URL.createObjectURL(t),o=new Date,r=e=>String(e).padStart(2,"0"),a=`yeguo_log_${o.getFullYear()}${r(o.getMonth()+1)}${r(o.getDate())}_${r(o.getHours())}${r(o.getMinutes())}${r(o.getSeconds())}.txt`,i=document.createElement("a");i.href=n,i.download=a,document.body.appendChild(i),i.click(),setTimeout(()=>{URL.revokeObjectURL(n),i.remove()},1e3),h.info(`日志已下载：${a}`)},o.querySelector("#duanju-log-clear").onclick=()=>{if(!confirm("确定清空所有日志？此操作不可恢复。"))return;const e=h.count();h.clear(),h.info(`已清空 ${e} 条日志`),ce("🗑 日志已清空")};const f=o.querySelector("#duanju-autoscroll");return f.checked=h.autoScroll,f.onchange=e=>{h.setAutoScroll(e.target.checked)},o}function ce(e){const t=document.getElementById("duanju-status");t&&(t.textContent=e)}function ue(e,t){const n=document.getElementById("duanju-progress"),o=document.getElementById("duanju-progress-bar");n&&o&&(n.style.display="block",o.style.width=(t>0?Math.round(100*e/t):0)+"%")}function de(){const e=document.getElementById("duanju-progress");e&&(e.style.display="none")}function pe(e){const t=document.getElementById("duanju-start"),n=document.getElementById("duanju-current"),o=document.getElementById("duanju-stop"),r=document.getElementById("duanju-start-hint");t&&(e?(t.disabled=!0,t.textContent="⏳ 爬取中...",t.style.background="#525252",n&&(n.disabled=!0,n.style.opacity="0.5"),o&&(o.style.display="inline-block"),r&&(r.textContent="自动切换集数中，页面会跟随刷新，请勿手动操作")):(t.disabled=!1,t.textContent="🚀 开始爬取",t.style.background="#2563eb",n&&(n.disabled=!1,n.style.opacity="1"),o&&(o.style.display="none"),r&&(r.textContent="点击按钮开始扫描当前列表页"),de()))}
-function ge(t,n=""){const o=function(e){if(!e)return"untitled";let t=String(e).replace(/[<>:"/\\|?*\x00-\x1F]/g,"_").replace(/\s+/g," ").replace(/^[\s.]+|[\s.]+$/g,"").trim();return/^(CON|PRN|AUX|NUL|COM\d|LPT\d)$/i.test(t)&&(t="_"+t),t.length>80&&(t=t.slice(0,80).trim()),t||"untitled"}(function(e){const t=e.map(e=>(e.baseTitle||"").trim()).filter(Boolean);if(!t.length)return"野果短剧";let n=t[0];for(let e=1;e<t.length;e++){let o=0;for(;o<n.length&&o<t[e].length&&n[o]===t[e][o];)o++;if(n=n.slice(0,o).trim(),!n)break}return n=n.replace(/[\s\-_·,，。.、:：]+$/,""),n&&n.length>=2?n:t[0]}(t));return o+(n||"")+e.OUTPUT_EXT}function fe(e){const t=e.baseTitle||"",n=`第${i(e.seq)}集`,o=e.original||n;return t?`${t} ${o}`:o}function he(e){const t=[];for(const n of e){const e=(n.videos||[]).filter(l);if(!e.length)continue;const o=n.url||location.href,{start:r=0,end:a=0}=n.epInfo||{},c=r>0&&a>=r,u=c&&r===a,d=n.baseTitle||"";for(let n=0;n<e.length;n++){let a=0,l="";u&&e.length>1?(a=r,l=s(e[n],n),l&&(l="_"+l)):c&&(a=r+n);const p=a>0?`第${i(a)}集${l}`:"",g={url:e[n],seq:a>0?a:n+1,original:p,baseTitle:d,referer:o,name:""};g.name=fe(g),t.push(g)}}return t}function ye(t){const n=e.SAVE_DIR?e.SAVE_DIR.replace(/\\/g,"/"):"",o=location.href;return t.map(t=>{const r=t.name||"video",i=t.referer||o;switch(e.M3U8_TXT_FORMAT){case"n-m3u8dl-re":{const o=[t.url];if(o.push(`--save-name "${a(r)}"`),n&&o.push(`--save-dir "${a(n)}"`),e.EMBED_REFERER&&o.push(`--referer "${a(i)}"`),e.EMBED_USER_AGENT&&o.push(`-H "User-Agent: ${a(e.USER_AGENT)}"`),e.EMBED_COOKIE){const e=u();e&&o.push(`-H "Cookie: ${a(e)}"`)}return e.EMBED_ORIGIN&&o.push(`-H "Origin: ${a(d())}"`),o.join(" ")}case"url-only":return t.url;default:return g(r,t.url,i)}}).join("\n")}
-function me(t){const n=document.getElementById("duanju-list"),o=document.getElementById("duanju-summary");if(!n)return;const a=he(t),i=new Map;a.forEach(e=>i.set(e.url,e));const s=t.length?ge(t,e.M3U8_OUTPUT_SUFFIX):"—";let c="";t.forEach((e,t)=>{c+='<div style="margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid #27272a;">';const n=(e.videos||[]).filter(l),o=n.map(e=>i.get(e)?.name||"").filter(Boolean)[0]||e.title,a=n.length?"✅":"⏳";c+=`<div style="color:#fbbf24;font-weight:bold;">${a} [${t+1}] ${r(o)}</div>`;n.length?n.forEach(t=>{c+=(t=>{const n=i.get(t),o=n?n.name+".ts":"video.ts",a=n&&n.referer||e.url||location.href;return`<div class="duanju-video-row" data-video-url="${r(t)}" data-video-name="${r(n?n.name:"video")}" data-video-referer="${r(a)}" style="margin-left:6px;word-break:break-all;cursor:context-menu;padding:2px 4px;">\n                        <span style="color:#22d3ee;font-weight:bold;">${r(o)}</span>\n                        <div style="color:#4ade80;margin-left:6px;">${r(t)}</div>\n                    </div>`})(t)}):c+='<div style="color:#71717a;margin-left:6px;font-size:11px;">等待抓取…</div>',c+="</div>"}),n.innerHTML=c;const u=t.reduce((e,t)=>e+(t.videos||[]).filter(l).length,0),d=t.filter(e=>(e.videos||[]).filter(l).length>0).length,p=he(t);o.innerHTML=`\n                <span style="color:#4ade80;">✓ ${d}/${t.length}</span> 集抓到 ·\n                <span style="color:#22d3ee;">${u}</span> 条<br>\n                <span style="color:#e4e4e7;">📄 文件名: </span><span style="color:#22d3ee;">${r(s)}</span>\n                <span style="color:#71717a;">(${p.length} 行 · ${r(e.M3U8_TXT_FORMAT)})</span>\n            `,ae(t,!1),E()}function be(t,n,o,r){ue(t,n);let a=0;if(t%e.RENDER_EVERY_N===0||t>n-3){const e=Array.from(o.values()).map(e=>{const t=T.byEp.get(e.epInfo.start);return{...e,videos:t?Array.from(t):[]}});a=e.reduce((e,t)=>e+t.videos.length,0),le=e,ie||(ie=!0,requestAnimationFrame(()=>{ie=!1,le&&me(le)}))}else for(const e of o.values()){const t=T.byEp.get(e.epInfo.start);t&&(a+=t.size)}const i=((performance.now()-r)/1e3).toFixed(1);ce(`⚡ ${t}/${n} · M3U8=${a} · ${i}s (${t>0?(i/t).toFixed(2):"0"}s/集)`)}function Ee(){h.load(),se(),function(){if(B(),F||(F=setInterval(B,e.POPUP_AD_INTERVAL||1500)),!P)try{P=new MutationObserver(e=>{for(const t of e)if(t.addedNodes&&t.addedNodes.length>0)return void G()}),P.observe(document.documentElement||document.body,{childList:!0,subtree:!0})}catch(e){}h.info("弹窗广告监控已启动")}(),h.info(`野果短剧爬取器 v18.5 已加载 · 自动关闭“${e.DOWNLOAD_POPUP_TEXT}”：${e.AUTO_CLOSE_DOWNLOAD_POPUP?"开启":"关闭"}`),ce("就绪，等待开始")}"loading"===document.readyState?document.addEventListener("DOMContentLoaded",Ee):Ee();
-try{GM_registerMenuCommand("📊 打开面板",()=>se()),GM_registerMenuCommand("🐛 切换 Debug",()=>{h.setDebug(!h.debugEnabled),h.info("Debug 模式："+(h.debugEnabled?"开启":"关闭"))}),GM_registerMenuCommand("🔘 切换自动关闭下载弹窗",()=>{e.AUTO_CLOSE_DOWNLOAD_POPUP=!e.AUTO_CLOSE_DOWNLOAD_POPUP,h.info(`自动关闭“${e.DOWNLOAD_POPUP_TEXT}”：${e.AUTO_CLOSE_DOWNLOAD_POPUP?"开启":"关闭"}`);
-const t=document.getElementById("duanju-auto-close-popup");t&&(t.checked=e.AUTO_CLOSE_DOWNLOAD_POPUP)})}catch(e){}}(),
-/(?:^|\.)youzidj\.com$/.test(e)&&0===t.indexOf("/dramas/")&&function(){const e="v1.0",t=new Map,n=new Set,o=function(){try{return window.top!==window.self}catch(e){return!0}}();
+(/(?:^|\.)agvibdto\.cc$/.test(e)||/(?:^|\.)yeguodj\.com$/.test(e)||/(?:^|\.)jtzatly\.cn$/.test(e))&&/* 野果模块：与 config/野果短剧.js 同步，勿单独改这里 */(function () {
+    'use strict';
+
+    const IS_IFRAME = (function () {
+        try { return window.top !== window.self; } catch (e) { return true; }
+    })();
+    if (IS_IFRAME) return;
+
+    // ==================== 配置 ====================
+    // 版本号只留一处：init 日志、状态面板都读它，避免改了 @version 却还打印旧版本号
+    const SCRIPT_VERSION = '18.10';
+
+    const CONFIG = {
+        EPISODE_WAIT_MS: 10000,
+        EPISODE_WAIT_AD_MS: 25000,
+        EPISODE_POLL_MS: 30,
+        NAV_TIMEOUT_MS: 4000,
+        NAV_VERIFY_TIMEOUT_MS: 4000,
+        NAV_SETTLE_MS: 120,
+        NAV_DRAWER_WAIT_MS: 1600,
+        AD_CLEAN_INTERVAL: 300,
+        AD_CLEAN_EPISODES: [1],
+        POPUP_AD_INTERVAL: 1500,
+        POPUP_AD_THROTTLE: 100,
+        RENDER_EVERY_N: 3,
+        RESTORE_ORIGINAL_EP: true,
+
+        // ★ 新增：自动关闭“前往下载页”弹窗
+        AUTO_CLOSE_DOWNLOAD_POPUP: true,   // 是否自动点击“前往下载页”按钮
+        DOWNLOAD_POPUP_TEXT: '前往下载页',   // 按钮文本
+        DOWNLOAD_POPUP_CLICK_GAP: 1200,     // 同一按钮最小点击间隔
+        DOWNLOAD_POPUP_BLOCK_NAV: true,     // 点击时是否禁止打开新网页
+
+        TXT_NAMING: 'title-ep',
+        M3U8_TXT_FORMAT: 'fluent',
+        M3U8_FIELDS: ['name', 'url', 'full-request'],
+        M3U8_FIELD_SEP: '#',
+        OUTPUT_EXT: '.txt',
+        M3U8_OUTPUT_SUFFIX: '_m3u8',
+        PAD_WIDTH: 2,
+        SAVE_DIR: 'E:/Downloads',
+        EMBED_REFERER: true,
+        EMBED_USER_AGENT: true,
+        USER_AGENT: navigator.userAgent || 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36',
+        EMBED_COOKIE: true,
+        EMBED_ORIGIN: true,
+        EMBED_CDN_AUTH: false,
+
+        LOG_MAX_MEM: 2000,
+        LOG_MAX_PERSIST: 500,
+    };
+
+    let isRunning = false;
+    const state = { shouldStop: false, currentEp: 0, currentCrawlEp: 0 };
+
+    // ==================== 基础工具 ====================
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
+    function escapeHtml(s) {
+        return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[c]));
+    }
+    function escapeCmdArg(s) { return String(s == null ? '' : s).replace(/"/g, '\\"'); }
+    function pad(n) { return String(n).padStart(CONFIG.PAD_WIDTH, '0'); }
+    function sanitizeFilename(name) {
+        if (!name) return 'untitled';
+        let s = String(name).replace(/[<>:"/\\|?*\x00-\x1F]/g, '_').replace(/\s+/g, ' ')
+            .replace(/^[\s.]+|[\s.]+$/g, '').trim();
+        if (/^(CON|PRN|AUX|NUL|COM\d|LPT\d)$/i.test(s)) s = '_' + s;
+        if (s.length > 80) s = s.slice(0, 80).trim();
+        return s || 'untitled';
+    }
+    function isM3u8Url(url) { return /\.m3u8(?:\?|#|$)/i.test(url || ''); }
+    function detectQuality(url, index) {
+        if (!url) return '';
+        const m1 = url.match(/(\d{3,4})[pP](?:\.m3u8|\?|\/|$)/);
+        if (m1) return m1[1] + 'p';
+        const m2 = url.match(/[_\-/](1080|720|540|480|360)(?:[_\-/.]|$)/);
+        if (m2) return m2[1] + 'p';
+        return index > 0 ? ('v' + (index + 1)) : '';
+    }
+    function copyToClipboard(text) {
+        if (navigator.clipboard?.writeText) return navigator.clipboard.writeText(text);
+        return new Promise((resolve, reject) => {
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            ta.style.cssText = 'position:fixed;top:-1000px;left:-1000px;opacity:0;';
+            document.body.appendChild(ta); ta.select();
+            try { document.execCommand('copy'); resolve(); } catch (e) { reject(e); }
+            document.body.removeChild(ta);
+        });
+    }
+    function getCurrentCookies() { try { return document.cookie || ''; } catch { return ''; } }
+    function getCurrentOrigin() { return location.origin; }
+    function getCdnAuthFieldValue() { return ''; }
+    // ★ 完整请求：请求行 + 全部请求头（供 Fluent-M3U8 第 6 列使用）
+    function getFullRequest(url, referer) {
+        const parts = [];
+        let u = null;
+        try { u = new URL(url || location.href, location.href); } catch (e) {}
+        parts.push('GET ' + (u ? u.href : (url || '')) + ' HTTP/1.1');
+        if (u) parts.push('Host: ' + u.host);
+        parts.push('Referer: ' + (referer || location.href));
+        try { parts.push('User-Agent: ' + (CONFIG.USER_AGENT || navigator.userAgent || '')); } catch (e) {}
+        try { const ck = document.cookie || ''; if (ck) parts.push('Cookie: ' + ck); } catch (e) {}
+        try { parts.push('Origin: ' + location.origin); } catch (e) {}
+        // 浏览器指纹头（荔枝/柚子具备）
+        try {
+            if (typeof getFingerprintHeaders === 'function') {
+                const fp = getFingerprintHeaders(url);
+                for (const k in fp) { if (fp[k] != null && fp[k] !== '') parts.push(k + ': ' + fp[k]); }
+            }
+        } catch (e) {}
+        // CDN 认证头（橙果/黄瓜/黄果具备）
+        try {
+            if (typeof getCdnAuth === 'function') {
+                const a = getCdnAuth();
+                if (a && a.key && a.value) parts.push(a.key + ': ' + a.value);
+            }
+        } catch (e) {}
+        return parts.join('; ');
+    }
+
+
+
+    function buildM3u8Line(name, url, referer) {
+        const fieldMap = {
+            name: name || 'video',
+            url,
+            referer: CONFIG.EMBED_REFERER ? (referer || location.href) : '',
+            ua: CONFIG.EMBED_USER_AGENT ? CONFIG.USER_AGENT : '',
+            cookie: CONFIG.EMBED_COOKIE ? getCurrentCookies() : '',
+            'full-request': getFullRequest(url, referer),
+        };
+        return (CONFIG.M3U8_FIELDS || ['name', 'url'])
+            .map(k => fieldMap[k] != null ? String(fieldMap[k]) : '')
+            .join(CONFIG.M3U8_FIELD_SEP || '#');
+    }
+
+    // ==================== 日志系统 ====================
+    const LOG_COLORS = {
+        INFO:  '#93c5fd',
+        OK:    '#4ade80',
+        WARN:  '#fbbf24',
+        ERROR: '#f87171',
+        DEBUG: '#a1a1aa',
+    };
+
+    const CrawlLog = {
+        entries: [],
+        debugEnabled: false,
+        autoScroll: true,
+        _saveTimer: null,
+
+        _fmt(ts) {
+            const d = new Date(ts);
+            const p = n => String(n).padStart(2, '0');
+            return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ` +
+                   `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+        },
+
+        add(level, msg) {
+            if (level === 'DEBUG' && !this.debugEnabled) return;
+
+            const entry = { ts: Date.now(), level, msg: String(msg) };
+            this.entries.push(entry);
+            if (this.entries.length > CONFIG.LOG_MAX_MEM) {
+                this.entries.splice(0, this.entries.length - CONFIG.LOG_MAX_MEM);
+            }
+            const lvl = String(level || 'INFO').padEnd(5);
+            console.log(`[野果] [${lvl}] ${msg}`);
+            scheduleLogRender();
+            this._scheduleSave();
+        },
+        info(msg)  { this.add('INFO',  msg); },
+        ok(msg)    { this.add('OK',    msg); },
+        warn(msg)  { this.add('WARN',  msg); },
+        error(msg) { this.add('ERROR', msg); },
+        debug(msg) { this.add('DEBUG', msg); },
+
+        setDebug(enabled) {
+            this.debugEnabled = !!enabled;
+            try { GM_setValue('2048ai_debug', !!enabled); } catch (e) {}
+            this.add('INFO', `Debug 模式已 ${enabled ? '开启' : '关闭'}`);
+            scheduleLogRender();
+        },
+        setAutoScroll(enabled) {
+            this.autoScroll = !!enabled;
+            try { GM_setValue('2048ai_autoscroll', !!enabled); } catch (e) {}
+        },
+
+        _scheduleSave() {
+            if (this._saveTimer) return;
+            this._saveTimer = setTimeout(() => {
+                this._saveTimer = null;
+                this.save();
+            }, 1500);
+        },
+        save() {
+            try {
+                const tail = this.entries.slice(-CONFIG.LOG_MAX_PERSIST);
+                GM_setValue('2048ai_logs', JSON.stringify(tail));
+            } catch (e) {}
+        },
+        load() {
+            try {
+                const arr = JSON.parse(GM_getValue('2048ai_logs', '[]'));
+                if (Array.isArray(arr)) {
+                    this.entries = arr.filter(e => e && e.ts && typeof e.msg === 'string');
+                }
+            } catch (e) { this.entries = []; }
+            try { this.debugEnabled = !!GM_getValue('2048ai_debug', false); } catch (e) {}
+            try { this.autoScroll = GM_getValue('2048ai_autoscroll', true) !== false; } catch (e) {}
+        },
+        clear() {
+            this.entries = [];
+            try { GM_setValue('2048ai_logs', '[]'); } catch (e) {}
+            scheduleLogRender();
+        },
+        toText() {
+            return this.entries.map(e => {
+                const lvl = String(e.level || 'INFO').padEnd(5);
+                return `[${this._fmt(e.ts)}] [${lvl}] ${e.msg}`;
+            }).join('\n');
+        },
+        count() { return this.entries.length; },
+        stats() {
+            const s = { INFO: 0, OK: 0, WARN: 0, ERROR: 0, DEBUG: 0 };
+            for (const e of this.entries) {
+                if (s[e.level] != null) s[e.level]++;
+            }
+            return s;
+        },
+    };
+
+    let _logRenderPending = false;
+    function scheduleLogRender() {
+        if (_logRenderPending) return;
+        _logRenderPending = true;
+        requestAnimationFrame(() => {
+            _logRenderPending = false;
+            renderLogBox();
+            updateLogStatsLabel();
+        });
+    }
+
+    function renderLogBox() {
+        const box = document.getElementById('duanju-log-box');
+        if (!box || box.style.display === 'none') return;
+
+        if (!CrawlLog.entries.length) {
+            box.innerHTML = '<span style="color:#71717a;">(暂无日志)</span>';
+            return;
+        }
+        const html = CrawlLog.entries.map(e => {
+            const c = LOG_COLORS[e.level] || '#e4e4e7';
+            const ts = CrawlLog._fmt(e.ts);
+            const lvl = String(e.level || 'INFO').padEnd(5);
+            return `<span style="color:#525252;">[${ts}]</span> ` +
+                   `<span style="color:${c};">[${lvl}]</span> ` +
+                   `<span style="color:#e4e4e7;">${escapeHtml(e.msg)}</span>`;
+        }).join('\n');
+        box.innerHTML = html;
+        if (CrawlLog.autoScroll) box.scrollTop = box.scrollHeight;
+    }
+
+    function updateLogStatsLabel() {
+        const el = document.getElementById('duanju-log-count');
+        if (!el) return;
+        const s = CrawlLog.stats();
+        el.innerHTML =
+            `共 ${CrawlLog.count()} 条 · ` +
+            `<span style="color:${LOG_COLORS.INFO};">I:${s.INFO}</span> ` +
+            `<span style="color:${LOG_COLORS.OK};">O:${s.OK}</span> ` +
+            `<span style="color:${LOG_COLORS.WARN};">W:${s.WARN}</span> ` +
+            `<span style="color:${LOG_COLORS.ERROR};">E:${s.ERROR}</span> ` +
+            `<span style="color:${LOG_COLORS.DEBUG};">D:${s.DEBUG}</span>`;
+    }
+
+    // ==================== 状态框（实时） ====================
+    let _statusTimer = null;
+    function renderStatusBox() {
+        const box = document.getElementById('duanju-status-box');
+        if (!box || box.style.display === 'none') return;
+        const lines = [];
+        lines.push(`URL           : ${location.href}`);
+        lines.push(`isRunning     : ${isRunning}`);
+        lines.push(`shouldStop    : ${state.shouldStop}`);
+        lines.push(`currentCrawlEp: ${state.currentCrawlEp}`);
+        lines.push(`dramaId       : ${TRACKER.dramaId || '(空)'}`);
+        lines.push(`byEp.size     : ${TRACKER.byEp.size}`);
+        lines.push(`丢弃(邻集预取): ${TRACKER.dropped} 个 | 收集暂停: ${TRACKER.paused ? '是' : '否'}`);
+        lines.push(`当前集(URL)   : ${currentEpFromUrl()}`);
+        lines.push(`自动关闭下载弹窗: ${CONFIG.AUTO_CLOSE_DOWNLOAD_POPUP ? '✅ 开启' : '❌ 关闭'}`);
+        if (TRACKER.byEp.size) {
+            const parts = [];
+            const sorted = Array.from(TRACKER.byEp.entries()).sort((a, b) => a[0] - b[0]);
+            for (const [ep, set] of sorted) {
+                parts.push(`ep${pad(ep)}=${set.size}`);
+            }
+            lines.push(`m3u8 分布     : ${parts.join('  ')}`);
+        }
+        lines.push(`--- DOM 探测 ---`);
+        lines.push(`页面形态      : ${isPlayPage() ? '播放页' : '详情页'} | 选集剧 ID: ${getDramaIdFromEpisodeLinks() || '(未识别)'}`);
+        lines.push(`全部剧集导航  : ${document.querySelectorAll('nav[aria-label="全部剧集"] a[href]').length} 个链接`);
+        lines.push(`选集 DOM 集数 : ${collectEpisodeNumbersFromGrid().size} 集`);
+        lines.push(`episode-list  : ${document.querySelectorAll('.episode-list a[href]').length} 个链接（旧版）`);
+        lines.push(`全部 <a href> : ${document.querySelectorAll('a[href]').length} 个`);
+        lines.push(`选集按钮      : ${findSelectButton() ? '✅ 有' : '❌ 无'}`);
+        lines.push(`全 N 集 UI    : ${getTotalEpisodesFromUI() || '(未找到)'}`);
+        lines.push(`DPlayer       : ${document.querySelector('.dplayer') ? '✅ 有' : '❌ 无'}`);
+        lines.push(`<video> src   : ${(() => {
+            const v = document.querySelector('video');
+            if (!v) return '(无 video)';
+            const s = v.src || '';
+            return s.length > 80 ? s.slice(0, 80) + '…' : (s || '(空)');
+        })()}`);
+        lines.push(`广告监控      : ${_popupAdTimer ? '✅ 运行中' : '❌ 未启动'}`);
+        box.textContent = lines.join('\n');
+    }
+    function startStatusTimer() {
+        if (_statusTimer) return;
+        _statusTimer = setInterval(renderStatusBox, 500);
+    }
+
+    // ==================== URL 解析 ====================
+    const EPISODE_RE = /\/drama\/video\/(\d+)(?:\/ep-(\d+))?\/?/;
+    function parseEpisodeInfo(href) {
+        if (!href) return null;
+        const m = String(href).match(EPISODE_RE);
+        if (!m) return null;
+        return { dramaId: m[1], episode: m[2] ? parseInt(m[2], 10) : 1 };
+    }
+    // 播放器节点上直接写着当前剧 ID（data-video_type_id），URL 被改写成别的前缀时靠它兜底
+    function getDramaIdFromPlayer() {
+        try {
+            const el = document.querySelector('.dplayer[data-video_type_id]');
+            const id = el && el.getAttribute('data-video_type_id');
+            return id && /^\d+$/.test(id) ? id : null;
+        } catch (e) { return null; }
+    }
+    function getCurrentDramaId() {
+        const info = parseEpisodeInfo(location.pathname);
+        if (info && info.dramaId) return info.dramaId;
+        const fromPlayer = getDramaIdFromPlayer();
+        if (fromPlayer) return fromPlayer;
+        // 详情页（/drama/detail/<id>/）既没有集号也没有播放器，只能从选集链接的多数票反推
+        return getDramaIdFromEpisodeLinks();
+    }
+    // 详情页没有播放器，也就永远不会有 m3u8 请求；起爬前必须先落到播放页
+    function isPlayPage() {
+        return /\/drama\/video\//.test(location.pathname) || !!document.querySelector('.dplayer');
+    }
+    function getCurrentEpisode() {
+        const info = parseEpisodeInfo(location.pathname);
+        return info ? info.episode : 0;
+    }
+    function buildEpisodeUrl(dramaId, ep) {
+        const base = location.origin + '/drama/video/' + dramaId + '/';
+        return ep === 1 ? base : base + 'ep-' + ep + '/';
+    }
+    function buildEpisodePath(dramaId, ep) {
+        const base = '/drama/video/' + dramaId + '/';
+        return ep === 1 ? base : base + 'ep-' + ep + '/';
+    }
+
+    // ==================== m3u8 收集器 ====================
+    // byEp   : 集号 → Set<完整 URL>（带 auth_key，下游直接拿去下载）
+    // seen   : 归一化 URL（去掉 query）→ 集号。同一个地址只归属第一次出现它的那一集
+    // epHash : 集号 → 主视频 hash（如 /videos5/<32位>/）。锁定后只放行同 hash 的地址
+    // dropped: 被判定为「邻集预取」丢掉的次数，仅用于状态面板诊断
+    const TRACKER = {
+        byEp: new Map(), seen: new Map(), epHash: new Map(),
+        dropped: 0, onChange: null, dramaId: null, paused: false,
+        sawHash: false      // 是否见过 /videos5/<hash>/ 正规结构（决定要不要信别名地址）
+    };
+
+    function trackerCheckDrama() {
+        const cur = getCurrentDramaId();
+        if (cur && cur !== TRACKER.dramaId) {
+            TRACKER.byEp.clear();
+            TRACKER.seen.clear();
+            TRACKER.epHash.clear();
+            TRACKER.dropped = 0;
+            TRACKER.sawHash = false;
+            TRACKER.dramaId = cur;
+            CrawlLog.debug(`切换剧集 ID=${cur}，清空 m3u8 收集器`);
+        }
+        return cur;
+    }
+
+    // ★ 实时刷新：抓到一条就立刻画到列表里。
+    // 原来 TRACKER.onChange 声明了却从来没有订阅者（永远是 null），
+    // 「抓到」到「显示」之间只剩 updateProgress 每 3 集一次的节流，
+    // 于是前两集面板一直空白（第一集往往要 5~10 秒），看起来就像脚本没在抓。
+    let _liveResultsMap = null;      // 当前这轮爬取的 resultsMap 引用
+    let _liveRenderTimer = null;
+    function buildLiveResults() {
+        if (!_liveResultsMap) return null;
+        return Array.from(_liveResultsMap.values()).map(r => {
+            const set = TRACKER.byEp.get(r.epInfo.start);
+            return { ...r, videos: set ? Array.from(set) : [] };
+        });
+    }
+    function scheduleLiveRender() {
+        if (!_liveResultsMap || _liveRenderTimer) return;
+        _liveRenderTimer = setTimeout(() => {
+            _liveRenderTimer = null;
+            const rs = buildLiveResults();
+            if (rs) scheduleRender(rs);
+        }, 80);
+    }
+    TRACKER.onChange = () => { try { scheduleLiveRender(); } catch (e) {} };
+
+    // 归一化：auth_key 每次请求都会刷新，同一集同一视频的地址只差 query
+    function normUrl(u) {
+        try {
+            const x = new URL(u, location.origin);
+            return x.origin + x.pathname;
+        } catch (e) { return String(u); }
+    }
+    // 视频指纹。站点有两条投递通道，都要算"身份"：
+    //   /videos5/<32位hex>/<同名>.m3u8  —— 主通道（绝大多数集）
+    //   /m3m/<长hex>.m3u8               —— 备用通道（部分集只走这条）
+    // 注意：/m3m/ 不是广告。实测第 5 集播放器 XHR 的就是 m3m，video.duration=469s 且真在播，
+    // 之前把它当贴片一律丢弃，正是"获取不完全"的原因之一。广告由通道过滤挡（见 trackerAddByEpisode）。
+    function videoHash(u) {
+        const s = String(u);
+        const m = s.match(/\/videos5\/([0-9a-f]{32})\//i);
+        if (m) return 'v5:' + m[1].toLowerCase();
+        const k = s.match(/\/m3m\/([0-9a-f]{32,})\.m3u8/i);
+        if (k) return 'm3:' + k[1].toLowerCase();
+        return '';
+    }
+    function isPrimaryHash(h) { return typeof h === 'string' && h.indexOf('v5:') === 0; }
+
+
+    // 去掉所有「无 hash 的别名地址」。两个时机调用：确认本站有正规结构时、
+    // 以及别名第二次出现在别的集时（后者说明它本身就是跨集共用资源）
+    function purgeAliasUrls() {
+        for (const [e, s] of [...TRACKER.byEp]) {
+            for (const u of [...s]) {
+                if (!videoHash(u)) s.delete(u);
+            }
+            if (s.size === 0) {
+                TRACKER.byEp.delete(e);
+                TRACKER.epHash.delete(e);
+            }
+        }
+    }
+
+    // 归属裁决：返回 true 表示这条地址应记入 ep，false 表示是邻集预取 / 重复，丢弃
+    function claimEpisode(ep, abs) {
+        const key = normUrl(abs);
+        const known = TRACKER.seen.get(key);
+        if (known === ep) return false;                       // 同集同地址（auth_key 刷新）
+        if (known != null) {
+            // 无 hash 的别名路径（如 /m3m/<长hex>.m3u8）会在相邻好几集里反复出现，
+            // 那是跨集共用的贴片资源，不是任何一集的正片 —— 从所有集里连同旧记录一起摘掉
+            if (!videoHash(abs)) purgeAliasUrls();
+            TRACKER.dropped++;
+            return false;                                      // 已被别的集认领
+        }
+
+        const hash = videoHash(abs);
+        const mine = TRACKER.epHash.get(ep);
+
+        // 无 hash 的地址：只要本站已确认有 /videos5/<hash>/ 正规结构，就一律当噪声丢弃。
+        // 保留兜底 —— 万一哪天站点改版、整站都不再带 hash，还能照常抓（sawHash 为假）
+        if (!hash) {
+            if (TRACKER.sawHash) { TRACKER.dropped++; return false; }
+        } else if (!TRACKER.sawHash) {
+            // 第一次见到正规结构：之前按兜底收下的别名地址全部作废
+            TRACKER.sawHash = true;
+            purgeAliasUrls();
+        }
+
+        // 该视频 hash 已被别的集锁定 → 播放器在给邻集预取
+        if (hash) {
+            for (const [e, h] of TRACKER.epHash) {
+                if (h === hash && e !== ep) { TRACKER.dropped++; return false; }
+            }
+        }
+        // 当前集已锁定主视频：只放行同 hash 的地址（多码率变体）
+        if (mine && hash !== mine) {
+            // 例外：先锁到的是 m3m 备用通道、现在来了 videos5 主通道 —— 说明前面那条是贴片，
+            // 整集改记主通道（否则导出的 txt 里这一集会下成广告）
+            if (isPrimaryHash(hash) && !isPrimaryHash(mine)) {
+                TRACKER.byEp.delete(ep);
+                CrawlLog.debug(`第${pad(ep)}集 改用主通道（原 m3m 作废）`);
+            } else {
+                TRACKER.dropped++;
+                return false;
+            }
+        }
+        if (hash) TRACKER.epHash.set(ep, hash);
+
+        TRACKER.seen.set(key, ep);
+        return true;
+    }
+
+    function trackerAddByEpisode(ep, rawUrl, chan) {
+        if (!ep) return;
+        if (!rawUrl || typeof rawUrl !== 'string') return;
+        if (/^blob:|^data:|^about:|^chrome/i.test(rawUrl)) return;
+        if (!/\.m3u8(\?|#|$)/i.test(rawUrl)) return;
+        // ★ 通道裁决：播放器"正在播的那条"走 XMLHttpRequest，邻集预取一律走 fetch。
+        // 实测 9 集：每集恰好 1 个 XHR，其余 6~8 个全是 fetch 预取。
+        // 不按通道筛就只能靠到达顺序猜归属，而预取顺序与集号无关（点第 1 集时预取里
+        // 已经带了第 6 集的流），必错。
+        if (chan !== 'xhr') { TRACKER.dropped++; return; }
+        trackerCheckDrama();
+        let abs = rawUrl;
+        if (abs.startsWith('//')) abs = location.protocol + abs;
+        else if (abs.startsWith('/')) abs = location.origin + abs;
+        // 播放器切集时会同时预取前后几集，时间窗内抓到的地址大半不属于当前集。
+        // 不裁决的话每集都挂着十几个 URL，导出的 txt 会把相邻集重复下好几遍。
+        if (!claimEpisode(ep, abs)) return;
+
+        let set = TRACKER.byEp.get(ep);
+        if (!set) { set = new Set(); TRACKER.byEp.set(ep, set); }
+        set.add(abs);
+        if (set.size === 1) {
+            CrawlLog.info(`第${pad(ep)}集 捕获主视频 m3u8: ${abs.length > 120 ? abs.slice(0, 120) + '…' : abs}`);
+        } else {
+            CrawlLog.debug(`第${pad(ep)}集 +1 m3u8 (共 ${set.size}): ${abs.length > 100 ? abs.slice(0, 100) + '…' : abs}`);
+        }
+        if (TRACKER.onChange) TRACKER.onChange();
+    }
+
+    // ==================== Hook：抓 m3u8 ====================
+    (function installHooks() {
+        const onUrl = (url, chan) => {
+            if (TRACKER.paused) return;
+            if (!url || !/\.m3u8/i.test(url)) return;
+            // 归属以「当前 URL」为准，而不是 currentCrawlEp：
+            // SPA 切集是「先改 URL、再走播放接口、最后才拉流」，等流回来时 URL 已经指向目标集，
+            // 比脚本自己记账（要等 settle 后才切回）更实时，也不会因为它没来得及切而记错集。
+            let ep = currentEpFromUrl();
+            if (!ep) ep = state.currentCrawlEp;
+            if (!ep) {
+                const info = parseEpisodeInfo(location.pathname);
+                ep = info ? info.episode : 0;
+            }
+            if (ep) trackerAddByEpisode(ep, url, chan);
+        };
+        try {
+            const _fetch = window.fetch;
+            if (typeof _fetch === 'function') {
+                const _fetchStr = _fetch.toString();
+                const wrappedFetch = function () {
+                    try {
+                        const a0 = arguments[0];
+                        const u = typeof a0 === 'string' ? a0 : (a0 && a0.url);
+                        if (u) onUrl(u, 'fetch');
+                    } catch (e) {}
+                    return _fetch.apply(this, arguments);
+                };
+                try { wrappedFetch.toString = () => _fetchStr; } catch (e) {}
+                try { Object.defineProperty(wrappedFetch, 'name', { value: 'fetch', configurable: true }); } catch (e) {}
+                window.fetch = wrappedFetch;
+            }
+        } catch (e) {}
+        try {
+            const _open = XMLHttpRequest.prototype.open;
+            const _openStr = _open.toString();
+            const wrappedOpen = function (m, url) {
+                try { if (url) onUrl(url, 'xhr'); } catch (e) {}
+                return _open.apply(this, arguments);
+            };
+            try { wrappedOpen.toString = () => _openStr; } catch (e) {}
+            XMLHttpRequest.prototype.open = wrappedOpen;
+        } catch (e) {}
+        setTimeout(() => CrawlLog.info('Hook 已安装（fetch + XHR）'), 0);
+    })();
+
+    // ==================== 广告清理 ====================
+    const AD_CONTAINER_SELS = [
+        '[data-testid="short-drama-countdown-ad"]',
+        '[data-testid*="countdown-ad"]',
+        '[class*="countdown-ad"]',
+    ];
+    const AD_CLOSE_SELS = [
+        '[data-testid="short-drama-countdown-ad-skip"]',
+        '[data-testid*="ad-skip"]',
+        '[class*="skip-ad"]',
+        '[class*="ad-skip"]',
+        '[class*="home-bottom-popup-close"]',
+        '[class*="return-home-icon-close"]',
+        '[class*="return-home-close-button"]',
+    ];
+
+    function simulateClick(el) {
+        if (!el) return;
+        const opt = { bubbles: true, cancelable: true, view: window };
+        try { el.dispatchEvent(new PointerEvent('pointerdown', opt)); } catch (e) {}
+        try { el.dispatchEvent(new MouseEvent('mousedown', opt)); } catch (e) {}
+        try { el.dispatchEvent(new PointerEvent('pointerup', opt)); } catch (e) {}
+        try { el.dispatchEvent(new MouseEvent('mouseup', opt)); } catch (e) {}
+        try { el.click(); } catch (e) {}
+    }
+
+    // ★ 新增：禁止导航的模拟点击（用于“前往下载页”按钮）
+    function simulateClickNoNav(el) {
+        if (!el) return false;
+
+        // 向上寻找真正的可点击容器
+        let target = el;
+        for (let i = 0; i < 4 && target.parentElement; i++) {
+            const tag = target.tagName;
+            const role = target.getAttribute('role');
+            if (target.onclick || role === 'button' || tag === 'BUTTON' || tag === 'A') break;
+            target = target.parentElement;
+        }
+
+        const rect = target.getBoundingClientRect();
+        const x = rect.left + rect.width / 2;
+        const y = rect.top + rect.height / 2;
+
+        const base = {
+            bubbles: true, cancelable: true, composed: true, view: window,
+            clientX: x, clientY: y, screenX: x, screenY: y,
+            button: 0, buttons: 1, pointerId: 1, isPrimary: true, pointerType: 'mouse'
+        };
+
+        // 临时拦截同步导航
+        const origOpen = window.open;
+        const origAssign = window.location.assign;
+        const origReplace = window.location.replace;
+        let intercepted = false;
+
+        if (CONFIG.DOWNLOAD_POPUP_BLOCK_NAV) {
+            window.open = function () { intercepted = true; return null; };
+            try {
+                window.location.assign = function () { intercepted = true; };
+                window.location.replace = function () { intercepted = true; };
+            } catch (e) {}
+        }
+
+        try {
+            const events = ['pointerover', 'pointerenter', 'pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'];
+            for (const type of events) {
+                let ev;
+                try {
+                    if (type.startsWith('pointer') && window.PointerEvent) {
+                        ev = new PointerEvent(type, base);
+                    } else {
+                        ev = new MouseEvent(type, base);
+                    }
+                } catch (e) {
+                    ev = document.createEvent('MouseEvents');
+                    ev.initEvent(type, true, true);
+                }
+                // 对 click 阻止默认导航（链接跳转/表单提交）
+                if (type === 'click' && CONFIG.DOWNLOAD_POPUP_BLOCK_NAV) {
+                    ev.preventDefault();
+                }
+                target.dispatchEvent(ev);
+            }
+        } finally {
+            if (CONFIG.DOWNLOAD_POPUP_BLOCK_NAV) {
+                window.open = origOpen;
+                try {
+                    window.location.assign = origAssign;
+                    window.location.replace = origReplace;
+                } catch (e) {}
+            }
+        }
+
+        return intercepted;
+    }
+
+    function clickCloseAd() {
+        for (const sel of AD_CLOSE_SELS) {
+            try { document.querySelectorAll(sel).forEach(el => simulateClick(el)); } catch (e) {}
+        }
+        for (const sel of AD_CONTAINER_SELS) {
+            try { document.querySelectorAll(sel).forEach(el => { try { el.remove(); } catch (e) {} }); } catch (e) {}
+        }
+    }
+
+    // ==================== 弹窗类广告清理 ====================
+    const HARD_AD_SELECTORS = [
+        '[data-testid="short-drama-countdown-ad"]',
+        '[data-testid*="countdown-ad"]',
+        '[class*="countdown-ad"]',
+        '[class*="floating-icon-ad"]',
+        '[class*="home-bottom-popup"]',
+        '[class*="return-home-modal"]',
+        'aside[aria-label*="推广"]',
+        'aside[aria-label*="广告"]',
+        '[aria-label*="推广入口"]',
+        '[aria-label*="广告入口"]',
+        'a[data-event="ad_click"][data-ad_type="banner"]',
+    ];
+    const SOFT_AD_SELECTORS = [
+        '[class*="popup-ad"]',
+        '[class*="ad-popup"]',
+        '[class*="ad-modal"]',
+        '[class*="ad-overlay"]',
+        '[class*="ad-banner"]',
+        '[class*="ad-wrapper"]',
+        '[id*="ad-popup"]',
+        '[id*="ad-modal"]',
+        '[id*="ad-overlay"]',
+        '[data-testid*="ad-modal"]',
+        '[data-testid*="ad-popup"]',
+        '[data-testid*="ad-overlay"]',
+    ];
+    const PROTECT_SELECTORS = [
+        '#duanju-panel',
+        '#duanju-ctxmenu',
+        '.video-js',
+        '.portrait-video-player',
+        '.short-drama-player-view__main',
+        '.short-drama-player-view__titlebar',
+        '.episode-list',
+        '.dplayer',
+        'header',
+        'nav',
+        'footer',
+    ];
+
+    function isProtected(el) {
+        if (!el) return true;
+        for (const sel of PROTECT_SELECTORS) {
+            try { if (el.closest(sel)) return true; } catch (e) {}
+        }
+        return false;
+    }
+
+    // ★ 新增：查找“前往下载页”按钮
+    function findDownloadPopupButton() {
+        const target = (CONFIG.DOWNLOAD_POPUP_TEXT || '').replace(/\s+/g, '');
+        if (!target) return null;
+        const candidates = document.querySelectorAll(
+            'button, a, div, span, p, [role="button"], [class*="btn"], [class*="button"]'
+        );
+        for (const el of candidates) {
+            if (!isProbablyVisible(el)) continue;
+            const txt = (el.textContent || '').replace(/\s+/g, '');
+            if (txt !== target) continue;
+            // 检查是否最深层（避免外层容器命中）
+            let hasDeeper = false;
+            for (const child of el.children) {
+                if ((child.textContent || '').replace(/\s+/g, '') === target) {
+                    hasDeeper = true; break;
+                }
+            }
+            if (hasDeeper) continue;
+            return el;
+        }
+        return null;
+    }
+
+    // ★ 新增：节流点击“前往下载页”
+    let _lastDownloadClickTs = 0;
+    function clickDownloadPopupButton() {
+        if (!CONFIG.AUTO_CLOSE_DOWNLOAD_POPUP) return false;
+        const now = Date.now();
+        if (now - _lastDownloadClickTs < CONFIG.DOWNLOAD_POPUP_CLICK_GAP) return false;
+
+        const btn = findDownloadPopupButton();
+        if (!btn) return false;
+
+        _lastDownloadClickTs = now;
+        const intercepted = simulateClickNoNav(btn);
+        CrawlLog.info(`🎯 检测到「${CONFIG.DOWNLOAD_POPUP_TEXT}」按钮，已自动点击${intercepted ? '（拦截到跳转）' : ''}`);
+        return true;
+    }
+
+    function removePopupAds() {
+        // ★ 先尝试点击“前往下载页”按钮（在删除弹窗元素之前）
+        try { clickDownloadPopupButton(); } catch (e) {}
+
+        let removed = 0;
+        for (const sel of HARD_AD_SELECTORS.concat(SOFT_AD_SELECTORS)) {
+            try {
+                document.querySelectorAll(sel).forEach(el => {
+                    if (isProtected(el)) return;
+                    try { el.remove(); removed++; } catch (e) {}
+                });
+            } catch (e) {}
+        }
+        if (removed > 0) CrawlLog.debug(`移除 ${removed} 个弹窗广告元素`);
+        return removed;
+    }
+
+    let _popupAdTimer = null;
+    let _popupAdObserver = null;
+    let _popupAdScanScheduled = false;
+
+    function schedulePopupAdScan() {
+        if (_popupAdScanScheduled) return;
+        _popupAdScanScheduled = true;
+        setTimeout(() => {
+            _popupAdScanScheduled = false;
+            removePopupAds();
+        }, CONFIG.POPUP_AD_THROTTLE || 100);
+    }
+
+    function startPopupAdWatcher() {
+        removePopupAds();
+        if (!_popupAdTimer) {
+            _popupAdTimer = setInterval(removePopupAds, CONFIG.POPUP_AD_INTERVAL || 1500);
+        }
+        if (!_popupAdObserver) {
+            try {
+                _popupAdObserver = new MutationObserver((mutations) => {
+                    for (const m of mutations) {
+                        if (m.addedNodes && m.addedNodes.length > 0) {
+                            schedulePopupAdScan();
+                            return;
+                        }
+                    }
+                });
+                _popupAdObserver.observe(document.documentElement || document.body, {
+                    childList: true, subtree: true,
+                });
+            } catch (e) {}
+        }
+        CrawlLog.info('弹窗广告监控已启动');
+    }
+
+    // ==================== 剧集/标题提取 ====================
+    function extractDramaTitle() {
+        try {
+            const h1 = document.querySelector('main h1, section h1, h1');
+            if (h1) { const t = h1.textContent.trim(); if (t) return t; }
+        } catch (e) {}
+        try {
+            const crumb = document.querySelector('nav[aria-label="面包屑"] li:last-child span');
+            if (crumb && crumb.textContent.trim()) return crumb.textContent.trim();
+        } catch (e) {}
+        try {
+            return (document.title || '')
+                .replace(/\s*[-|_·—]\s*(野果短剧|2048ai).*$/i, '')
+                .replace(/\s*第\s*\d+\s*集.*$/i, '').trim();
+        } catch (e) { return ''; }
+    }
+
+    // 选集容器的候选选择器，按可靠性排序：
+    //   1) sr-only 的「全部剧集」导航 —— 服务端直出、抽屉没展开也在，是唯一 100% 可靠的来源
+    //   2) 右侧选集抽屉（aside）—— 新版把 6 列 grid 直接放在 aside 里，外面没有 .episode-list 包裹了
+    //   3) .episode-list —— 详情页（/drama/detail/<id>/）与老版播放页共用这套 6 列 grid
+    const EP_GRID_SELECTORS = [
+        'nav[aria-label="全部剧集"] a[href]',
+        'aside a[href*="/drama/video/"]',
+        '.episode-list a[href]',
+    ];
+
+    function collectEpisodeNumbersFromGrid() {
+        const groups = collectEpisodeGroups();
+        if (!groups.size) return new Set();
+        const cur = getCurrentDramaId();
+        if (cur && groups.has(cur)) return groups.get(cur);
+        // 详情页常见：URL 里还挂着上部剧的 ID，选集容器里才是本页真正要爬的那部 —— 取链接最多的
+        const best = getDramaIdFromEpisodeLinks();
+        if (!best) return new Set();
+        if (cur && best !== cur) CrawlLog.warn(`选集剧 ID=${best} 与页面 ID=${cur} 不一致，按选集为准`);
+        return groups.get(best);
+    }
+
+    // 选集容器按剧 ID 分组：容器里会混进「推荐位别的剧」，分组后由调用方决定信哪一组
+    function collectEpisodeGroups() {
+        const empty = new Map();
+        try {
+            for (const sel of EP_GRID_SELECTORS) {
+                const nodes = document.querySelectorAll(sel);
+                if (!nodes.length) continue;
+                const g = new Map();
+                nodes.forEach(a => {
+                    const info = parseEpisodeInfo(a.getAttribute('href'));
+                    if (!info) return;
+                    if (!g.has(info.dramaId)) g.set(info.dramaId, new Set());
+                    g.get(info.dramaId).add(info.episode);
+                });
+                if (g.size) return g;   // 这一级已拿到有效链接，不再往下试
+            }
+        } catch (e) {}
+        return empty;
+    }
+
+    // 选集容器里链接最多的剧 ID —— 详情页 URL 不带剧 ID 时，这是唯一可靠的来源
+    function getDramaIdFromEpisodeLinks() {
+        let best = null, bestN = -1;
+        for (const [id, set] of collectEpisodeGroups()) {
+            if (set.size > bestN) { best = id; bestN = set.size; }
+        }
+        return best;
+    }
+
+    function isSpaReady() {
+        try {
+            return !!(document.querySelector('nav[aria-label="全部剧集"] a[href]') ||
+                      document.querySelector('.episode-list a[href]') ||
+                      document.querySelector('.dplayer') ||
+                      document.querySelector('h1'));
+        } catch (e) { return false; }
+    }
+
+    // ==================== 抽屉/可见性辅助 ====================
+    function isProbablyVisible(el) {
+        if (!el) return false;
+        try {
+            const style = window.getComputedStyle(el);
+            if (style.display === 'none' || style.visibility === 'hidden') return false;
+            if (parseFloat(style.opacity) === 0) return false;
+            let p = el.parentElement;
+            while (p) {
+                const ps = window.getComputedStyle(p);
+                if (ps.display === 'none' || ps.visibility === 'hidden') return false;
+                p = p.parentElement;
+            }
+            return true;
+        } catch (e) { return true; }
+    }
+
+    function findSelectButton() {
+        try {
+            const btns = document.querySelectorAll('button');
+            for (const b of btns) {
+                if (isProbablyVisible(b) && /选集/.test(b.textContent || '')) return b;
+            }
+            for (const b of btns) {
+                if (/选集\s*全/.test(b.textContent || '')) return b;
+            }
+        } catch (e) {}
+        return null;
+    }
+
+    function getTotalEpisodesFromUI() {
+        try {
+            // 播放页：「选集 全 N 集」抽屉按钮
+            const btns = document.querySelectorAll('button');
+            for (const b of btns) {
+                const m = (b.textContent || '').match(/全\s*(\d+)\s*集/);
+                if (m) return parseInt(m[1], 10);
+            }
+            // 详情页没有这个按钮，集数写在标题旁的短标签里（「已更新至9集」）。
+            // 只认 main 内、文本很短的节点，避免命中简介 / 剧评正文里的数字
+            for (const el of document.querySelectorAll('main span, main p, main h2, main h3')) {
+                const t = (el.textContent || '').trim();
+                if (!t || t.length > 24) continue;
+                const m = t.match(/(?:已?更新至|全|共)\s*第?\s*(\d+)\s*集/);
+                if (m) return parseInt(m[1], 10);
+            }
+        } catch (e) {}
+        return 0;
+    }
+
+    function findEpisodeButton(ep, dramaId) {
+        if (!dramaId) dramaId = getCurrentDramaId();
+        if (!dramaId) return null;
+        const targetPath = buildEpisodePath(dramaId, ep).replace(/\/$/, '');
+        let anyMatch = null;
+        try {
+            for (const a of document.querySelectorAll('a[href]')) {
+                let path = a.getAttribute('href') || '';
+                try { path = new URL(path, location.origin).pathname; } catch (e) {}
+                if (path.replace(/\/$/, '') === targetPath) {
+                    if (!anyMatch) anyMatch = a;
+                    if (isProbablyVisible(a)) return a;
+                }
+            }
+        } catch (e) {}
+        return anyMatch;
+    }
+
+    async function waitForUrlPath(targetPath, timeoutMs) {
+        const deadline = Date.now() + timeoutMs;
+        const target = targetPath.replace(/\/$/, '');
+        while (Date.now() < deadline) {
+            if (state.shouldStop) return false;
+            if (location.pathname.replace(/\/$/, '') === target) return true;
+            await sleep(50);
+        }
+        return false;
+    }
+
+    async function extractAllEpisodeNumbers() {
+        const eps = new Set();
+        collectEpisodeNumbersFromGrid().forEach(n => eps.add(n));
+        const domCount = eps.size;
+        const total = getTotalEpisodesFromUI();
+        // sr-only 导航偶尔只直出前几集，UI 的「全 N 集」反而更全：取两者较大值补全，
+        // 多出来的集号去下时没有 m3u8 会自然跳过，不会污染结果
+        if (total > 0 && total > domCount) {
+            for (let i = 1; i <= total; i++) eps.add(i);
+            CrawlLog.info(`选集 DOM ${domCount} 集 / UI 共 ${total} 集，按 ${total} 集补全`);
+        } else if (domCount > 0) {
+            CrawlLog.info(`从选集 DOM 读取到 ${domCount} 集`);
+        }
+        return Array.from(eps).sort((a, b) => a - b);
+    }
+
+    // ==================== 主动导航（三层兜底） ====================
+    function currentEpFromUrl() {
+        const info = parseEpisodeInfo(location.pathname);
+        return info ? info.episode : 0;
+    }
+
+    function forceNavigate(path) {
+        CrawlLog.debug(`pushState → ${path}`);
+        try {
+            history.pushState({}, '', path);
+            try { window.dispatchEvent(new PopStateEvent('popstate', { state: {} })); } catch (e) {}
+            try { window.dispatchEvent(new HashChangeEvent('hashchange')); } catch (e) {}
+            try { window.dispatchEvent(new Event('locationchange')); } catch (e) {}
+        } catch (e) {
+            CrawlLog.warn('forceNavigate 失败: ' + e.message);
+        }
+    }
+
+    async function navigateToEpisode(dramaId, ep, force) {
+        if (state.shouldStop) return false;
+        const beforeUrl = location.pathname;
+        const targetPath = buildEpisodePath(dramaId, ep);
+        if (currentEpFromUrl() === ep) {
+            if (!force) {
+                CrawlLog.debug(`第${pad(ep)}集 已在目标 URL，无需导航`);
+                return true;
+            }
+            // force：脚本注入晚于播放器（扩展是在页面起来后才注入 config 脚本），
+            // 这一集的 m3u8 早就请求完了，SPA 不会为同一个 URL 再发一次。
+            // 先点走再点回，逼播放器销毁重建、重新拉流。
+            //
+            // 必须"点击"而不是 pushState：实测点第 2 集→点回第 1 集，两集各自都发出了
+            // XHR（70197a06 / 5236c4d5）；而 pushState + popstate 一个请求都不会发，
+            // 绕了等于没绕 —— 这正是首集拿到别集地址的根源。
+            const away = ep === 1 ? 2 : 1;
+            const awayPath = buildEpisodePath(dramaId, away);
+            CrawlLog.debug(`第${pad(ep)}集 已在此页但需重载，先绕到第 ${away} 集`);
+            state.currentCrawlEp = away;   // 绕行期间抓到的是 away 的流，别记到 ep 头上
+            const awayBtn = findEpisodeButton(away, dramaId);
+            if (awayBtn && isProbablyVisible(awayBtn)) simulateClick(awayBtn);
+            else forceNavigate(awayPath);
+            const awayOk = await waitForUrlPath(awayPath, CONFIG.NAV_TIMEOUT_MS);
+            if (awayOk) await sleep(CONFIG.NAV_SETTLE_MS);
+            if (state.shouldStop) { state.currentCrawlEp = ep; return false; }
+
+            // 点回目标集：播放器重建后才会重新请求本集的流
+            const backBtn = findEpisodeButton(ep, dramaId);
+            if (awayOk && backBtn && isProbablyVisible(backBtn)) {
+                simulateClick(backBtn);
+                if (await waitForUrlPath(targetPath, CONFIG.NAV_TIMEOUT_MS)) {
+                    await sleep(CONFIG.NAV_SETTLE_MS);
+                    state.currentCrawlEp = ep;
+                    CrawlLog.debug(`第${pad(ep)}集 绕行重载成功`);
+                    return true;
+                }
+            }
+            state.currentCrawlEp = ep;
+            CrawlLog.warn(`第${pad(ep)}集 绕行未生效，继续走常规导航`);
+        }
+
+        CrawlLog.debug(`第${pad(ep)}集 导航开始 | 从 ${beforeUrl} → ${targetPath}`);
+
+        let btn = findEpisodeButton(ep, dramaId);
+        if (btn && isProbablyVisible(btn)) {
+            CrawlLog.debug(`第${pad(ep)}集 [1] 找到可见链接，点击`);
+            simulateClick(btn);
+            if (await waitForUrlPath(targetPath, CONFIG.NAV_TIMEOUT_MS)) {
+                await sleep(CONFIG.NAV_SETTLE_MS);
+                CrawlLog.debug(`第${pad(ep)}集 [1] 成功（用时 ${CONFIG.NAV_TIMEOUT_MS}ms 内）`);
+                return true;
+            }
+            CrawlLog.debug(`第${pad(ep)}集 [1] 点击未生效 → 尝试 [2]`);
+        } else {
+            CrawlLog.debug(`第${pad(ep)}集 [1] 未找到可见链接`);
+        }
+
+        const selectBtn = findSelectButton();
+        if (selectBtn) {
+            CrawlLog.debug(`第${pad(ep)}集 [2] 点击「选集」按钮，等待抽屉`);
+            simulateClick(selectBtn);
+            let found = null;
+            const deadline = Date.now() + (CONFIG.NAV_DRAWER_WAIT_MS || 1600);
+            while (Date.now() < deadline) {
+                if (state.shouldStop) return false;
+                found = findEpisodeButton(ep, dramaId);
+                if (found && isProbablyVisible(found)) break;
+                await sleep(80);
+            }
+            if (found && isProbablyVisible(found)) {
+                CrawlLog.debug(`第${pad(ep)}集 [2] 抽屉中找到链接，点击`);
+                simulateClick(found);
+                if (await waitForUrlPath(targetPath, CONFIG.NAV_TIMEOUT_MS)) {
+                    await sleep(CONFIG.NAV_SETTLE_MS);
+                    CrawlLog.debug(`第${pad(ep)}集 [2] 成功`);
+                    return true;
+                }
+                CrawlLog.debug(`第${pad(ep)}集 [2] 抽屉点击未生效 → 尝试 [3]`);
+            } else {
+                CrawlLog.debug(`第${pad(ep)}集 [2] 抽屉打开但未找到链接`);
+            }
+        } else {
+            CrawlLog.debug(`第${pad(ep)}集 [2] 未找到「选集」按钮`);
+        }
+
+        CrawlLog.debug(`第${pad(ep)}集 [3] fallback pushState`);
+        forceNavigate(targetPath);
+        if (await waitForUrlPath(targetPath, CONFIG.NAV_VERIFY_TIMEOUT_MS)) {
+            await sleep(CONFIG.NAV_SETTLE_MS);
+            CrawlLog.debug(`第${pad(ep)}集 [3] 成功`);
+            return true;
+        }
+
+        CrawlLog.warn(`第${pad(ep)}集 三层导航全部失败（当前 ${location.pathname}）`);
+        return false;
+    }
+
+    // ==================== 等 m3u8 ====================
+    async function waitForEpisodeM3u8(ep, timeoutMs) {
+        const deadline = Date.now() + timeoutMs;
+        const shouldClean = CONFIG.AD_CLEAN_EPISODES.includes(ep);
+        let lastClean = 0;
+        const pollMs = shouldClean ? 60 : CONFIG.EPISODE_POLL_MS;
+        const t0 = Date.now();
+
+        while (Date.now() < deadline) {
+            if (state.shouldStop) return false;
+            const set = TRACKER.byEp.get(ep);
+            if (set && set.size > 0) {
+                CrawlLog.debug(`第${pad(ep)}集 命中 m3u8（等待 ${Date.now() - t0}ms）`);
+                return true;
+            }
+            const now = Date.now();
+            if (shouldClean && now - lastClean >= CONFIG.AD_CLEAN_INTERVAL) {
+                lastClean = now;
+                clickCloseAd();
+            }
+            await sleep(pollMs);
+        }
+        CrawlLog.debug(`第${pad(ep)}集 等待 m3u8 结束（超时）`);
+        return false;
+    }
+
+    // ==================== 命令构造 ====================
+    function buildNM3u8dlreCommand(url, name, referer) {
+        const saveDir = CONFIG.SAVE_DIR ? CONFIG.SAVE_DIR.replace(/\\/g, '/') : '';
+        const parts = [`N_m3u8DL-RE "${escapeCmdArg(url)}"`];
+        parts.push(`--save-name "${escapeCmdArg(name || 'video')}"`);
+        if (saveDir) parts.push(`--save-dir "${escapeCmdArg(saveDir)}"`);
+        if (CONFIG.EMBED_REFERER) parts.push(`--referer "${escapeCmdArg(referer || location.href)}"`);
+        if (CONFIG.EMBED_USER_AGENT) parts.push(`-H "User-Agent: ${escapeCmdArg(CONFIG.USER_AGENT)}"`);
+        if (CONFIG.EMBED_COOKIE) { const ck = getCurrentCookies(); if (ck) parts.push(`-H "Cookie: ${escapeCmdArg(ck)}"`); }
+        if (CONFIG.EMBED_ORIGIN) parts.push(`-H "Origin: ${escapeCmdArg(getCurrentOrigin())}"`);
+        return parts.join(' ');
+    }
+
+    // ==================== 右键菜单 ====================
+    function ensureContextMenu() {
+        let menu = document.getElementById('duanju-ctxmenu');
+        if (menu) return menu;
+        menu = document.createElement('div');
+        menu.id = 'duanju-ctxmenu';
+        menu.style.cssText = `position:fixed;z-index:2147483647;background:#27272a;color:#e4e4e7;border:1px solid #3f3f46;border-radius:6px;padding:4px 0;min-width:240px;box-shadow:0 10px 30px rgba(0,0,0,0.65);font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;display:none;user-select:none;`;
+        document.body.appendChild(menu);
+        document.addEventListener('click', () => { menu.style.display = 'none'; }, true);
+        document.addEventListener('contextmenu', (e) => { if (!e.target.closest('#duanju-ctxmenu')) menu.style.display = 'none'; }, true);
+        document.addEventListener('scroll', () => { menu.style.display = 'none'; }, true);
+        window.addEventListener('blur', () => { menu.style.display = 'none'; });
+        document.addEventListener('keydown', (e) => { if (e.key === 'Escape') menu.style.display = 'none'; });
+        return menu;
+    }
+    function showContextMenu(x, y, items) {
+        const menu = ensureContextMenu();
+        menu.innerHTML = items.map((it, i) => `<div class="duanju-ctx-item" data-idx="${i}" style="padding:6px 14px;cursor:pointer;white-space:nowrap;">${escapeHtml(it.label)}</div>`).join('');
+        menu.style.display = 'block'; menu.style.left = '0px'; menu.style.top = '0px';
+        const rect = menu.getBoundingClientRect();
+        let left = x, top = y;
+        if (left + rect.width > window.innerWidth - 4) left = window.innerWidth - rect.width - 8;
+        if (top + rect.height > window.innerHeight - 4) top = window.innerHeight - rect.height - 8;
+        if (left < 4) left = 4; if (top < 4) top = 4;
+        menu.style.left = left + 'px'; menu.style.top = top + 'px';
+        menu.querySelectorAll('.duanju-ctx-item').forEach(el => {
+            el.onmouseenter = () => el.style.background = '#3f3f46';
+            el.onmouseleave = () => el.style.background = 'transparent';
+            el.onclick = (ev) => {
+                ev.stopPropagation();
+                const idx = +el.dataset.idx;
+                try { items[idx].onClick(); } catch (e) { console.error(e); }
+                menu.style.display = 'none';
+            };
+        });
+    }
+    function buildContextItemsForUrl(url, name, referer) {
+        const filename = name + '.ts';
+        return [
+            { label: '📋 复制 m3u8 地址', onClick: () => copyToClipboard(url).then(() => setStatus('✅ 已复制 m3u8 地址')) },
+            { label: '📋 复制文件名', onClick: () => copyToClipboard(filename).then(() => setStatus('✅ 已复制文件名')) },
+            { label: '📋 复制「文件名|地址」', onClick: () => copyToClipboard(`${filename}|${url}`).then(() => setStatus('✅ 已复制')) },
+            { label: '📋 复制 Fluent-M3U8 条目', onClick: () => copyToClipboard(buildM3u8Line(name, url, referer)).then(() => setStatus('✅ 已复制')) },
+            { label: '📋 复制 N_m3u8DL-RE 命令', onClick: () => copyToClipboard(buildNM3u8dlreCommand(url, name, referer)).then(() => setStatus('✅ 已复制')) },
+            { label: '🌐 在新标签页打开', onClick: () => { window.open(url, '_blank'); } },
+        ];
+    }
+    function bindListContextMenu(listEl) {
+        if (!listEl || listEl.__duanjuCtxBound) return;
+        listEl.__duanjuCtxBound = true;
+        listEl.addEventListener('contextmenu', (e) => {
+            const row = e.target.closest('.duanju-video-row');
+            if (!row) return;
+            e.preventDefault(); e.stopPropagation();
+            const url = row.dataset.videoUrl || '';
+            const name = row.dataset.videoName || 'video';
+            const referer = row.dataset.videoReferer || location.href;
+            if (!url) return;
+            showContextMenu(e.clientX, e.clientY, buildContextItemsForUrl(url, name, referer));
+        });
+    }
+
+    // ==================== 存储节流 ====================
+    let _lastResultsCache = [];
+    let _saveTimer = null;
+    function getCachedResults() { return _lastResultsCache; }
+    function persistResults(results, immediate) {
+        _lastResultsCache = results || [];
+        if (immediate) {
+            if (_saveTimer) { clearTimeout(_saveTimer); _saveTimer = null; }
+            try { GM_setValue('2048ai_current', JSON.stringify(_lastResultsCache)); } catch (e) {}
+            return;
+        }
+        if (_saveTimer) return;
+        _saveTimer = setTimeout(() => {
+            _saveTimer = null;
+            try { GM_setValue('2048ai_current', JSON.stringify(_lastResultsCache)); } catch (e) {}
+        }, 800);
+    }
+
+    // ==================== UI 面板 ====================
+    let renderPending = false, pendingResults = null;
+    let panelUserClosed = false;   // 用户点 ✕ 主动关掉的面板，渲染自愈时不要偷偷弹回来
+    function scheduleRender(results) {
+        pendingResults = results;
+        if (renderPending) return;
+        renderPending = true;
+        // ★ 原来只用 requestAnimationFrame 这一个通道，问题有两个：
+        //   1) 标签页不可见 / 窗口最小化时 rAF 会被浏览器暂停，回调永不到达；
+        //   2) renderPending 一旦置 true 就没人复位，后续每一集的 scheduleRender 全被挡掉，
+        //      表现就是「第一次爬取列表一直空着，直到重开一轮才一次性刷出来」。
+        // 改成 setTimeout 主通道（不受可见性影响），rAF 仅作对齐刷新的加速通道，
+        // 两者都带 renderPending 守卫，先到先渲染、后到直接作废。
+        const flush = () => {
+            if (!renderPending) return;
+            renderPending = false;
+            const r = pendingResults;
+            pendingResults = null;
+            if (!r) return;
+            try { renderResults(r); }
+            catch (e) { try { console.error('[renderResults]', e); } catch (_) {} }
+        };
+        try { setTimeout(flush, 0); } catch (e) { flush(); }
+        try {
+            if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => { if (renderPending) flush(); });
+        } catch (e) {}
+    }
+
+    function ensurePanel() {
+        let panel = document.getElementById('duanju-panel');
+        if (panel) { panelUserClosed = false; return panel; }
+        panel = document.createElement('div');
+        panel.id = 'duanju-panel';
+        panel.style.cssText = `position:fixed;top:12px;right:12px;z-index:2147483646;width:780px;max-width:94vw;max-height:90vh;overflow:auto;background:#18181b;color:#e4e4e7;font:12px/1.55 ui-monospace,Menlo,monospace;padding:14px;border-radius:10px;box-shadow:0 12px 48px rgba(0,0,0,0.75);border:1px solid #3f3f46;`;
+        panel.innerHTML = `
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+                <b style="color:#fff;font-size:13px;">⚡ 野果短剧 · Fluent-M3U8 三字段</b>
+                <button id="duanju-close" style="padding:3px 10px;cursor:pointer;background:#3f3f46;color:#e4e4e7;border:none;border-radius:4px;">✕</button>
+            </div>
+            <div style="margin-bottom:10px;display:flex;align-items:center;flex-wrap:wrap;gap:8px;">
+                <button id="duanju-start" style="padding:8px 18px;cursor:pointer;background:#2563eb;color:#fff;border:none;border-radius:6px;font-weight:bold;font-size:13px;">🚀 开始爬取</button>
+                <button id="duanju-current" style="padding:8px 18px;cursor:pointer;background:#7c3aed;color:#fff;border:none;border-radius:6px;font-weight:bold;font-size:13px;">🎬 抓取当前页</button>
+                <button id="duanju-stop" style="padding:8px 12px;cursor:pointer;background:#dc2626;color:#fff;border:none;border-radius:6px;font-weight:bold;font-size:13px;display:none;">⏹ 停止</button>
+                <label style="color:#a1a1aa;font-size:11px;"><input id="duanju-referer" type="checkbox" ${CONFIG.EMBED_REFERER ? 'checked' : ''}> Referer</label>
+                <label style="color:#a1a1aa;font-size:11px;"><input id="duanju-cdnauth" type="checkbox" ${CONFIG.EMBED_CDN_AUTH ? 'checked' : ''}> x-cdn-auth</label>
+                <label style="color:#a1a1aa;font-size:11px;"><input id="duanju-ua" type="checkbox" ${CONFIG.EMBED_USER_AGENT ? 'checked' : ''}> UA</label>
+                <label style="color:#a1a1aa;font-size:11px;"><input id="duanju-cookie" type="checkbox" ${CONFIG.EMBED_COOKIE ? 'checked' : ''}> Cookie</label>
+                <label style="color:#a1a1aa;font-size:11px;"><input id="duanju-origin" type="checkbox" ${CONFIG.EMBED_ORIGIN ? 'checked' : ''}> Origin</label>
+                <label style="color:#a1a1aa;font-size:11px;"><input id="duanju-auto-close-popup" type="checkbox" ${CONFIG.AUTO_CLOSE_DOWNLOAD_POPUP ? 'checked' : ''}> 自动关闭“${CONFIG.DOWNLOAD_POPUP_TEXT}”</label>
+                <span id="duanju-start-hint" style="color:#71717a;font-size:11px;flex-basis:100%;">就绪，等待开始</span>
+            </div>
+            <div style="margin-bottom:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <label style="color:#a1a1aa;font-size:11px;display:flex;align-items:center;gap:4px;flex:1;min-width:280px;">保存目录:
+                    <input id="duanju-savedir" type="text" value="${CONFIG.SAVE_DIR}" style="flex:1;background:#27272a;border:1px solid #3f3f46;color:#e4e4e7;border-radius:4px;padding:4px 8px;font:inherit;">
+                </label>
+                <label style="color:#a1a1aa;font-size:11px;">M3U8 格式:
+                    <select id="duanju-m3u8-format" style="background:#27272a;border:1px solid #3f3f46;color:#e4e4e7;border-radius:4px;padding:3px 6px;font:inherit;">
+                        <option value="fluent" ${CONFIG.M3U8_TXT_FORMAT === 'fluent' ? 'selected' : ''}>Fluent-M3U8</option>
+                        <option value="n-m3u8dl-re" ${CONFIG.M3U8_TXT_FORMAT === 'n-m3u8dl-re' ? 'selected' : ''}>N_m3u8DL-RE</option>
+                        <option value="url-only" ${CONFIG.M3U8_TXT_FORMAT === 'url-only' ? 'selected' : ''}>仅 URL</option>
+                    </select>
+                </label>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;align-items:center;">
+                <button id="duanju-copy-m3u8" style="padding:6px 16px;cursor:pointer;background:#0891b2;color:#fff;border:none;border-radius:5px;font-weight:bold;font-size:12px;">📋 复制 m3u8</button>
+                <button id="duanju-preview" style="padding:5px 12px;cursor:pointer;background:#3f3f46;color:#e4e4e7;border:none;border-radius:5px;">预览</button>
+                <button id="duanju-log-toggle" style="padding:5px 12px;cursor:pointer;background:#3f3f46;color:#e4e4e7;border:none;border-radius:5px;">📜 日志</button>
+                <button id="duanju-debug-toggle" style="padding:5px 12px;cursor:pointer;background:#3f3f46;color:#a1a1aa;border:none;border-radius:5px;">🐛 Debug: OFF</button>
+                <button id="duanju-status-toggle" style="padding:5px 12px;cursor:pointer;background:#3f3f46;color:#e4e4e7;border:none;border-radius:5px;">📊 状态</button>
+            </div>
+            <div id="duanju-aux-bar" style="display:none;gap:6px;flex-wrap:wrap;margin-bottom:10px;align-items:center;">
+                <button id="duanju-log-copy" style="padding:5px 12px;cursor:pointer;background:#3f3f46;color:#e4e4e7;border:none;border-radius:5px;">📋 复制日志</button>
+                <button id="duanju-log-download" style="padding:5px 12px;cursor:pointer;background:#3f3f46;color:#e4e4e7;border:none;border-radius:5px;">💾 下载</button>
+                <button id="duanju-log-clear" style="padding:5px 12px;cursor:pointer;background:#7f1d1d;color:#e4e4e7;border:none;border-radius:5px;">🗑 清空日志</button>
+                <label style="color:#a1a1aa;font-size:11px;cursor:pointer;"><input id="duanju-autoscroll" type="checkbox" checked> 自动滚动</label>
+                <span id="duanju-log-count" style="color:#71717a;font-size:11px;align-self:center;"></span>
+            </div>
+            <div id="duanju-status" style="color:#a1a1aa;margin-bottom:6px;">就绪，等待开始</div>
+            <div id="duanju-progress" style="display:none;margin-bottom:10px;">
+                <div style="height:6px;background:#27272a;border-radius:3px;overflow:hidden;">
+                    <div id="duanju-progress-bar" style="height:100%;width:0%;background:linear-gradient(90deg,#2563eb,#16a34a);transition:width 0.15s;"></div>
+                </div>
+            </div>
+            <div id="duanju-summary" style="margin-bottom:10px;color:#a1a1aa;"></div>
+            <div id="duanju-list"></div>
+            <pre id="duanju-preview-box" style="display:none;margin-top:12px;padding:10px;background:#0a0a0a;border-radius:6px;max-height:300px;overflow:auto;color:#4ade80;font-size:11px;white-space:pre-wrap;word-break:break-all;"></pre>
+            <pre id="duanju-log-box" style="display:none;margin-top:12px;padding:10px;background:#0a0a0a;border-radius:6px;max-height:360px;overflow:auto;font-size:11px;white-space:pre-wrap;word-break:break-all;line-height:1.5;"></pre>
+            <pre id="duanju-status-box" style="display:none;margin-top:12px;padding:10px;background:#0a0a0a;border-radius:6px;max-height:280px;overflow:auto;color:#67e8f9;font-size:11px;white-space:pre-wrap;word-break:break-all;line-height:1.5;"></pre>
+        `;
+        document.body.appendChild(panel);
+        bindListContextMenu(panel.querySelector('#duanju-list'));
+        // ★ 统一为黄果格式：固定 Fluent 三字段，隐藏格式切换
+        CONFIG.M3U8_TXT_FORMAT = 'fluent';
+        try {
+            const fmtSel = panel.querySelector('#duanju-m3u8-format');
+            if (fmtSel) {
+                const fmtLabel = fmtSel.closest('label');
+                if (fmtLabel) fmtLabel.style.display = 'none';
+                else fmtSel.style.display = 'none';
+            }
+        } catch (e) {}
+        hideProgress();
+
+        panel.querySelector('#duanju-close').onclick = () => { panelUserClosed = true; panel.remove(); };
+        panel.querySelector('#duanju-start').onclick = () => startCrawl();
+        panel.querySelector('#duanju-stop').onclick = () => {
+            state.shouldStop = true;
+            CrawlLog.warn('用户请求停止');
+            setStatus('⏹ 已请求停止，等待当前集完成...');
+        };
+        panel.querySelector('#duanju-current').onclick = () => {
+            setTimeout(() => { try { crawlCurrentPageOnly(); } catch (e) { setStatus('❌ ' + e.message); } }, 0);
+        };
+        panel.querySelector('#duanju-referer').onchange = (e) => { CONFIG.EMBED_REFERER = e.target.checked; };
+        panel.querySelector('#duanju-ua').onchange = (e) => { CONFIG.EMBED_USER_AGENT = e.target.checked; };
+        panel.querySelector('#duanju-cookie').onchange = (e) => { CONFIG.EMBED_COOKIE = e.target.checked; };
+        panel.querySelector('#duanju-origin').onchange = (e) => { CONFIG.EMBED_ORIGIN = e.target.checked;
+        panel.querySelector('#duanju-cdnauth').onchange = (e) => { CONFIG.EMBED_CDN_AUTH = e.target.checked; }; };
+        panel.querySelector('#duanju-auto-close-popup').onchange = (e) => {
+            CONFIG.AUTO_CLOSE_DOWNLOAD_POPUP = e.target.checked;
+            CrawlLog.info(`自动关闭“${CONFIG.DOWNLOAD_POPUP_TEXT}”${e.target.checked ? '已开启' : '已关闭'}`);
+        };
+        panel.querySelector('#duanju-savedir').oninput = (e) => { CONFIG.SAVE_DIR = e.target.value.trim(); };
+        panel.querySelector('#duanju-m3u8-format').onchange = (e) => {
+            CONFIG.M3U8_TXT_FORMAT = e.target.value;
+            setStatus('✅ 格式已切换: ' + CONFIG.M3U8_TXT_FORMAT);
+        };
+        panel.querySelector('#duanju-copy-m3u8').onclick = () => {
+            const results = getCachedResults();
+            if (!results.length) { alert('还没有爬取结果'); return; }
+            const entries = generateM3u8Entries(results);
+            if (!entries.length) { alert('没有可导出的 m3u8 地址'); return; }
+            copyToClipboard(buildM3u8TxtContent(entries)).then(() => setStatus('✅ 已复制'));
+        };
+        panel.querySelector('#duanju-preview').onclick = () => {
+            const box = panel.querySelector('#duanju-preview-box');
+            if (box.style.display === 'block') { box.style.display = 'none'; return; }
+            const results = getCachedResults();
+            const m3u8Name = buildTxtFilename(results, CONFIG.M3U8_OUTPUT_SUFFIX);
+            const m3u8Content = buildM3u8TxtContent(generateM3u8Entries(results));
+            box.textContent = `[保存目录] ${CONFIG.SAVE_DIR}\n[M3U8 格式] ${CONFIG.M3U8_TXT_FORMAT}\n\n━━━ ${m3u8Name} ━━━\n\n` + (m3u8Content || '(空)');
+            box.style.display = 'block';
+        };
+
+        const auxBar = panel.querySelector('#duanju-aux-bar');
+        const logBox = panel.querySelector('#duanju-log-box');
+        const statusBox = panel.querySelector('#duanju-status-box');
+        const logToggle = panel.querySelector('#duanju-log-toggle');
+        const debugToggle = panel.querySelector('#duanju-debug-toggle');
+        const statusToggle = panel.querySelector('#duanju-status-toggle');
+
+        function refreshAuxBarVisibility() {
+            const showAux = logBox.style.display === 'block' || statusBox.style.display === 'block';
+            auxBar.style.display = showAux ? 'flex' : 'none';
+        }
+
+        logToggle.onclick = () => {
+            const show = logBox.style.display !== 'block';
+            logBox.style.display = show ? 'block' : 'none';
+            logToggle.style.background = show ? '#1e3a8a' : '#3f3f46';
+            refreshAuxBarVisibility();
+            if (show) { renderLogBox(); updateLogStatsLabel(); }
+        };
+        debugToggle.onclick = () => {
+            const on = !CrawlLog.debugEnabled;
+            CrawlLog.setDebug(on);
+            debugToggle.textContent = `🐛 Debug: ${on ? 'ON' : 'OFF'}`;
+            debugToggle.style.color = on ? '#4ade80' : '#a1a1aa';
+            debugToggle.style.background = on ? '#14532d' : '#3f3f46';
+        };
+        statusToggle.onclick = () => {
+            const show = statusBox.style.display !== 'block';
+            statusBox.style.display = show ? 'block' : 'none';
+            statusToggle.style.background = show ? '#1e3a8a' : '#3f3f46';
+            refreshAuxBarVisibility();
+            if (show) { renderStatusBox(); startStatusTimer(); }
+        };
+
+        panel.querySelector('#duanju-log-copy').onclick = () => {
+            const text = CrawlLog.toText();
+            if (!text) { alert('暂无日志'); return; }
+            copyToClipboard(text).then(() => {
+                CrawlLog.info('日志已复制到剪贴板');
+                setStatus('✅ 日志已复制');
+            });
+        };
+        panel.querySelector('#duanju-log-download').onclick = () => {
+            const text = CrawlLog.toText();
+            if (!text) { alert('暂无日志'); return; }
+            const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const d = new Date();
+            const p = n => String(n).padStart(2, '0');
+            const fname = `yeguo_log_${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.txt`;
+            const a = document.createElement('a');
+            a.href = url; a.download = fname;
+            document.body.appendChild(a); a.click();
+            setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 1000);
+            CrawlLog.info(`日志已下载：${fname}`);
+        };
+        panel.querySelector('#duanju-log-clear').onclick = () => {
+            if (!confirm('确定清空所有日志？此操作不可恢复。')) return;
+            const n = CrawlLog.count();
+            CrawlLog.clear();
+            CrawlLog.info(`已清空 ${n} 条日志`);
+            setStatus('🗑 日志已清空');
+        };
+        const autoScrollChk = panel.querySelector('#duanju-autoscroll');
+        autoScrollChk.checked = CrawlLog.autoScroll;
+        autoScrollChk.onchange = (e) => {
+            CrawlLog.setAutoScroll(e.target.checked);
+        };
+
+        return panel;
+    }
+
+    function setStatus(text) { const s = document.getElementById('duanju-status'); if (s) s.textContent = text; }
+    function setProgress(done, total) {
+        const wrap = document.getElementById('duanju-progress');
+        const bar = document.getElementById('duanju-progress-bar');
+        if (!wrap || !bar) return;
+        wrap.style.display = 'block';
+        bar.style.width = (total > 0 ? Math.round(done * 100 / total) : 0) + '%';
+    }
+    function hideProgress() { const w = document.getElementById('duanju-progress'); if (w) w.style.display = 'none'; }
+    function setStartButtonState(running) {
+        const btn = document.getElementById('duanju-start');
+        const cur = document.getElementById('duanju-current');
+        const stp = document.getElementById('duanju-stop');
+        const hint = document.getElementById('duanju-start-hint');
+        if (!btn) return;
+        if (running) {
+            btn.disabled = true; btn.textContent = '⏳ 爬取中...'; btn.style.background = '#525252';
+            if (cur) { cur.disabled = true; cur.style.opacity = '0.5'; }
+            if (stp) stp.style.display = 'inline-block';
+            if (hint) hint.textContent = '自动切换集数中，页面会跟随刷新，请勿手动操作';
+        } else {
+            btn.disabled = false; btn.textContent = '🚀 开始爬取'; btn.style.background = '#2563eb';
+            if (cur) { cur.disabled = false; cur.style.opacity = '1'; }
+            if (stp) stp.style.display = 'none';
+            if (hint) hint.textContent = '点击按钮开始扫描当前列表页';
+            hideProgress();
+        }
+    }
+
+    // ==================== 条目/文件名/内容 ====================
+    function deriveDramaTitle(results) {
+        const titles = results.map(r => (r.baseTitle || '').trim()).filter(Boolean);
+        if (!titles.length) return '野果短剧';
+        let common = titles[0];
+        for (let i = 1; i < titles.length; i++) {
+            let j = 0;
+            while (j < common.length && j < titles[i].length && common[j] === titles[i][j]) j++;
+            common = common.slice(0, j).trim();
+            if (!common) break;
+        }
+        common = common.replace(/[\s\-_·,，。.、:：]+$/, '');
+        if (common && common.length >= 2) return common;
+        return titles[0];
+    }
+    function buildTxtFilename(results, suffix = '') {
+        const drama = sanitizeFilename(deriveDramaTitle(results));
+        return drama + (suffix || '') + CONFIG.OUTPUT_EXT;
+    }
+    function composeName(entry) {
+        const base = entry.baseTitle || '';
+        const seqName = `第${pad(entry.seq)}集`;
+        const epPart = entry.original || seqName;
+        return base ? `${base} ${epPart}` : epPart;
+    }
+    function generateM3u8Entries(results) {
+        const entries = [];
+        for (const r of results) {
+            const urls = (r.videos || []).filter(isM3u8Url);
+            if (!urls.length) continue;
+            const pageReferer = r.url || location.href;
+            const { start = 0, end = 0 } = r.epInfo || {};
+            const hasRange = start > 0 && end >= start;
+            const sameEp = hasRange && start === end;
+            const baseTitle = r.baseTitle || '';
+            for (let i = 0; i < urls.length; i++) {
+                let ep = 0, qSuffix = '';
+                if (sameEp && urls.length > 1) {
+                    ep = start;
+                    qSuffix = detectQuality(urls[i], i);
+                    if (qSuffix) qSuffix = '_' + qSuffix;
+                } else if (hasRange) {
+                    ep = start + i;
+                }
+                const original = ep > 0 ? `第${pad(ep)}集${qSuffix}` : '';
+                const entry = { url: urls[i], seq: ep > 0 ? ep : (i + 1), original, baseTitle, referer: pageReferer, name: '' };
+                entry.name = composeName(entry);
+                entries.push(entry);
+            }
+        }
+        return entries;
+    }
+    function buildM3u8TxtContent(entries) {
+        const saveDir = CONFIG.SAVE_DIR ? CONFIG.SAVE_DIR.replace(/\\/g, '/') : '';
+        const fallbackReferer = location.href;
+        return entries.map(e => {
+            const name = e.name || 'video';
+            const referer = e.referer || fallbackReferer;
+            switch (CONFIG.M3U8_TXT_FORMAT) {
+                case 'n-m3u8dl-re': {
+                    const parts = [e.url];
+                    parts.push(`--save-name "${escapeCmdArg(name)}"`);
+                    if (saveDir) parts.push(`--save-dir "${escapeCmdArg(saveDir)}"`);
+                    if (CONFIG.EMBED_REFERER) parts.push(`--referer "${escapeCmdArg(referer)}"`);
+                    if (CONFIG.EMBED_USER_AGENT) parts.push(`-H "User-Agent: ${escapeCmdArg(CONFIG.USER_AGENT)}"`);
+                    if (CONFIG.EMBED_COOKIE) { const ck = getCurrentCookies(); if (ck) parts.push(`-H "Cookie: ${escapeCmdArg(ck)}"`); }
+                    if (CONFIG.EMBED_ORIGIN) parts.push(`-H "Origin: ${escapeCmdArg(getCurrentOrigin())}"`);
+                    return parts.join(' ');
+                }
+                case 'url-only': return e.url;
+                default: return buildM3u8Line(name, e.url, referer);
+            }
+        }).join('\n');
+    }
+
+    // ==================== 渲染 ====================
+    function renderResults(results) {
+        let list = document.getElementById('duanju-list');
+        if (!list) {
+            // 面板被页面重渲染冲掉、或用户点过 ✕：原来这里直接 return，
+            // 整轮爬取就一条都不显示，非得再点一次「开始」（开头会 ensurePanel）才冒出来。
+            if (!panelUserClosed) { try { ensurePanel(); } catch (e) {} }
+            list = document.getElementById('duanju-list');
+            if (!list) return;
+        }
+        const summary = document.getElementById('duanju-summary');
+        // 先把 URL 列表要用的东西算好；这一步失败也绝不能连累下面的列表渲染
+        const nameMap = new Map();
+        let m3u8Filename = '—';
+        let entryCount = 0;
+        try {
+            const entries = generateM3u8Entries(results);
+            entryCount = entries.length;
+            entries.forEach(e => nameMap.set(e.url, e));
+            m3u8Filename = results.length ? buildTxtFilename(results, CONFIG.M3U8_OUTPUT_SUFFIX) : '—';
+        } catch (e) {
+            try { console.error('[renderResults] 条目生成失败:', e); } catch (_) {}
+        }
+
+        let html = '';
+        results.forEach((r, i) => {
+            html += `<div style="margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid #27272a;">`;
+            const urls = (r.videos || []).filter(isM3u8Url);
+            const names = urls.map(u => nameMap.get(u)?.name || '').filter(Boolean);
+            const displayName = names[0] || r.title;
+            const okMark = urls.length ? '✅' : '⏳';
+            html += `<div style="color:#fbbf24;font-weight:bold;">${okMark} [${i + 1}] ${escapeHtml(displayName)}</div>`;
+            const renderRow = (v) => {
+                const entry = nameMap.get(v);
+                const nm = entry ? entry.name + '.ts' : 'video.ts';
+                const referer = (entry && entry.referer) || r.url || location.href;
+                return `<div class="duanju-video-row" data-video-url="${escapeHtml(v)}" data-video-name="${escapeHtml(entry ? entry.name : 'video')}" data-video-referer="${escapeHtml(referer)}" style="margin-left:6px;word-break:break-all;cursor:context-menu;padding:2px 4px;">
+                    <span style="color:#22d3ee;font-weight:bold;">${escapeHtml(nm)}</span>
+                    <div style="color:#4ade80;margin-left:6px;">${escapeHtml(v)}</div>
+                </div>`;
+            };
+            if (urls.length) urls.forEach(v => { html += renderRow(v); });
+            else html += `<div style="color:#71717a;margin-left:6px;font-size:11px;">等待抓取…</div>`;
+            html += `</div>`;
+        });
+        list.innerHTML = html;
+
+        try {
+            const m3u8Count = results.filter(r => (r.videos || []).some(isM3u8Url))
+                .reduce((s, r) => s + (r.videos || []).filter(isM3u8Url).length, 0);
+            const doneEps = results.filter(r => (r.videos || []).some(isM3u8Url)).length;
+            if (summary) summary.innerHTML = `
+            <span style="color:#4ade80;">✓ ${doneEps}/${results.length}</span> 集抓到 ·
+            <span style="color:#22d3ee;">${m3u8Count}</span> 条<br>
+            <span style="color:#e4e4e7;">📄 文件名: </span><span style="color:#22d3ee;">${escapeHtml(m3u8Filename)}</span>
+            <span style="color:#71717a;">(${entryCount} 行 · ${escapeHtml(CONFIG.M3U8_TXT_FORMAT)})</span>
+        `;
+        } catch (e) {
+            try { console.error('[renderResults] 汇总失败:', e); } catch (_) {}
+        }
+        persistResults(results, false);
+        try { updateLogStatsLabel(); } catch (e) {}
+    }
+
+    // 开跑前先铺一层骨架：让用户一眼看到「共 N 集」的列表已就位，
+    // 而不是清空后对着半截空面板等第一集跑完。
+    function renderSkeleton(eps, dramaTitle) {
+        let list = document.getElementById('duanju-list');
+        if (!list) {
+            if (!panelUserClosed) { try { ensurePanel(); } catch (e) {} }
+            list = document.getElementById('duanju-list');
+            if (!list) return;
+        }
+        let html = '';
+        for (const ep of eps) {
+            html += `<div style="margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid #27272a;">
+                <div style="color:#fbbf24;font-weight:bold;">⏳ 第${escapeHtml(String(ep))}集</div>
+                <div style="color:#71717a;margin-left:6px;font-size:11px;">等待抓取…</div>
+            </div>`;
+        }
+        list.innerHTML = html;
+        const summary = document.getElementById('duanju-summary');
+        if (summary) summary.innerHTML = `<span style="color:#a1a1aa;">${escapeHtml(dramaTitle || '')} · 共 ${eps.length} 集 · 正在逐集抓取</span>`;
+    }
+
+    let _lastCaughtSig = -1;
+    function updateProgress(done, total, resultsMap, tStart) {
+        setProgress(done, total);
+        // 只要「已抓到的集数」比上次多了就立刻渲染一次：新链接必须马上可见，
+        // 不能等 done%3 的那个节流点（前两集常常就是这么被憋掉的）
+        const caught = TRACKER.byEp.size;
+        const grew = caught !== _lastCaughtSig;
+        if (grew) _lastCaughtSig = caught;
+        const shouldRender = grew || (done % CONFIG.RENDER_EVERY_N === 0) || (done > total - 3);
+        let m3u8n = 0;
+        if (shouldRender) {
+            const currentResults = Array.from(resultsMap.values()).map(r => {
+                const set = TRACKER.byEp.get(r.epInfo.start);
+                return { ...r, videos: set ? Array.from(set) : [] };
+            });
+            m3u8n = currentResults.reduce((s, r) => s + r.videos.length, 0);
+            scheduleRender(currentResults);
+        } else {
+            for (const r of resultsMap.values()) {
+                const set = TRACKER.byEp.get(r.epInfo.start);
+                if (set) m3u8n += set.size;
+            }
+        }
+        const elapsed = ((performance.now() - tStart) / 1000).toFixed(1);
+        const avg = done > 0 ? (elapsed / done).toFixed(2) : '0';
+        setStatus(`⚡ ${done}/${total} · M3U8=${m3u8n} · ${elapsed}s (${avg}s/集)`);
+    }
+
+    // ==================== 主流程 ====================
+    /* 对外入口：实现体改名 startCrawlImpl，异常由这里兜住 —— 主流程任何一步抛出来
+       都不能把 isRunning 留在 true，否则按钮永久变灰、只能刷页面才能再点。 */
+    function startCrawl() {
+        return Promise.resolve().then(startCrawlImpl).catch(err => {
+            try { console.error('[startCrawl] 中断:', err); } catch (e) {}
+            isRunning = false;
+            try { if (typeof state !== 'undefined') state.shouldStop = false; } catch (e) {}
+            try { setStartButtonState(false); } catch (e) {}
+            try { setStatus('❌ 爬取中断：' + ((err && err.message) || err) + '（可重试）'); } catch (e) {}
+        });
+    }
+
+    async function startCrawlImpl() {
+        if (isRunning) return;
+        // ★ 立刻占位。extractAllEpisodeNumbers 里有 await，原来 isRunning 是在它之后才置 true，
+        // 这中间再点一次「开始」会并发出第二个循环：两个循环各清一次列表、各写各的结果，
+        // 表现就是第一次点下去像是白跑一趟，第二次点才把缓存里的东西一次性刷出来。
+        isRunning = true;
+        ensurePanel();
+        panelUserClosed = false;
+        setStartButtonState(true);
+        // 上一轮收尾时的「暂停收集」可能还挂着 2.5 秒的延时复位，这里直接清掉
+        TRACKER.paused = false;
+
+        let dramaId = getCurrentDramaId();
+        if (!dramaId) {
+            CrawlLog.error('当前页面不是剧集页，无法开始');
+            setStatus('❌ 当前页面不是剧集页');
+            isRunning = false; setStartButtonState(false);
+            return;
+        }
+        // 详情页 URL 里可能还挂着「上一部剧」的 ID（实测出现过 URL=4423 / 选集=3935），
+        // 选集容器里的才是本页真正要爬的那部，不一致时以选集为准
+        const gridId = getDramaIdFromEpisodeLinks();
+        if (gridId && gridId !== dramaId) {
+            CrawlLog.warn(`页面剧 ID=${dramaId} 与选集剧 ID=${gridId} 不一致，按选集为准`);
+            dramaId = gridId;
+        }
+
+        CrawlLog.info('══════════════════════════════════════');
+        CrawlLog.info(`🚀 开始爬取 | URL=${location.href}`);
+        if (!CrawlLog.debugEnabled) {
+            CrawlLog.info('提示：点击「🐛 Debug」可查看详细步骤日志');
+        }
+
+        setStatus('正在采集全部集数...');
+        const eps = await extractAllEpisodeNumbers();
+        if (!eps.length) {
+            CrawlLog.error('未找到剧集列表');
+            setStatus('❌ 未找到剧集列表');
+            isRunning = false; setStartButtonState(false);
+            return;
+        }
+
+        const dramaTitle = extractDramaTitle() || ('短剧' + dramaId);
+        const originalEp = getCurrentEpisode();
+
+        state.shouldStop = false;
+        CrawlLog.info(`📖 剧名=${dramaTitle} | ID=${dramaId} | 总集数=${eps.length} | 起始集=${originalEp}`);
+
+        if (TRACKER.dramaId !== dramaId) {
+            CrawlLog.info(`切换剧集 ${TRACKER.dramaId || '(空)'} → ${dramaId}，清空收集器`);
+            TRACKER.byEp.clear();
+            TRACKER.dramaId = dramaId;
+        } else {
+            CrawlLog.debug(`保留已有 m3u8 数据（同剧集 ${dramaId}，共 ${TRACKER.byEp.size} 集已缓存）`);
+        }
+
+        // 详情页没有播放器，也就不会有任何 m3u8 请求；先落到第一集的播放地址，
+        // 否则整个循环会在第一集上白白等超时。落位本身会新建播放器，故第一集不必再 force 绕行
+        let landedFromDetail = false;
+        if (!isPlayPage()) {
+            const firstPath = buildEpisodePath(dramaId, eps[0]);
+            CrawlLog.info(`当前不是播放页，先切到第 ${eps[0]} 集播放地址`);
+            forceNavigate(firstPath);
+            if (await waitForUrlPath(firstPath, CONFIG.NAV_VERIFY_TIMEOUT_MS)) {
+                await sleep(CONFIG.NAV_SETTLE_MS);
+                // 光 URL 变过来不算数，得看播放器有没有真的挂上：挂上了说明路由确实重建了播放器，
+                // 第一集不必再绕行；没挂上就交回 force 分支去逼一次
+                const dl = Date.now() + 1500;
+                while (Date.now() < dl && !document.querySelector('.dplayer')) await sleep(80);
+                landedFromDetail = !!document.querySelector('.dplayer');
+                if (!landedFromDetail) CrawlLog.warn('已切到播放页但播放器未挂载，第 1 集将绕行重建');
+            } else {
+                CrawlLog.warn('切到播放页失败，将按常规导航继续');
+            }
+        }
+
+        const list = document.getElementById('duanju-list');
+        if (list) list.innerHTML = '';
+        const summary = document.getElementById('duanju-summary');
+        if (summary) summary.innerHTML = '';
+        const previewBox = document.getElementById('duanju-preview-box');
+        if (previewBox) { previewBox.style.display = 'none'; previewBox.textContent = ''; }
+
+        setProgress(0, eps.length);
+        const tStart = performance.now();
+
+        const resultsMap = new Map();
+        eps.forEach(ep => {
+            resultsMap.set(ep, {
+                url: buildEpisodeUrl(dramaId, ep),
+                title: `第${ep}集`,
+                dateText: '', timestamp: ep,
+                epInfo: { start: ep, end: ep },
+                baseTitle: dramaTitle,
+                videos: [],
+            });
+        });
+
+        // ★ 先铺骨架再开跑 + 接上「抓到即渲染」：
+        // 原来清空列表后什么都不画，第一屏是空白；抓到第一条也不刷新（节流点在第 3 集），
+        // 用户盯着十几秒空面板，自然以为「第一次点没反应」。
+        _liveResultsMap = resultsMap;
+        _lastCaughtSig = -1;
+        renderSkeleton(eps, dramaTitle);
+
+        let navFailCount = 0;
+        let epTimeoutCount = 0;
+        let epOkCount = 0;
+
+        for (let i = 0; i < eps.length; i++) {
+            const ep = eps[i];
+            if (state.shouldStop) {
+                CrawlLog.warn(`用户中断，停止于第 ${ep} 集`);
+                break;
+            }
+            const tEp = performance.now();
+            CrawlLog.debug(`── [${i + 1}/${eps.length}] 第${pad(ep)}集 开始处理`);
+
+            const existing = TRACKER.byEp.get(ep);
+            if (existing && existing.size > 0) {
+                CrawlLog.info(`第${pad(ep)}集 已有 m3u8 (${existing.size} 个)，跳过导航`);
+                epOkCount++;
+                updateProgress(i + 1, eps.length, resultsMap, tStart);
+                continue;
+            }
+
+            // 当前 URL 已经是本集时，播放器不会为同一个地址重新请求 m3u8，
+            // 必须让它绕一圈重建播放器（典型场景：用户就停在第 1 集上点开始爬）。
+            // 例外：刚从详情页落位过来的第一集，播放器本来就是新建的，不必再绕
+            const needForce = currentEpFromUrl() === ep && !(landedFromDetail && ep === eps[0]);
+            state.currentCrawlEp = ep;
+            const navigated = await navigateToEpisode(dramaId, ep, needForce);
+
+            if (!navigated) {
+                navFailCount++;
+                CrawlLog.warn(`第${pad(ep)}集 导航失败，跳过本集`);
+                state.currentCrawlEp = 0;
+                updateProgress(i + 1, eps.length, resultsMap, tStart);
+                continue;
+            }
+
+            const isAdEp = CONFIG.AD_CLEAN_EPISODES.includes(ep);
+            const timeout = isAdEp ? CONFIG.EPISODE_WAIT_AD_MS : CONFIG.EPISODE_WAIT_MS;
+            CrawlLog.debug(`第${pad(ep)}集 等待 m3u8（timeout=${timeout}ms, 广告集=${isAdEp}）`);
+            const got = await waitForEpisodeM3u8(ep, timeout);
+
+            state.currentCrawlEp = 0;
+
+            const dt = ((performance.now() - tEp) / 1000).toFixed(2);
+            if (got) {
+                const cnt = (TRACKER.byEp.get(ep) || new Set()).size;
+                CrawlLog.ok(`第${pad(ep)}集 ✅ 抓到 ${cnt} 个 m3u8 (用时 ${dt}s)`);
+                epOkCount++;
+            } else {
+                CrawlLog.warn(`第${pad(ep)}集 ⚠️ 等待 m3u8 超时 ${dt}s（可能是广告集或加载慢）`);
+                epTimeoutCount++;
+            }
+            updateProgress(i + 1, eps.length, resultsMap, tStart);
+        }
+
+        const finalResults = Array.from(resultsMap.values()).map(r => {
+            const set = TRACKER.byEp.get(r.epInfo.start);
+            return { ...r, videos: set ? Array.from(set) : [] };
+        });
+
+        renderResults(finalResults);
+        persistResults(finalResults, true);
+        GM_setValue('2048ai_last_result', JSON.stringify(finalResults));
+
+        if (CONFIG.RESTORE_ORIGINAL_EP && !state.shouldStop && originalEp) {
+            // 回原集只为把播放器还给用户，期间抓到的流不属于任何目标集：
+            // 不暂停的话，智能电视式的「切集残留」会把上一集的地址记到原集头上
+            TRACKER.paused = true;
+            try {
+                state.currentCrawlEp = 0;
+                CrawlLog.info(`↩ 返回原集第 ${originalEp} 集`);
+                await navigateToEpisode(dramaId, originalEp);
+            } finally {
+                setTimeout(() => { TRACKER.paused = false; }, 2500);
+            }
+        }
+        state.currentCrawlEp = 0;
+
+        const m3u8n = finalResults.reduce((s, r) => s + r.videos.length, 0);
+        const emptyEps = finalResults.filter(r => r.videos.length === 0).map(r => r.epInfo.start);
+        const elapsed = ((performance.now() - tStart) / 1000).toFixed(1);
+        const avg = (elapsed / eps.length).toFixed(2);
+
+        CrawlLog.info('──────────────────────────────────────');
+        CrawlLog.info(`📊 汇总: 成功 ${epOkCount} 集 / 超时 ${epTimeoutCount} 集 / 导航失败 ${navFailCount} 集`);
+        CrawlLog.info(`📊 m3u8 总数=${m3u8n} | 用时 ${elapsed}s (${avg}s/集)`);
+        if (emptyEps.length) CrawlLog.warn(`⚠️ 未捕获集数: ${emptyEps.join(', ')}`);
+        CrawlLog.info('══════════════════════════════════════');
+
+        let statusMsg;
+        if (state.shouldStop) {
+            statusMsg = `⏹ 已停止 · ${finalResults.length - emptyEps.length}/${finalResults.length} 集 · M3U8=${m3u8n} · ${elapsed}s`;
+        } else {
+            statusMsg = `✅ 完成 · ${finalResults.length - emptyEps.length}/${finalResults.length} 集 · M3U8=${m3u8n} · 用时 ${elapsed}s (${avg}s/集)`;
+            if (emptyEps.length) statusMsg += ` · 未捕获: ${emptyEps.join(',')}`;
+        }
+        setStatus(statusMsg);
+
+        _liveResultsMap = null;
+        _lastCaughtSig = -1;
+        isRunning = false;
+        setStartButtonState(false);
+        state.shouldStop = false;
+    }
+
+    function crawlCurrentPageOnly() {
+        ensurePanel();
+        const info = parseEpisodeInfo(location.pathname);
+        if (!info) { alert('当前页面不是剧集页'); return; }
+        trackerCheckDrama();
+        const ep = info.episode;
+        const dramaId = info.dramaId;
+        const set = TRACKER.byEp.get(ep);
+        const videos = set ? Array.from(set) : [];
+        const result = {
+            url: location.href,
+            title: `第${ep}集`,
+            dateText: '', timestamp: ep,
+            epInfo: { start: ep, end: ep },
+            baseTitle: extractDramaTitle() || ('短剧' + dramaId),
+            videos,
+        };
+        renderResults([result]);
+        persistResults([result], true);
+        if (!videos.length) {
+            CrawlLog.warn(`抓取当前页 · 第${ep}集 暂无 m3u8`);
+            setStatus(`⚠️ 第${ep}集暂无 m3u8，请等待视频加载或手动点一下集数按钮`);
+        } else {
+            CrawlLog.ok(`抓取当前页 · 第${ep}集 · ${videos.length} 个 m3u8`);
+            setStatus(`✅ 第${ep}集 · ${videos.length} 个 m3u8`);
+        }
+    }
+
+    // ==================== 初始化 ====================
+    function init() {
+        CrawlLog.load();
+        ensurePanel();
+        startPopupAdWatcher();
+        CrawlLog.info(`野果短剧爬取器 v${SCRIPT_VERSION} 已加载 · 自动关闭“${CONFIG.DOWNLOAD_POPUP_TEXT}”：${CONFIG.AUTO_CLOSE_DOWNLOAD_POPUP ? '开启' : '关闭'}`);
+        setStatus('就绪，等待开始');
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', init);
+    } else {
+        init();
+    }
+
+    // 菜单命令
+    try {
+        GM_registerMenuCommand('📊 打开面板', () => ensurePanel());
+        GM_registerMenuCommand('🐛 切换 Debug', () => {
+            CrawlLog.setDebug(!CrawlLog.debugEnabled);
+            CrawlLog.info(`Debug 模式：${CrawlLog.debugEnabled ? '开启' : '关闭'}`);
+        });
+        GM_registerMenuCommand('🔘 切换自动关闭下载弹窗', () => {
+            CONFIG.AUTO_CLOSE_DOWNLOAD_POPUP = !CONFIG.AUTO_CLOSE_DOWNLOAD_POPUP;
+            CrawlLog.info(`自动关闭“${CONFIG.DOWNLOAD_POPUP_TEXT}”：${CONFIG.AUTO_CLOSE_DOWNLOAD_POPUP ? '开启' : '关闭'}`);
+            // 同步面板复选框
+            const chk = document.getElementById('duanju-auto-close-popup');
+            if (chk) chk.checked = CONFIG.AUTO_CLOSE_DOWNLOAD_POPUP;
+        });
+    } catch (e) {}
+})(),/(?:^|\.)youzidj\.com$/.test(e)&&0===t.indexOf("/dramas/")&&function(){const e="v1.0",t=new Map,n=new Set,o=function(){try{return window.top!==window.self}catch(e){return!0}}();
 function r(){const e=location.pathname.match(/\/dramas\/([^\/]+)\/season-(\d+)\/episode-(\d+)\/?/);return e?{slug:e[1],season:parseInt(e[2],10)||1,ep:parseInt(e[3],10)}:null}function a(e){if(!e||"string"!=typeof e)return!1;const t=String(e);return/\.m3u8(?:[?#]|$)/i.test(t)||/\/m3u8(?:\/|[?#]|$)/i.test(t)||/[?&](?:type|format)=m3u8/i.test(t)||/\/hls\//i.test(t)}function i(e){if(!e||"string"!=typeof e)return;if(!a(e))return;
 let i;try{i=new URL(e,location.href).href}catch(t){i=e}if(n.has(i))return;const l=r();if(!l)return;n.add(i);const s=l.ep;if(t.has(s)||t.set(s,[]),t.get(s).push(i),console.log(`[柚子] 捕获 m3u8 · 第${s}集:`,i),o)try{window.parent.postMessage({type:"yo-m3u8",ep:s,url:i},"*")}catch(e){}else try{window.dispatchEvent(new CustomEvent("yo-m3u8",{detail:{ep:s,url:i}}))}catch(e){}}
 function l(){try{if(!r())return;const e=document.querySelector("#player[data-video][data-version]");if(!e)return;const t=e.getAttribute("data-video"),n=e.getAttribute("data-version");if(t&&n){i(`${location.origin}/media/${t}/${n}/master.m3u8`)}}catch(e){}}function s(){try{if(!r())return;const e=document.querySelectorAll('script[type="application/ld+json"]');for(const t of e){const e=(t.textContent||"").trim();if(!e)continue;let n;try{n=JSON.parse(e)}catch(e){continue}const o=Array.isArray(n)?n:[n];for(const e of o){if(!e||"object"!=typeof e)continue;const t=e.contentUrl||e.associatedMedia&&e.associatedMedia.contentUrl;t&&a(t)&&i(t)}}}catch(e){}}function c(){try{const e=performance.getEntriesByType("resource");for(const t of e)t&&t.name&&a(t.name)&&i(t.name)}catch(e){}}try{new PerformanceObserver(e=>{for(const t of e.getEntries())t.name&&a(t.name)&&i(t.name)}).observe({entryTypes:["resource"]})}catch(e){}try{const e=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(t,n){try{n&&i(n)}catch(e){}return e.apply(this,arguments)}}catch(e){}try{const e=window.fetch;window.fetch=function(t){try{const e="string"==typeof t?t:t&&t.url;e&&i(e)}catch(e){}return e.apply(this,arguments)}}catch(e){}try{const e=MediaSource.prototype.addSourceBuffer;MediaSource.prototype.addSourceBuffer=function(t){const n=e.apply(this,arguments);try{setTimeout(c,500),setTimeout(c,1500);const e=n.appendBuffer;n.appendBuffer=function(t){return n.__yoMseTouched||(n.__yoMseTouched=!0,setTimeout(c,300)),e.apply(this,arguments)}}catch(e){}return n}}catch(e){}if(o)return void window.addEventListener("load",()=>{setTimeout(()=>{try{const e=document.querySelector("#start-playback, #toggle-play, .player-start, .player-center-transport button");e&&e.click()}catch(e){}},300),setTimeout(s,300),setTimeout(l,400),setTimeout(c,1e3),setTimeout(c,2500)});
