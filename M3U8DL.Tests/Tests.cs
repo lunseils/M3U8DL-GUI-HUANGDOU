@@ -815,6 +815,29 @@ internal static class Tests
                   downloadPage2.Parent.Controls.GetChildIndex(browserPage2!),
                   $"download={downloadPage2?.Visible}, browser={browserPage2?.Visible}");
 
+            // 3b) 两个页签在顶栏水平居中（需求 2026-12-13 第四轮：原来固定贴左 16px）
+            var tabHost = (Panel?)GetField(f, "tabHost");
+            if (tabHost is null || topBar is null)
+            {
+                Check("页签：水平居中（容器就绪）", false, "tabHost / topBar 未找到");
+            }
+            else
+            {
+                int Gap() => tabHost.Left + tabHost.Width / 2 - topBar.ClientSize.Width / 2;
+                Check("页签：默认窗口下水平居中（中线差 ≤ 2px）", Math.Abs(Gap()) <= 2,
+                      $"host={tabHost.Left}+{tabHost.Width / 2}, 顶栏中线={topBar.ClientSize.Width / 2}");
+
+                f.ClientSize = new Size(1920, 1040);
+                Application.DoEvents();
+                Check("页签：窗口拉宽后仍保持居中（不靠左漂）", Math.Abs(Gap()) <= 2,
+                      $"host={tabHost.Left}+{tabHost.Width / 2}, 顶栏中线={topBar.ClientSize.Width / 2}");
+
+                f.ClientSize = new Size(1400, 1050);
+                Application.DoEvents();
+                Check("页签：缩回默认尺寸后居中复位", Math.Abs(Gap()) <= 2,
+                      $"host={tabHost.Left}+{tabHost.Width / 2}, 顶栏中线={topBar.ClientSize.Width / 2}");
+            }
+
             // 4) 收藏夹是抽屉（常驻面板 + 搜索过滤），不是被裁切的右键菜单
             f.SelectPage(0);
             var page = (Control?)GetField(f, "browserPage") as M3U8DL.Browser.BrowserPage;

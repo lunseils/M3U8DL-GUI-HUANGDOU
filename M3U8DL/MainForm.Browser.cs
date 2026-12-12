@@ -25,6 +25,10 @@ internal sealed partial class MainForm
     Button? tabBrowser;
     Button? tabDownload;
     Panel? tabUnderline;
+    /// <summary>页签容器（两个页签 + 下划线）。位置由 <see cref="CenterPageTabs"/> 按顶栏宽度居中。</summary>
+    Panel? tabHost;
+    /// <summary>顶栏最右侧那块工具区（快捷键提示 + 齿轮）的左边界，居中时用来避让。</summary>
+    Control? topRightReserve;
     int currentPage = -1;
 
     /// <summary>创建（仅一次）浏览器页并挂进容器。</summary>
@@ -62,11 +66,16 @@ internal sealed partial class MainForm
     /// <summary>在顶栏装页签：浏览器 / 下载队列。位置靠左（原来挤在 372px 处，左侧是一大块标题）。</summary>
     void BuildPageTabs(Panel topBar)
     {
+        // 需求 2026-12-13 第四轮：两个页签在顶栏<b>水平居中</b>。
+        // 原来固定 Location(16, 8) 贴左，和右侧「Ctrl+V 粘贴 · 齿轮」之间空出一大段，
+        // 窗口一拉宽就更像"漏排"。改成每次顶栏尺寸变化都按 (可用宽度 - 页签宽) / 2 重算，
+        // 右侧工具区占掉的那块要扣掉，否则窄窗口下会压到快捷键提示上。
         var host = new Panel
         {
             Location = new Point(16, 8), Size = new Size(TabWidth * 2 + 8, 44),
             BackColor = Theme.Surface,
         };
+        tabHost = host;
         tabBrowser = PageTab("浏览器", PageBrowser);
         tabDownload = PageTab("下载队列", PageDownload);
         tabDownload.Left = tabBrowser.Right + 8;
@@ -76,6 +85,29 @@ internal sealed partial class MainForm
         tabUnderline = new Panel { Height = 3, BackColor = Theme.Accent, Width = 40, Top = 40 };
         host.Controls.Add(tabUnderline);
         topBar.Controls.Add(host);
+        // 顶栏宽度变化（窗口缩放 / DPI）就重新居中；首次由下面的 CenterPageTabs 补一次
+        topBar.Resize += (_, _) => CenterPageTabs();
+        CenterPageTabs();
+    }
+
+    /// <summary>
+    /// 把页签容器摆在顶栏横向正中（按顶栏总宽算，视觉上才真的居中）。
+    /// 右侧工具区（快捷键提示 + 齿轮）是 Dock=Right 的，只在<b>窄窗口</b>下才可能被压到 ——
+    /// 那种情况下才把页签往左顶到工具区之前，窗口一放宽立刻回到正中。
+    /// </summary>
+    void CenterPageTabs()
+    {
+        if (tabHost is null || topBar is null || tabHost.Parent is null) return;
+        var tabW = tabHost.Width;
+        var topW = topBar.ClientSize.Width;
+        if (topW <= 0) return;
+        var left = (topW - tabW) / 2;
+        var rightEdge = topRightReserve is not null && topRightReserve.Parent == topBar
+            ? topRightReserve.Left - 8
+            : topW;
+        if (left + tabW > rightEdge) left = rightEdge - tabW;   // 窄窗口：给右侧工具区让位
+        if (left < 16) left = 16;
+        if (tabHost.Left != left) tabHost.Left = left;
     }
 
     /// <summary>页签定宽常量：字号加大后左右两侧的留白要一起放大，否则文字会贴边。</summary>

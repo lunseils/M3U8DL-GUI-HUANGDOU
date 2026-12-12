@@ -133,6 +133,8 @@ internal sealed partial class MainForm : Form
         };
         shortcut.Dock = DockStyle.Fill;
         shortcutHost.Controls.Add(shortcut);
+        // 记下顶栏右侧工具区的左边界：页签要水平居中，居中区必须把这块扣掉（见 CenterPageTabs）
+        topRightReserve = shortcutHost;
         topBar.Controls.Add(shortcutHost);
         topBar.Controls.Add(rightActions); // 后加 → 最先停靠 → 齿轮独占最右，快捷键提示落在它左边
 
