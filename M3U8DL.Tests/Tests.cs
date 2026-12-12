@@ -465,7 +465,7 @@ internal static class Tests
             Application.DoEvents();
 
             var page = GetField(f, "browserPage");
-            var fav = GetField(page, "_favToggle") as Button;
+            var fav = GetField(page, "_favToggle") as M3U8DL.Browser.PillButton;
             var analyze = GetField(page, "_analyze") as Control;
             var omni = GetField(page, "_omni") as Control;
             if (fav is null || analyze is null || omni is null)
@@ -476,6 +476,13 @@ internal static class Tests
 
             Check("工具条：一键分析是复合按钮（主区 + ▾）",
                   analyze is M3U8DL.Browser.AnalyzeSplitButton, analyze.GetType().Name);
+            // 需求 2026-12-13：收藏夹按钮改成一键分析那套胶囊外观 —— 同一基类、同高 34、
+            // 同字体，且不分段（整块一个动作），只在右端画 ▾ 作提示。
+            Check("工具条：收藏夹与一键分析同一套胶囊样式（同高 / 同字号 / 不分段）",
+                  fav.Height == analyze.Height && fav.Font.Size == ((Control)analyze).Font.Size &&
+                  fav.SplitWidth == 0 && fav.Caret,
+                  $"h={fav.Height}/{analyze.Height} font={fav.Font.Size}/{((Control)analyze).Font.Size} " +
+                  $"split={fav.SplitWidth} caret={fav.Caret}");
 
             var right = fav.Parent;
             var texts = right is null ? [] : right.Controls.Cast<Control>().Select(c => c.Text).ToList();
@@ -490,6 +497,12 @@ internal static class Tests
             var gap = fav.PointToScreen(Point.Empty).X
                       - omni.PointToScreen(new Point(omni.Width, 0)).X;
             Check("收藏夹紧贴地址框（缝隙 0~6px）", gap is >= 0 and <= 6, $"{gap}px");
+
+            // ▾ 的朝向跟着抽屉走：文字固定、只翻箭头，宽度不跳。
+            Call(page, "ToggleFavorites");
+            Check("收藏夹 ▾：抽屉展开时箭头朝上", fav.CaretUp, fav.CaretUp.ToString());
+            Call(page, "ToggleFavorites");
+            Check("收藏夹 ▾：抽屉收起后箭头复位朝下", !fav.CaretUp, fav.CaretUp.ToString());
 
             var items = ((System.Collections.IEnumerable)Call(page, "BuildAnalyzeItems")!)
                         .Cast<M3U8DL.Browser.AnalyzeDrawerItem>().ToList();
@@ -543,19 +556,20 @@ internal static class Tests
             // 27.8%，全屏后左栏明显"瘦"一圈、右边内容区突然变宽，就是「两种布局不一致」的来源。
             {
                 var lp = (Panel)GetField(f, "leftColPanel")!;
-                var rws = (TableLayoutPanel)GetField(f, "downloadRows")!;
+                var logRow = (Panel)GetField(f, "logHostPanel")!;
                 static double Ratio(double a, double b) => b <= 0 ? 0 : a / b;
                 void SizeTo(int w, int h) { f.ClientSize = new Size(w, h); Application.DoEvents(); }
 
                 SizeTo(1280, 800);
                 var leftDefault = lp.Width;
-                var logDefault = (int)rws.RowStyles[2].Height;
-                var rowsDefault = rws.Height;
-
                 SizeTo(1920, 1040);
                 var leftFull = lp.Width;
-                var logFull = (int)rws.RowStyles[2].Height;
-                var rowsFull = rws.Height;
+                // 日志条：默认窗口按 23.4% 起算；再高的窗口不再涨高（纵向增量全给队列区）
+                SizeTo(1400, 1050);
+                var logBase = logRow.Height;
+                var bodyBase = logRow.Parent?.ClientSize.Height ?? 0;
+                SizeTo(1400, 1450);
+                var logTall = logRow.Height;
 
                 SizeTo(1280, 800);   // 复原：后面的用例都按默认尺寸断言
 
@@ -567,12 +581,63 @@ internal static class Tests
                 Check("两种尺寸下左栏占比一致（差 < 0.5%）",
                       Math.Abs(Ratio(leftDefault, 1280) - Ratio(leftFull, 1920)) < 0.005,
                       $"{Ratio(leftDefault, 1280):0.000} vs {Ratio(leftFull, 1920):0.000}");
-                Check("日志区占内容区比例一致（差 < 2%）",
-                      Math.Abs(Ratio(logDefault, rowsDefault) - Ratio(logFull, rowsFull)) < 0.02,
-                      $"{logDefault}/{rowsDefault} vs {logFull}/{rowsFull}");
-                Check("改回默认尺寸后布局复原（幂等）", lp.Width == leftDefault &&
-                      (int)rws.RowStyles[2].Height == logDefault,
-                      $"{lp.Width}/{rws.RowStyles[2].Height}");
+                Check("日志通栏占内容区 ≈23.4%（±2%）",
+                      Math.Abs(Ratio(logBase, bodyBase) - 0.234) < 0.02, $"{logBase}/{bodyBase}");
+                Check("更高的窗口：日志条不再涨高（差 ≤ 1px）", Math.Abs(logTall - logBase) <= 1,
+                      $"1450 高 {logTall}px vs 1050 高 {logBase}px");
+                Check("改回默认尺寸后布局复原（幂等）", lp.Width == leftDefault,
+                      $"{lp.Width} / 期望 {leftDefault}");
+            }
+
+            // === 需求 2026-12-13：左右两张卡片等高、上下边界对齐 ===
+            // 剧集队列（左）/ 下载队列（右）现在都吃到整列高度（日志改成两栏下方通栏），
+            // 一旦有人再往右栏里塞一行标题或工具栏，两张卡立刻又会一高一矮 —— 这里锁死。
+            {
+                Control? FindCard(string title)
+                {
+                    var stack = new Stack<Control>();
+                    var root = (Control?)GetField(f, "downloadPage");
+                    if (root is null) return null;
+                    stack.Push(root);
+                    while (stack.Count > 0)
+                    {
+                        var c = stack.Pop();
+                        if (c is Label l && l.Text == title)
+                            return l.Parent?.Parent?.Parent;   // 标题 → 卡片头 → CardPanel → ShadowHost
+                        foreach (Control k in c.Controls) stack.Push(k);
+                    }
+                    return null;
+                }
+
+                var series = FindCard("剧集队列");
+                var queue = FindCard("下载队列");
+                if (series is null || queue is null)
+                {
+                    Check("队列卡片：两张卡片都在", false,
+                          $"series={(series is null ? "缺" : "有")} queue={(queue is null ? "缺" : "有")}");
+                }
+                else
+                {
+                    var sTop = series.PointToScreen(Point.Empty).Y;
+                    var qTop = queue.PointToScreen(Point.Empty).Y;
+                    Check("两卡顶端对齐（同一水平线，差 ≤ 1px）", Math.Abs(sTop - qTop) <= 1, $"左 {sTop} / 右 {qTop}");
+                    Check("两卡等高（剧集队列 = 下载队列，差 ≤ 1px）",
+                          Math.Abs(series.Height - queue.Height) <= 1,
+                          $"左 {series.Height}px / 右 {queue.Height}px");
+                    Check("两卡底端对齐", Math.Abs((sTop + series.Height) - (qTop + queue.Height)) <= 1,
+                          $"左底 {sTop + series.Height} / 右底 {qTop + queue.Height}");
+                }
+
+                // 「③」序号角标取消：两卡是并列的两块，不是一个三步流程里的第 3 步
+                var texts = new List<string>();
+                void Collect(Control c)
+                {
+                    if (c is Label or Button) texts.Add(c.Text ?? "");
+                    foreach (Control k in c.Controls) Collect(k);
+                }
+                Collect((Control)GetField(f, "downloadPage")!);
+                Check("下载队列标题前不再有「③」序号角标",
+                      !texts.Any(t => t.Contains('③')), string.Join(" | ", texts.Where(t => t.Contains('③'))));
             }
             var download = (Control?)GetField(f, "downloadPage") as Panel;
             var browser = (Control?)GetField(f, "browserPage");
@@ -3011,10 +3076,24 @@ internal static class Tests
             }
             else
             {
-                var avail = pageCtl.ClientSize.Height - barCtl.Height - statusCtl.Height;
+                // 状态文字现在挂在日志条标题栏里（不再独占 26px 白条），
+                // 可用高度 = 客户区 - 顶部工具条，日志条占 1/3。
+                var avail = pageCtl.ClientSize.Height - barCtl.Height;
                 var expect = (int)Math.Round(avail / 3.0);
                 Check($"1400×1050：日志条占 1/3 高（≈{expect}px）",
                       Math.Abs(logCtl.Height - expect) <= 8, $"{logCtl.Height}px");
+
+                // 需求 2026-12-13：结果列表底栏紧贴日志条 —— 中间不能再夹一条状态白带。
+                // 判据：底栏下边缘 = 日志条上边缘（同一屏坐标），缝隙 ≤ 2px。
+                var barPanel = GetField(page, "_barPanel") as Control;
+                if (barPanel is not null)
+                {
+                    var barBottom = barPanel.PointToScreen(Point.Empty).Y + barPanel.Height;
+                    var logTop = logCtl.PointToScreen(Point.Empty).Y;
+                    Check("结果列表底栏紧贴日志条（缝隙 0~2px）", barBottom - logTop is >= -1 and <= 2,
+                          $"{barBottom} → {logTop}");
+                }
+                else Check("结果列表底栏紧贴日志条（缝隙 0~2px）", false, "底栏控件缺失");
 
                 var baseLogH = logCtl.Height;
                 Measure(1400, 1400);   // 更高的窗口 = 最大化后的高度

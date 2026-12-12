@@ -63,9 +63,10 @@ internal sealed partial class MainForm : Form
     const float LeftColRatio = 0.278f;
     /// <summary>下载页底部「运行日志」行高占内容区高度的比例：与浏览器页一致取 0.234。</summary>
     const float LogRowRatio = 0.234f;
-    /// <summary>左栏与右栏的「行容器」引用：窗口尺寸变化时按比例重算宽度 / 行高（局部变量拿不到）。</summary>
+    /// <summary>左栏与「运行日志」通栏的引用：窗口尺寸变化时按比例重算宽度 / 日志高度（局部变量拿不到）。</summary>
     Panel? leftColPanel;
-    TableLayoutPanel? downloadRows;
+    /// <summary>底部通栏日志条（Dock=Bottom）。高度由 <see cref="ApplyProportionalLayout"/> 按比例写。</summary>
+    Panel? logHostPanel;
     // 「① 添加任务」卡片已整体取消（需求变更）：粘贴进右侧工具栏，选文件/手动输入进队列右键菜单。
     readonly CardGroupBox optsGroup = new() { Text = "下载选项" };
 
@@ -164,23 +165,16 @@ internal sealed partial class MainForm : Form
         btnStart.Font = new Font("Microsoft YaHei UI", 10F, FontStyle.Bold);
         btnStart.Click += (_, _) => { if (batchRunning) StopBatch(); else StartBatch(); };
 
-        // 注意：leftCol 的挂载必须放在 rightCol(Fill) 之后，见 bodyHost.Controls.Add 处注释。
+        // 注意：leftCol 现在挂进 colsHost，且必须放在 rightCol(Fill) 之后，见下方注释。
 
-        // ---- 右栏（弹性）：用 TableLayoutPanel 分三行（头+工具栏 / 队列flex / 日志）----
+        // ---- 右栏：只剩「下载队列」一张卡片（标题 / 工具栏 / 表格全收进卡片）----
+        // 需求 2026-12-13：下载队列的任务框要和左栏「剧集队列」等高、上下边界对齐。
+        // 做法：① 两块卡片的标题都进卡片头（原来的「③」序号角标去掉 —— 两卡是并列的两块，
+        //         不是第 3 步；而且 ①② 早就不存在了，留一个 ③ 只会让人去找前两步）；
+        //       ② 运行日志改成两栏下方通栏 —— 左右两卡因此都吃到整列高度，天然等高。
         var rightCol = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Canvas };
-        var rightRows = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3,
-            Padding = new Padding(0), Margin = new Padding(0),
-        };
-        rightRows.RowStyles.Add(new RowStyle(SizeType.Absolute, 84));  // sectionHeader + toolBar
-        rightRows.RowStyles.Add(new RowStyle(SizeType.Percent, 100));  // 队列
-        rightRows.RowStyles.Add(new RowStyle(SizeType.Absolute, 176)); // 日志 + about
-        downloadRows = rightRows;
-        // 顶部：标题 + 工具栏装在一个 Panel 里用 Dock 堆叠（后加 Top 在上）
-        var headerHost = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0) };
-        var toolBar = new Panel { Dock = DockStyle.Top, Height = 44 };
-        var toolFlow = new FlowLayoutPanel { Dock = DockStyle.Left, AutoSize = true, FlowDirection = FlowDirection.LeftToRight, Padding = new Padding(0, 6, 0, 0), WrapContents = false };
+        var toolBar = new Panel { Dock = DockStyle.Top, Height = 44, BackColor = Theme.Surface };
+        var toolFlow = new FlowLayoutPanel { Dock = DockStyle.Left, AutoSize = true, FlowDirection = FlowDirection.LeftToRight, Padding = new Padding(0, 6, 0, 0), WrapContents = false, BackColor = Theme.Surface };
         // 粘贴排在第一位（需求：「粘贴」移到「复制选中」之前，原「① 添加任务」卡片取消后
         // 粘贴升格为工具栏最左的主入口）；后面依次是复制 / 重试 / 删除 / 定位 / 打开目录 / 清空。
         toolFlow.Controls.Add(MakeGhostButton("粘贴", () => PasteTasks()));
@@ -280,35 +274,31 @@ internal sealed partial class MainForm : Form
         runRow.Controls.Add(btnStart, 2, 0);
         startHost.Controls.Add(runRow);
         toolBar.Controls.Add(startHost); // 后加 → 先停靠，独占最右
-        var sectionHeader = new Panel { Dock = DockStyle.Top, Height = 40 };
-        var badge3 = new BadgeLabel { Diameter = 26, Text = "③", Location = new Point(0, 6) };
-        sectionHeader.Controls.Add(badge3);
-        sectionHeader.Controls.Add(new Label
-        {
-            Text = "下载队列", AutoSize = true, Location = new Point(34, 8),
-            Font = Theme.Fonts.Subtitle, ForeColor = Theme.TextPrimary,
-        });
-        badgeRight.Location = new Point(110, 9);
-        sectionHeader.Controls.Add(badgeRight);
-        headerHost.Controls.Add(toolBar);       // 先加：Displayed 下方
-        headerHost.Controls.Add(sectionHeader); // 后加 Dock=Top：排最上
-        rightRows.Controls.Add(headerHost, 0, 0);
 
-        // 队列卡片（flex）：Dock=Fill 的 ShadowHost 撑满整行
-        var queueCard = NewCard("", 0, out var queueBody, showHeader: false);
-        queueCard.Margin = new Padding(0, 4, 0, 4);
+        // 队列卡片：标题「下载队列 + N 条」在卡片头，工具栏在标题下方，表格吃满剩余高度。
+        var queueCard = NewCard("下载队列", 0, out var queueBody, headerRight: badgeRight);
+        queueCard.Margin = Padding.Empty;   // 与左卡同为 Margin=0 —— 有上下外边距就会比左卡矮 8px
         SetupGrid();
-        queueBody.Controls.Add(emptyGridState); // 先加在底层
-        queueBody.Controls.Add(grid);           // 后加 Dock=Fill 覆盖其上（grid 有透明背景？否 → 需空态在上）
-        // 让空态覆盖在 grid 上方
+        // 空态要盖住表格，但不能盖住工具栏：两者放进同一个 gridHost，空态只在表格这块里覆盖。
+        var gridHost = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Surface };
+        gridHost.Controls.Add(grid);
+        gridHost.Controls.Add(emptyGridState);
         emptyGridState.BringToFront();
-        rightRows.Controls.Add(queueCard, 0, 1);
+        queueBody.Controls.Add(gridHost);                                            // Fill 先加
+        queueBody.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 1, BackColor = Theme.Divider });
+        queueBody.Controls.Add(toolBar);                                             // Top 后加 → 排最上
+        rightCol.Controls.Add(queueCard);
 
-        // 日志卡片：占满底部整块高度。
-        // 原来卡片下方还挂着一个「N_m3u8DL-RE」文字链接，和状态栏右下角的同名依赖标签重复，
-        // 且它挤掉了日志可视高度。现在链接语义合并到底边那个标签上（点它开 RE 发布页），
-        // 这里只留卡片本身，日志区多出一行可读空间。
-        var bottomHost = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0) };
+        // 日志卡片：**两栏下方通栏**（需求 2026-12-13）。
+        // 以前它只挂在右栏底下，于是右侧「下载队列」卡被它压掉一整块高度、
+        // 左边「剧集队列」却是一列到底 —— 两块卡片一高一矮，看着就不整齐。
+        // 通栏之后两栏同高，日志还多了一倍的横向宽度（长地址不用再左右拖）。
+        var logHost = new Panel
+        {
+            Dock = DockStyle.Bottom, Height = 176, BackColor = Theme.Canvas,
+            Padding = new Padding(0, 8, 0, 0),   // 与上方两卡留 8px 呼吸
+        };
+        logHostPanel = logHost;
         // 日志卡只显示「人话」；命令行与引擎原始输出在详细日志里，点右上角链接直接打开。
         var btnDetail = new LinkLabel
         {
@@ -320,21 +310,23 @@ internal sealed partial class MainForm : Form
         btnDetail.LinkClicked += (_, _) => OpenDetailLog();
         var detailTip = new ToolTip();
         detailTip.SetToolTip(btnDetail, "打开本次运行的详细日志（命令行、引擎原始输出），路径：" + RunLog.Dir);
-        var logCard = NewCard("运行日志", 136, out var logBody, headerRight: btnDetail);
+        var logCard = NewCard("运行日志", 0, out var logBody, headerRight: btnDetail);
         logCard.Dock = DockStyle.Fill;
         logCard.Margin = new Padding(0);
         txtLog.BorderStyle = BorderStyle.None;
         txtLog.BackColor = Theme.Surface;
         logBody.Controls.Add(txtLog);
-        bottomHost.Controls.Add(logCard);
-        rightRows.Controls.Add(bottomHost, 0, 2);
+        logHost.Controls.Add(logCard);
 
-        rightCol.Controls.Add(rightRows);
+        // 两栏容器：左右各一张等高卡片（左边剧集队列，右边下载队列）
+        var colsHost = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Canvas };
+        colsHost.Controls.Add(rightCol);   // 先加：Fill 停靠时占据左栏之外的全部宽度
+        colsHost.Controls.Add(leftCol);    // 后加：Left 停靠先定位，宽度 280
         // WinForms 按「后添加先停靠」的顺序处理 Dock：Fill 面板必须最先加入，
         // 否则它会独占整个客户区，紧随其后的 Dock=Left 左栏将叠在它上面，
         // 把右侧表格左侧约 280px（任务名称列与列头）整块盖住。
-        bodyHost.Controls.Add(rightCol);   // 先加：Fill 停靠时占据左栏之外的全部宽度
-        bodyHost.Controls.Add(leftCol);    // 后加：Left 停靠先定位，宽度 280
+        bodyHost.Controls.Add(colsHost);   // 先加：Fill
+        bodyHost.Controls.Add(logHost);    // 后加：Bottom 先占位，剩余高度归两栏
         // 双页容器：下载页（原来的 bodyHost）与浏览器页都挂在 pageHost 里，
         // 切换只切 Visible —— 不 reparent，因此下载中切到浏览器页也不会丢状态。
         downloadPage = bodyHost;
@@ -513,19 +505,17 @@ internal sealed partial class MainForm : Form
             var lw = Math.Clamp((int)Math.Round(w * LeftColRatio), 236, 700);
             if (leftColPanel.Width != lw) leftColPanel.Width = lw;
         }
-        if (downloadRows is not null && downloadRows.RowStyles.Count >= 3)
+        if (logHostPanel is not null)
         {
             // 内容区高度 = 窗体高度 - 顶栏 - 状态栏。读控件实际高度而不是常量：
             // 两个 Dock 面板将来若改了高度（或系统按 DPI 缩放），常量扣减会让比例整体偏掉。
             var chrome = (topBar?.Height ?? topBarHeight) + (statusBar?.Height ?? statusBarHeight);
             var bodyH = Math.Max(240, h - chrome);
-            // 窗口大于默认尺寸（最大化 / 手动拉大）时，日志行高度锁在基准值上：
+            // 窗口大于默认尺寸（最大化 / 手动拉大）时，日志条高度锁在基准值上：
             // 多出来的高度给队列区，避免「最大化之后日志吃掉半屏」。
             var baseBody = Math.Min(bodyH, Math.Max(240, BaseClientHeight - chrome));
             var logH = Math.Clamp((int)Math.Round(baseBody * LogRowRatio), 120, 340);
-            var cur = downloadRows.RowStyles[2];
-            if (Math.Abs(cur.Height - logH) > 1)
-                downloadRows.RowStyles[2] = new RowStyle(SizeType.Absolute, logH);
+            if (Math.Abs(logHostPanel.Height - logH) > 1) logHostPanel.Height = logH;
         }
     }
 
@@ -742,13 +732,18 @@ internal sealed partial class MainForm : Form
             Text = "设置", AutoSize = true, Location = new Point(20, 12),
             Font = Theme.Fonts.Title, ForeColor = Theme.TextPrimary,
         });
+        // 关闭：红色高亮（需求 2026-12-13）。原来是和背景同色的浅灰 Ghost，缩在右上角
+        // 几乎看不见 —— 设置浮层里最需要一眼找到的就是「怎么退出去」。
         var btnClose = new Button
         {
             Text = "关闭", AutoSize = false, Size = new Size(72, 30),
-            FlatStyle = FlatStyle.Flat, BackColor = Theme.Ghost, ForeColor = Theme.TextPrimary,
+            FlatStyle = FlatStyle.Flat, BackColor = Theme.Danger, ForeColor = Color.White,
+            Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold),
             Location = new Point(760 - 92, 9), Cursor = Cursors.Hand,
         };
         btnClose.FlatAppearance.BorderSize = 0;
+        btnClose.FlatAppearance.MouseOverBackColor = ControlPaint.Light(Theme.Danger, 0.12f);
+        btnClose.FlatAppearance.MouseDownBackColor = ControlPaint.Dark(Theme.Danger, 0.10f);
         btnClose.Click += (_, _) => CloseSettings();
         header.Controls.Add(btnClose);
 

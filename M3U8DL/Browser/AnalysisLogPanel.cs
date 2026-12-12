@@ -1,4 +1,4 @@
-using System.Drawing;
+﻿using System.Drawing;
 using System.Windows.Forms;
 
 namespace M3U8DL.Browser;
@@ -50,6 +50,8 @@ internal sealed class AnalysisLogPanel : Panel
     readonly ComboBox _filter = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 104,
                                         Font = new Font("Microsoft YaHei UI", 9F) };
     readonly Button _toggle;
+    /// <summary>深色标题栏容器：右侧留给宿主挂一小块状态文字（见 <see cref="AttachHeaderControl"/>）。</summary>
+    Panel _head = null!;
     LogLevel _min = LogLevel.Debug;
     /// <summary>
     /// 只显示「关键信息」（<see cref="AnalysisLogEntry.UserVisible"/>）。
@@ -84,6 +86,7 @@ internal sealed class AnalysisLogPanel : Panel
             BackColor = Color.FromArgb(32, 38, 48),
             Padding = new Padding(8, 5, 8, 5),
         };
+        _head = head;
         var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, AutoSize = false };
         flow.Controls.Add(new Label { Text = "分析日志", AutoSize = true,
                                       ForeColor = Color.FromArgb(230, 236, 245),
@@ -110,6 +113,19 @@ internal sealed class AnalysisLogPanel : Panel
         flow.Controls.Add(_toggle);
         head.Controls.Add(flow);
         Controls.Add(head);
+    }
+
+    /// <summary>
+    /// 往标题栏右端挂一个小控件（浏览器页用它显示状态文字）。
+    /// <para>
+    /// 先加的 <c>flow</c> 是 Dock=Fill、后加的这个才是 Dock=Right：WinForms 按「后加先停靠」
+    /// 处理，所以右端控件先占位，左侧那排按钮只吃剩下的宽度，不会被盖住。
+    /// </para>
+    /// </summary>
+    public void AttachHeaderControl(Control c)
+    {
+        c.Dock = DockStyle.Right;
+        _head.Controls.Add(c);
     }
 
     static Button Small(string text, int width, Action onClick)
@@ -212,6 +228,8 @@ internal sealed class AnalysisLogPanel : Panel
     internal int LineCountForTest => _box.Lines.Length;
     /// <summary>当前行数上限（测试与宿主共用同一常量）。</summary>
     internal static int MaxLinesForTest => MaxLines;
+    /// <summary>标题栏那一行的高度（收起态就是整个面板的高度）。宿主估算抽屉底边时用同一个值。</summary>
+    internal static int HeaderBarHeight => CollapsedHeight;
     /// <summary>
     /// 测试用：切换筛选下拉框的选中项（0=关键信息 1=全部日志 …）。
     /// 等价于用户点下拉框，会走真实的 <c>SelectedIndexChanged</c> → <c>Reload()</c> 路径。

@@ -51,11 +51,20 @@ internal sealed class BrowserPage : Panel
         ForeColor = Color.FromArgb(32, 33, 36), Margin = Padding.Empty,
         Placeholder = "输入网址，回车打开",
     };
+    /// <summary>
+    /// 状态文字（「已提交 1 条 · 已在队列」「正在按域名匹配站点脚本…」这类一次性提示）。
+    /// <para>
+    /// 需求（2026-12-13）：结果列表底栏要<b>紧贴</b>分析日志条。原先它独占一条 26px 的白带，
+    /// 正好夹在两者之间，把底栏顶离日志 26px。现在挂进日志条那行深色标题栏的右端 ——
+    /// 位置上仍是「全页最底一条」，但不再占一行高度，底栏因此直接坐在日志条上。
+    /// </para>
+    /// </summary>
     readonly Label _status = new()
     {
-        Dock = DockStyle.Bottom, Height = 26, TextAlign = ContentAlignment.MiddleLeft,
-        ForeColor = Color.FromArgb(95, 99, 104), Padding = new Padding(14, 0, 8, 0),
-        BackColor = Color.White, Font = new Font("Microsoft YaHei UI", 8.5F),
+        Dock = DockStyle.Right, Width = 460, AutoSize = false, AutoEllipsis = true,
+        TextAlign = ContentAlignment.MiddleRight, Padding = new Padding(12, 0, 6, 0),
+        ForeColor = Color.FromArgb(150, 163, 184), BackColor = Color.FromArgb(32, 38, 48),
+        Font = new Font("Microsoft YaHei UI", 8.5F),
     };
     readonly Label _count = new()
     {
@@ -94,7 +103,11 @@ internal sealed class BrowserPage : Panel
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public Func<string>? HomeUrlProvider { get; set; }
     Button _star = null!;
-    Button _favToggle = null!;
+    /// <summary>
+    /// 收藏夹按钮。和「一键分析」同一套胶囊外观（需求 2026-12-13），右端只画一个 ▾ 提示、
+    /// 不分段 —— 整块点下去就是开/收抽屉，不需要第二个动作。
+    /// </summary>
+    PillButton _favToggle = null!;
     readonly FavoritesDrawer _drawer = new();    readonly HashSet<string> _seen = new(StringComparer.Ordinal);
     /// <summary>「来源」列的最小宽度（内容只有「网络请求 / 站点脚本 / 站点适配器」时够用）。</summary>
     const int SourceColumnMin = 92;
@@ -232,6 +245,8 @@ internal sealed class BrowserPage : Panel
         if (logCollapsed) _logPanel.SetCollapsed(true);
         // 日志条展开 / 收起后按比例重算一次（展开高度由比例决定，不再固定 220）
         _logPanel.Requested += ApplyLayout;
+        // 状态文字挂在日志条标题栏右端：底栏（清空结果 / 提交下载）与日志条之间不再夹一条白带。
+        _logPanel.AttachHeaderControl(_status);
         BackColor = Color.FromArgb(247, 249, 252);
         BuildUi();
 
@@ -391,8 +406,15 @@ internal sealed class BrowserPage : Panel
         };
         // 收藏夹紧贴地址框（需求 2026-12-12）：脚本爬取胶囊从工具条上撤掉后，
         // 这里只剩「收藏夹 + 一键分析」两个控件，左内边距收到 0，与地址胶囊之间只剩 4px。
-        _favToggle = Ghost("收藏夹 ▾", 96, 34, ToggleFavorites);
-        _favToggle.Margin = new Padding(0, 0, 8, 0);
+        // 2026-12-13：两个按钮统一成「一键分析」那套胶囊（同一高度 / 圆角 / 主色），
+        // 收藏夹不分段，只在右端画 ▾ 作提示。
+        _favToggle = new PillButton
+        {
+            Text = "收藏夹", Size = new Size(104, 34), Caret = true,
+            Margin = new Padding(0, 0, 8, 0),
+        };
+        _favToggle.Clicked += ToggleFavorites;
+        ButtonTips.SetToolTip(_favToggle, "收藏夹：已收藏的剧集与常用站点（点一下展开 / 收起）");
         // 脚本爬取 / 补漏收进 ▾ 抽屉：主区点了照旧直接分析（最高频动作不该多一次点击），
         // ▾ 才展开选择。原来两个 Ghost 按钮（脚本 140px + 补漏 72px）占了 212px，
         // 把收藏夹顶到离地址框一百多像素外。
@@ -472,8 +494,7 @@ internal sealed class BrowserPage : Panel
 
         Controls.Add(_split);     // Fill 先加
         Controls.Add(_bar);       // Top 次之
-        Controls.Add(_status);    // Bottom
-        Controls.Add(_logPanel);  // 最后加 → 停在最底部（日志条）
+        Controls.Add(_logPanel);  // 最后加 → 停在最底部（日志条；状态文字在它的标题栏里）
         Controls.Add(_drawer);    // 覆盖层最后加，永远在最上
         _drawer.BringToFront();
     }
@@ -691,7 +712,7 @@ internal sealed class BrowserPage : Panel
         FitActionBar();
         var h = ClientSize.Height;
         if (h <= 0) return;
-        var bar = _bar.Height + _status.Height;
+        var bar = _bar.Height;
         var avail = Math.Max(120, h - bar);                 // 浏览+结果+日志 的可用高度
         // 基准高度下的可用高度：窗口再高也不给日志条加高度（高度锁在「原状态」）。
         // BasePageHeight 要扣掉主窗体顶栏（56）与状态栏（36）—— 本页拿到的是扣完之后的客户区。
@@ -1721,7 +1742,9 @@ internal sealed class BrowserPage : Panel
     void SyncFavButton()
     {
         if (_favToggle is null) return;
-        _favToggle.Text = _drawer.IsOpen ? "收藏夹 ▴" : "收藏夹 ▾";
+        // 文字固定，只翻 ▾ 的朝向：胶囊宽度不变，抽屉一开一收时按钮不会左右跳。
+        _favToggle.CaretUp = _drawer.IsOpen;
+        _favToggle.Invalidate();
     }
 
     /// <summary>
@@ -1734,10 +1757,10 @@ internal sealed class BrowserPage : Panel
         if (IsDisposed || _bar is null) return;
         var w = Math.Min(FavoritesDrawer.DefaultWidth, Math.Max(280, ClientSize.Width - 36));
         var top = _bar.Height + 4;
-        // 日志条还没完成布局（首次打开 / 极端尺寸）时退回「上方留出状态栏」的估算
+        // 日志条还没完成布局（首次打开 / 极端尺寸）时退回「日志条收起高度 + 留白」的估算
         var bottom = _logPanel.Height > 0
             ? _logPanel.Top - 8
-            : ClientSize.Height - _status.Height - 8;
+            : ClientSize.Height - AnalysisLogPanel.HeaderBarHeight - 8;
         var maxH = Math.Max(220, ClientSize.Height - top - 10);
         var h = Math.Clamp(bottom - top, 220, maxH);
         _drawer.Size = new Size(w, h);

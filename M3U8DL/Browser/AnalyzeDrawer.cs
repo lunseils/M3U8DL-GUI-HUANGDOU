@@ -209,50 +209,58 @@ internal sealed class DrawerList : Control
 }
 
 /// <summary>
-/// 「一键分析」复合按钮：左边主区点了直接分析（一次点击，不牺牲最高频动作），
-/// 右边 ▾ 区点了展开动作抽屉。<see cref="Busy"/> 时 ▾ 上点一颗黄点，
-/// 表示后台站点脚本正在抓 —— 原来那份状态是写在被收掉的胶囊按钮上的。
+/// 工具条上的主色胶囊按钮（「一键分析」那一套外观：实心 #1A73E8 + 白字 + 8px 圆角 +
+/// 悬停/按下三档底色）。<see cref="SplitWidth"/> &gt; 0 时右侧划出独立的 ▾ 区，
+/// 点右区走 <see cref="MenuClicked"/>；= 0 时整块一个动作，只画一个 ▾ 作提示。
+/// <para>
+/// 抽成基类是因为需求（2026-12-13）：收藏夹按钮也要长成「一键分析」这一套。
+/// 两个按钮同一套几何（高 34、圆角 8、字号 9.5F）+ 同一个 ▾ 位置，并排才像一组。
+/// </para>
 /// </summary>
-internal sealed class AnalyzeSplitButton : Control
+internal class PillButton : Control
 {
-    /// <summary>▾ 区宽度。</summary>
-    internal const int SplitWidth = 28;
+    /// <summary>▾ 区宽度：&gt;0 时分段（右区独立动作），=0 时不分段。</summary>
+    internal int SplitWidth;
 
-    /// <summary>后台站点脚本是否在跑（画状态点）。</summary>
+    /// <summary>右侧是否画 ▾ 提示（非分段按钮用它表示「点了会弹出东西」）。</summary>
+    internal bool Caret;
+
+    /// <summary>▾ 朝上：抽屉/弹层已经展开。</summary>
+    internal bool CaretUp;
+
+    /// <summary>后台站点脚本是否在跑（▾ 右上角画状态点）。</summary>
     internal bool Busy;
 
-    /// <summary>主区被点（走「一键分析 / 停止分析」）。</summary>
+    /// <summary>主区被点。</summary>
     internal event Action? Clicked;
-    /// <summary>▾ 区被点（展开抽屉）。</summary>
+    /// <summary>▾ 区被点（仅 <see cref="SplitWidth"/> &gt; 0 时可能触发）。</summary>
     internal event Action? MenuClicked;
+
+    /// <summary>不分段时 ▾ 占的宽度（画在右端）。</summary>
+    internal const int CaretWidth = 18;
 
     bool _hot, _down, _hotMenu;
 
-    internal AnalyzeSplitButton()
+    internal PillButton()
     {
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                  ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-        Size = new Size(136, 34);
         Font = new Font("Microsoft YaHei UI", 9.5F);
         ForeColor = Color.White;
         Cursor = Cursors.Hand;
         TabStop = false;
     }
 
-    internal void SetBusy(bool busy)
-    {
-        if (Busy == busy) return;
-        Busy = busy;
-        Invalidate();
-    }
+    /// <summary>右端是否有 ▾（分段或提示）。</summary>
+    protected bool HasCaretZone => SplitWidth > 0 || Caret;
 
-    bool InMenuZone(Point p) => p.X >= Width - SplitWidth;
+    protected bool InMenuZone(Point p) => SplitWidth > 0 && p.X >= Width - SplitWidth;
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
         var menu = InMenuZone(e.Location);
-        if (_hot && _hotMenu == menu) { base.OnMouseMove(e); return; }
+        if (_hot && _hotMenu == menu) return;
         _hot = true;
         _hotMenu = menu;
         Invalidate();
@@ -290,7 +298,7 @@ internal sealed class AnalyzeSplitButton : Control
     {
         base.OnKeyUp(e);
         if (e.KeyCode is Keys.Space or Keys.Enter) Clicked?.Invoke();
-        else if (e.KeyCode is Keys.Down or Keys.Apps) MenuClicked?.Invoke();
+        else if ((e.KeyCode is Keys.Down or Keys.Apps) && SplitWidth > 0) MenuClicked?.Invoke();
     }
 
     protected override void OnTextChanged(EventArgs e)
@@ -311,19 +319,28 @@ internal sealed class AnalyzeSplitButton : Control
         using var path = Rounded(new Rectangle(0, 0, Width, Height), 8);
         using (var b = new SolidBrush(back)) g.FillPath(b, path);
 
-        // ▾ 区左边一条半透明白线：不加就看不出这里可以分开点
-        var splitX = Width - SplitWidth;
-        using (var sep = new Pen(Color.FromArgb(70, 255, 255, 255)))
-            g.DrawLine(sep, splitX, 7, splitX, Height - 8);
+        var caretZone = 0;
+        if (HasCaretZone) caretZone = SplitWidth > 0 ? SplitWidth : CaretWidth;
+        var textRight = Width - caretZone;
 
-        var mainRect = new Rectangle(0, 0, splitX, Height);
-        TextRenderer.DrawText(g, Text, Font, mainRect, Color.White,
+        if (SplitWidth > 0)
+        {
+            // ▾ 区左边一条半透明白线：不加就看不出这里可以分开点
+            var splitX = Width - SplitWidth;
+            using var sep = new Pen(Color.FromArgb(70, 255, 255, 255));
+            g.DrawLine(sep, splitX, 7, splitX, Height - 8);
+        }
+
+        TextRenderer.DrawText(g, Text, Font, new Rectangle(0, 0, textRight, Height), Color.White,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
 
-        using (var glyph = new Font("Segoe MDL2 Assets", 9F))
-            TextRenderer.DrawText(g, "\uE70D", glyph,
-                new Rectangle(splitX, 0, SplitWidth, Height), Color.White,
+        if (HasCaretZone)
+        {
+            using var glyph = new Font("Segoe MDL2 Assets", 9F);
+            TextRenderer.DrawText(g, CaretUp ? "\uE70E" : "\uE70D", glyph,
+                new Rectangle(textRight, 0, caretZone, Height), Color.White,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+        }
 
         if (Busy)
         {
@@ -355,5 +372,29 @@ internal sealed class AnalyzeSplitButton : Control
         p.AddArc(r.X, r.Bottom - d, d, d, 90f, 90f);
         p.CloseFigure();
         return p;
+    }
+}
+
+/// <summary>
+/// 「一键分析」复合按钮：左边主区点了直接分析（一次点击，不牺牲最高频动作），
+/// 右边 ▾ 区点了展开动作抽屉。<see cref="PillButton.Busy"/> 时 ▾ 上点一颗黄点，
+/// 表示后台站点脚本正在抓 —— 原来那份状态是写在被收掉的胶囊按钮上的。
+/// </summary>
+internal sealed class AnalyzeSplitButton : PillButton
+{
+    /// <summary>▾ 区宽度。</summary>
+    internal const int MenuZoneWidth = 28;
+
+    internal AnalyzeSplitButton()
+    {
+        Size = new Size(136, 34);
+        SplitWidth = MenuZoneWidth;
+    }
+
+    internal void SetBusy(bool busy)
+    {
+        if (Busy == busy) return;
+        Busy = busy;
+        Invalidate();
     }
 }

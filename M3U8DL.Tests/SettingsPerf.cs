@@ -55,7 +55,6 @@ static class SettingsPerf
             var chk = (Dictionary<string, CheckBox>)Get(f, "chk")!;
             var overlay = (Control)Get(f, "settingsOverlay")!;
             var txtLog = (RichTextBox)Get(f, "txtLog")!;
-            var texts = (TableLayoutPanel)Get(f, "downloadRows")!;
 
             Console.WriteLine($"  设置开关 {chk.Count} 个；日志控件初始 {txtLog.Lines.Length} 行");
 
