@@ -320,7 +320,7 @@ internal static class Tests
             var what = only["--only=".Length..].Trim();
             Console.WriteLine($"=== 定点验证：{what} ===");
             if (what.Equals("browser", StringComparison.OrdinalIgnoreCase)) { McpGuardTests(); SiteProfileTests(); BrowserSnifferTests(); AnalyzeScope.Run(); }
-            else if (what.Equals("ui", StringComparison.OrdinalIgnoreCase)) { AddressBarTests(); PageSwitchTests(); }
+            else if (what.Equals("ui", StringComparison.OrdinalIgnoreCase)) { AddressBarTests(); PageSwitchTests(); AnalyzeToolbarTests(); }
             else if (what.Equals("layout", StringComparison.OrdinalIgnoreCase))
             {
                 LayoutTests();
@@ -438,6 +438,93 @@ internal static class Tests
         // 提示与文字的水平起点一致，否则输入后首字会横向跳一下
         Check($"左右内缩一致：SidePad={box.SidePad}", box.SidePad is > 0 and <= 6);
         f.Close();
+    }
+
+    /// <summary>
+    /// 顶部工具条（需求 2026-12-12）：脚本爬取 / 补漏收进「一键分析 ▾」抽屉，
+    /// 工具条右侧只剩「收藏夹 + 一键分析」两格 —— 收藏夹因此紧贴地址框。
+    /// <para>
+    /// 锁住三件事：① 脚本 / 补漏不能再是工具条上的独立按钮（否则收藏夹又被顶远）；
+    /// ② 收藏夹与地址胶囊之间不能有大缝；③ 抽屉条目顺序与「分析中补漏变灰」。
+    /// </para>
+    /// </summary>
+    static void AnalyzeToolbarTests()
+    {
+        Console.WriteLine("=== 3.7) 顶部工具条：一键分析 ▾ 抽屉 ===");
+        var appdata = Path.Combine(Path.GetTempPath(), "m3u8dl-tb-" + Guid.NewGuid().ToString("N")[..8]);
+        var old = Environment.GetEnvironmentVariable("APPDATA");
+        Directory.CreateDirectory(appdata);
+        Environment.SetEnvironmentVariable("APPDATA", appdata);
+        try
+        {
+            using var f = new MainForm();
+            f.Show();
+            f.ClientSize = new Size(1280, 800);
+            Application.DoEvents();
+            f.SelectPage(0);            // 懒创建浏览器页；AutoInitDefault=false 不会拉起 WebView2
+            Application.DoEvents();
+
+            var page = GetField(f, "browserPage");
+            var fav = GetField(page, "_favToggle") as Button;
+            var analyze = GetField(page, "_analyze") as Control;
+            var omni = GetField(page, "_omni") as Control;
+            if (fav is null || analyze is null || omni is null)
+            {
+                Check("工具条：控件就绪", false);
+                return;
+            }
+
+            Check("工具条：一键分析是复合按钮（主区 + ▾）",
+                  analyze is M3U8DL.Browser.AnalyzeSplitButton, analyze.GetType().Name);
+
+            var right = fav.Parent;
+            var texts = right is null ? [] : right.Controls.Cast<Control>().Select(c => c.Text).ToList();
+            Check("工具条：右侧只剩收藏夹 + 一键分析两格", right?.Controls.Count == 2,
+                  string.Join(" | ", texts));
+            Check("工具条：补漏 / 脚本不再是独立按钮",
+                  !texts.Any(t => t.Contains("补漏") || t.Contains("脚本")),
+                  string.Join(" | ", texts));
+
+            // 收藏夹紧贴地址框：两个控件分属不同容器，改比屏幕坐标。
+            // 上限 6px：再大就说明工具条右侧又塞进了别的按钮，把收藏夹顶远了。
+            var gap = fav.PointToScreen(Point.Empty).X
+                      - omni.PointToScreen(new Point(omni.Width, 0)).X;
+            Check("收藏夹紧贴地址框（缝隙 0~6px）", gap is >= 0 and <= 6, $"{gap}px");
+
+            var items = ((System.Collections.IEnumerable)Call(page, "BuildAnalyzeItems")!)
+                        .Cast<M3U8DL.Browser.AnalyzeDrawerItem>().ToList();
+            Check("抽屉：三项且顺序为 一键分析 / 脚本爬取 / 补漏",
+                  string.Join("/", items.Select(i => i.Title)) == "一键分析/脚本爬取/补漏",
+                  string.Join("/", items.Select(i => i.Title)));
+            Check("抽屉：三项都可点（空闲态）", items.All(i => i.Enabled),
+                  string.Join("/", items.Select(i => $"{i.Title}:{i.Enabled}")));
+
+            // 分析进行中：第一项变「停止分析」，补漏变灰（空 id 只会给第 1 集，标错集号）
+            page.GetType().GetField("_analyzing", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(page, true);
+            var busy = ((System.Collections.IEnumerable)Call(page, "BuildAnalyzeItems")!)
+                       .Cast<M3U8DL.Browser.AnalyzeDrawerItem>().ToList();
+            Check("抽屉：分析中第一项变「停止分析」", busy[0].Title == "停止分析", busy[0].Title);
+            Check("抽屉：分析中补漏变灰且写明原因",
+                  !busy[2].Enabled && busy[2].Hint.Contains("分析"),
+                  $"{busy[2].Enabled} / {busy[2].Hint}");
+            page.GetType().GetField("_analyzing", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(page, false);
+
+            // 补漏忙碌中：脚本项与补漏项一起变灰，避免两个动作抢同一个 CDP 会话
+            page.GetType().GetField("_topupBusy", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(page, true);
+            var topup = ((System.Collections.IEnumerable)Call(page, "BuildAnalyzeItems")!)
+                        .Cast<M3U8DL.Browser.AnalyzeDrawerItem>().ToList();
+            Check("抽屉：补漏进行中脚本/补漏都变灰", !topup[1].Enabled && !topup[2].Enabled,
+                  $"{topup[1].Enabled}/{topup[2].Enabled}");
+            page.GetType().GetField("_topupBusy", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(page, false);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("APPDATA", old);
+        }
     }
 
     /// <summary>双页 UI：首页 = 浏览器、第二页 = 下载队列，切页只切可见性，且不拉 WebView2。</summary>

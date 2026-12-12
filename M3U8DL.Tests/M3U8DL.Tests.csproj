@@ -64,6 +64,9 @@
     <Compile Include="..\M3U8DL\Browser\MediaSniffer.cs" />
     <Compile Include="..\M3U8DL\Browser\Favorites.cs" />
     <Compile Include="..\M3U8DL\Browser\BrowserPage.cs" />
+    <!-- 「一键分析 ▾」复合按钮 + 动作抽屉（脚本爬取 / 补漏）。漏了这行，
+         BrowserPage 会以「AnalyzeSplitButton / AnalyzeDrawer 不存在」报错 -->
+    <Compile Include="..\M3U8DL\Browser\AnalyzeDrawer.cs" />
     <Compile Include="..\M3U8DL\Browser\FavoritesDrawer.cs" />
     <Compile Include="..\M3U8DL\Browser\RoundPanel.cs" />
     <Compile Include="..\M3U8DL\Browser\TextBoxLayout.cs" />

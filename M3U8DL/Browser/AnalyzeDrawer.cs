@@ -1,0 +1,359 @@
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Windows.Forms;
+
+namespace M3U8DL.Browser;
+
+/// <summary>抽屉里的一条动作。</summary>
+/// <param name="Glyph">Segoe MDL2 Assets 字形。</param>
+/// <param name="Title">主标题（「一键分析」/「脚本爬取」/「补漏」）。</param>
+/// <param name="Hint">副标题：一句说明，兼做状态（脚本名、分析中不可用等）。</param>
+/// <param name="Enabled">灰掉但仍显示 —— 菜单项不能因为一时不可用就消失，用户会以为功能被删了。</param>
+/// <param name="Run">点击后执行。</param>
+internal sealed record AnalyzeDrawerItem(string Glyph, string Title, string Hint, bool Enabled, Action Run);
+
+/// <summary>
+/// 「一键分析」右侧 ▾ 展开的动作抽屉。
+/// <para>
+/// 为什么是抽屉而不是三个并排按钮：顶部工具条右侧的空间是固定的，脚本爬取（140px）+
+/// 收藏夹（96）+ 补漏（72）+ 一键分析（108）排下来，收藏夹被顶到离地址框很远的地方，
+/// 而这四个里真正每次都用的是「一键分析」。把低频的脚本 / 补漏收进抽屉，
+/// 工具条只剩「收藏夹 + 一键分析」，收藏夹自然贴回地址框，也少了两个按钮的视觉噪音。
+/// </para>
+/// <para>
+/// 用 <see cref="ToolStripDropDown"/> 托管自绘控件，而不是自己开一个无边框 Form：
+/// 前者天然带「点外面关、Esc 关、失活关」这些行为，后者全要手写且容易抢焦点。
+/// </para>
+/// </summary>
+internal sealed class AnalyzeDrawer : ToolStripDropDown
+{
+    /// <summary>抽屉宽度。三行字，260 够放下「脚本爬取」+ 一句「柚子短剧 · 正在抓取，点击停止」。</summary>
+    internal const int DrawerWidth = 260;
+    /// <summary>单行高度：标题 9.5pt + 副标题 8pt + 上下留白。</summary>
+    internal const int RowHeight = 52;
+
+    readonly DrawerList _list = new() { AutoSize = false };
+    readonly ToolStripControlHost _host;
+    IReadOnlyList<AnalyzeDrawerItem> _items = [];
+
+    internal AnalyzeDrawer()
+    {
+        AutoSize = false;
+        Padding = Padding.Empty;
+        Margin = Padding.Empty;
+        GripStyle = ToolStripGripStyle.Hidden;
+        BackColor = Color.White;
+        DropShadowEnabled = true;
+        // 不用 ToolStrip 自己的渲染器：条目全由 DrawerList 自绘，原生项一条都没有。
+        RenderMode = ToolStripRenderMode.System;
+
+        _host = new ToolStripControlHost(_list)
+        {
+            AutoSize = false, Margin = Padding.Empty, Padding = Padding.Empty,
+            Size = new Size(DrawerWidth, RowHeight * 3 + 12),
+        };
+        Items.Add(_host);
+
+        _list.Activated += item =>
+        {
+            Close();
+            try { item.Run(); } catch { }
+        };
+    }
+
+    /// <summary>当前条目（测试用；也用来核对「分析中补漏变灰」这类状态）。</summary>
+    internal IReadOnlyList<AnalyzeDrawerItem> ItemsForTest => _items;
+
+    /// <summary>
+    /// 在 <paramref name="anchor"/> 正下方展开，右边缘与按钮对齐（工具条最右侧的按钮，
+    /// 左对齐会溢出窗口）。
+    /// </summary>
+    internal void ShowItems(Control anchor, IReadOnlyList<AnalyzeDrawerItem> items)
+    {
+        _items = items;
+        var height = RowHeight * items.Count + 12;
+        _list.SetItems(items);
+        _list.Size = new Size(DrawerWidth, height);
+        _host.Size = _list.Size;
+        Size = _list.Size;
+
+        // 右边缘与按钮对齐：抽屉比按钮宽一倍，若左对齐会伸出窗口右边（按钮本身就贴在最右）。
+        // 负偏移是允许的 —— Show 传入的 Point 是相对控件客户区的偏移。
+        Show(anchor, new Point(anchor.Width - DrawerWidth, anchor.Height + 6));
+    }
+}
+
+/// <summary>抽屉的条目面板：圆角悬停块 + 字形 + 主/副两行字，全部自绘。</summary>
+internal sealed class DrawerList : Control
+{
+    IReadOnlyList<AnalyzeDrawerItem> _items = [];
+    int _hot = -1;
+
+    internal DrawerList()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        BackColor = Color.White;
+        Cursor = Cursors.Hand;
+    }
+
+    internal void SetItems(IReadOnlyList<AnalyzeDrawerItem> items)
+    {
+        _items = items;
+        _hot = -1;
+        Invalidate();
+    }
+
+    int IndexAt(Point p)
+    {
+        if (p.Y < 6) return -1;
+        var i = (p.Y - 6) / AnalyzeDrawer.RowHeight;
+        if (i < 0 || i >= _items.Count) return -1;
+        // 行之间的 0 间距，但底部留白区不该算进最后一行
+        return p.Y < 6 + (i + 1) * AnalyzeDrawer.RowHeight ? i : -1;
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        var i = IndexAt(e.Location);
+        if (i == _hot) return;
+        _hot = i;
+        Invalidate();
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        if (_hot < 0) return;
+        _hot = -1;
+        Invalidate();
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        if (e.Button != MouseButtons.Left) return;
+        var i = IndexAt(e.Location);
+        if (i < 0 || i >= _items.Count) return;
+        var item = _items[i];
+        if (item.Enabled) Activated?.Invoke(item);
+    }
+
+    /// <summary>条目被点。宿主负责「先收抽屉再执行」——动作里可能弹模态框，抽屉压在上面会点不到。</summary>
+    internal event Action<AnalyzeDrawerItem>? Activated;
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.Clear(BackColor);
+        if (_items.Count == 0) return;
+
+        using var border = new Pen(Color.FromArgb(218, 222, 228));
+        g.DrawRectangle(border, 0, 0, Width - 1, Height - 1);
+
+        using var titleFont = new Font("Microsoft YaHei UI", 9.5F);
+        using var hintFont = new Font("Microsoft YaHei UI", 8F);
+        using var iconFont = new Font("Segoe MDL2 Assets", 11F);
+
+        for (var i = 0; i < _items.Count; i++)
+        {
+            var item = _items[i];
+            var row = new Rectangle(6, 6 + i * AnalyzeDrawer.RowHeight, Width - 12, AnalyzeDrawer.RowHeight);
+
+            if (i == _hot && item.Enabled)
+            {
+                using var path = Rounded(row, 6);
+                using var fill = new SolidBrush(Color.FromArgb(241, 243, 244));
+                g.FillPath(fill, path);
+            }
+
+            var iconColor = !item.Enabled ? Color.FromArgb(190, 194, 200)
+                : i == _hot ? Color.FromArgb(26, 115, 232)
+                : Color.FromArgb(95, 99, 104);
+            using (var ib = new SolidBrush(iconColor))
+                g.DrawString(item.Glyph, iconFont, ib, row.X + 12, row.Y + 15);
+
+            var titleColor = item.Enabled ? Color.FromArgb(32, 33, 36) : Color.FromArgb(160, 164, 170);
+            using (var tb = new SolidBrush(titleColor))
+                g.DrawString(item.Title, titleFont, tb, row.X + 40, row.Y + 8);
+
+            var hintColor = item.Enabled ? Color.FromArgb(95, 99, 104) : Color.FromArgb(186, 190, 196);
+            using var hb = new SolidBrush(hintColor);
+            // 副标题长了就截断：抽屉是固定宽度，溢出会盖到边框上
+            var hint = item.Hint;
+            var avail = row.Width - 46;
+            if (TextRenderer.MeasureText(hint, hintFont).Width > avail && hint.Length > 6)
+            {
+                while (hint.Length > 4 && TextRenderer.MeasureText(hint + "…", hintFont).Width > avail)
+                    hint = hint[..^1];
+                hint += "…";
+            }
+            g.DrawString(hint, hintFont, hb, row.X + 40, row.Y + 27);
+        }
+    }
+
+    static GraphicsPath Rounded(Rectangle r, float radius)
+    {
+        var p = new GraphicsPath();
+        var d = radius * 2f;
+        if (d <= 0.2f || r.Width <= 0 || r.Height <= 0) { p.AddRectangle(r); return p; }
+        p.AddArc(r.X, r.Y, d, d, 180f, 90f);
+        p.AddArc(r.Right - d, r.Y, d, d, 270f, 90f);
+        p.AddArc(r.Right - d, r.Bottom - d, d, d, 0f, 90f);
+        p.AddArc(r.X, r.Bottom - d, d, d, 90f, 90f);
+        p.CloseFigure();
+        return p;
+    }
+}
+
+/// <summary>
+/// 「一键分析」复合按钮：左边主区点了直接分析（一次点击，不牺牲最高频动作），
+/// 右边 ▾ 区点了展开动作抽屉。<see cref="Busy"/> 时 ▾ 上点一颗黄点，
+/// 表示后台站点脚本正在抓 —— 原来那份状态是写在被收掉的胶囊按钮上的。
+/// </summary>
+internal sealed class AnalyzeSplitButton : Control
+{
+    /// <summary>▾ 区宽度。</summary>
+    internal const int SplitWidth = 28;
+
+    /// <summary>后台站点脚本是否在跑（画状态点）。</summary>
+    internal bool Busy;
+
+    /// <summary>主区被点（走「一键分析 / 停止分析」）。</summary>
+    internal event Action? Clicked;
+    /// <summary>▾ 区被点（展开抽屉）。</summary>
+    internal event Action? MenuClicked;
+
+    bool _hot, _down, _hotMenu;
+
+    internal AnalyzeSplitButton()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        Size = new Size(136, 34);
+        Font = new Font("Microsoft YaHei UI", 9.5F);
+        ForeColor = Color.White;
+        Cursor = Cursors.Hand;
+        TabStop = false;
+    }
+
+    internal void SetBusy(bool busy)
+    {
+        if (Busy == busy) return;
+        Busy = busy;
+        Invalidate();
+    }
+
+    bool InMenuZone(Point p) => p.X >= Width - SplitWidth;
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        var menu = InMenuZone(e.Location);
+        if (_hot && _hotMenu == menu) { base.OnMouseMove(e); return; }
+        _hot = true;
+        _hotMenu = menu;
+        Invalidate();
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        if (!_hot && !_down) return;
+        _hot = _down = false;
+        Invalidate();
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (e.Button != MouseButtons.Left) return;
+        _down = true;
+        _hotMenu = InMenuZone(e.Location);
+        Invalidate();
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        if (e.Button != MouseButtons.Left) return;
+        var wasMenu = InMenuZone(e.Location);
+        _down = false;
+        Invalidate();
+        if (wasMenu) MenuClicked?.Invoke();
+        else Clicked?.Invoke();
+    }
+
+    protected override void OnKeyUp(KeyEventArgs e)
+    {
+        base.OnKeyUp(e);
+        if (e.KeyCode is Keys.Space or Keys.Enter) Clicked?.Invoke();
+        else if (e.KeyCode is Keys.Down or Keys.Apps) MenuClicked?.Invoke();
+    }
+
+    protected override void OnTextChanged(EventArgs e)
+    {
+        base.OnTextChanged(e);
+        Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+
+        // 底色：正常 / 悬停 / 按下 三档，和 Solid 按钮同一套色（视觉上仍是同一个「主按钮」）
+        var back = _down ? Color.FromArgb(17, 88, 180)
+            : _hot ? Color.FromArgb(21, 101, 205)
+            : Color.FromArgb(26, 115, 232);
+        using var path = Rounded(new Rectangle(0, 0, Width, Height), 8);
+        using (var b = new SolidBrush(back)) g.FillPath(b, path);
+
+        // ▾ 区左边一条半透明白线：不加就看不出这里可以分开点
+        var splitX = Width - SplitWidth;
+        using (var sep = new Pen(Color.FromArgb(70, 255, 255, 255)))
+            g.DrawLine(sep, splitX, 7, splitX, Height - 8);
+
+        var mainRect = new Rectangle(0, 0, splitX, Height);
+        TextRenderer.DrawText(g, Text, Font, mainRect, Color.White,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+
+        using (var glyph = new Font("Segoe MDL2 Assets", 9F))
+            TextRenderer.DrawText(g, "\uE70D", glyph,
+                new Rectangle(splitX, 0, SplitWidth, Height), Color.White,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+
+        if (Busy)
+        {
+            // 抓取中：▾ 右上角一颗黄点。抽屉里也有文字说明，这个点只负责「一眼能看出还在跑」。
+            using var dot = new SolidBrush(Color.FromArgb(255, 202, 40));
+            g.FillEllipse(dot, Width - 12, 5, 6, 6);
+        }
+
+        if (Focused)
+        {
+            var inner = new Rectangle(2, 2, Width - 5, Height - 5);
+            using var fp = Rounded(inner, 6);
+            using var pen = new Pen(Color.FromArgb(140, 255, 255, 255), 1f) { DashStyle = DashStyle.Dot };
+            g.DrawPath(pen, fp);
+        }
+    }
+
+    protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+    protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+
+    static GraphicsPath Rounded(Rectangle r, float radius)
+    {
+        var p = new GraphicsPath();
+        var d = radius * 2f;
+        if (d <= 0.2f) { p.AddRectangle(r); return p; }
+        p.AddArc(r.X, r.Y, d, d, 180f, 90f);
+        p.AddArc(r.Right - d, r.Y, d, d, 270f, 90f);
+        p.AddArc(r.Right - d, r.Bottom - d, d, d, 0f, 90f);
+        p.AddArc(r.X, r.Bottom - d, d, d, 90f, 90f);
+        p.CloseFigure();
+        return p;
+    }
+}

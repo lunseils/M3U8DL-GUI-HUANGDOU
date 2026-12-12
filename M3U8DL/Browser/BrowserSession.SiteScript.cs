@@ -385,10 +385,11 @@ internal sealed partial class BrowserSession
             RaiseSiteScript();
             return;
         }
-        SiteScriptStatus = $"匹配 {hit.Script.Site}（{hit.Reason}）· 点脚本胶囊运行";
+        // 提示文案跟着界面走：脚本入口已从独立胶囊收进「一键分析 ▾」抽屉
+        SiteScriptStatus = $"匹配 {hit.Script.Site}（{hit.Reason}）· 点「一键分析 ▾」→ 脚本爬取";
         RaiseSiteScript();
         // 到此为止，不注入也不点开始。真正开跑只有两个入口：
-        //   ① 用户点地址栏右侧的脚本胶囊（RunSiteScriptAsync）
+        //   ① 用户点「一键分析 ▾」→ 脚本爬取（RunSiteScriptAsync）
         //   ② 用户点「一键分析」（AnalyzeAsync）
         Log.Debug("脚本", $"{hit.Script.Site}：已匹配（{hit.Score} 分），等待用户手动运行");
     }

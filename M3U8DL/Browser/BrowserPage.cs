@@ -125,10 +125,12 @@ internal sealed class BrowserPage : Panel
     readonly Func<string, bool>? _inQueue;
     readonly List<Favorite> _favorites;
 
-    Button _analyze = null!;
-    Button _topup = null!;
+    AnalyzeSplitButton _analyze = null!;
+    /// <summary>「一键分析 ▾」的动作抽屉：脚本爬取 / 补漏收在这里（见 <see cref="AnalyzeDrawer"/>）。</summary>
+    readonly AnalyzeDrawer _analyzeMenu = new();
+    /// <summary>补漏正在跑：抽屉里那一项要变灰，但它没有独立按钮可禁用。</summary>
+    bool _topupBusy;
     Button _submit = null!;
-    Button _scriptChip = null!;
     // 「清空结果」留在底栏（提交下载之前）；全选 / 全不选 已移到结果表右键菜单。
     Button _btnClear = null!;
     Panel _barPanel = null!;
@@ -243,7 +245,9 @@ internal sealed class BrowserPage : Panel
         _session.ViewReplaced += OnViewReplaced;
         _session.SiteScriptChanged += SyncScriptChip;
         // 点网页就把抽屉收起（WebView2 是独立子窗口，收不到控件级的鼠标事件，靠焦点转移判断）
-        _session.View.GotFocus += (_, _) => CloseFavorites();
+        _session.View.GotFocus += (_, _) => { CloseFavorites(); _analyzeMenu.Close(); };
+        // 切到别的页时把动作抽屉收掉：ToolStripDropDown 是独立的顶层窗口，不会跟着面板隐藏。
+        VisibleChanged += (_, _) => { if (!Visible) _analyzeMenu.Close(); };
         Disposed += (_, _) =>
         {
             _session.Log.EntryAdded -= OnLogEntry;
@@ -252,6 +256,7 @@ internal sealed class BrowserPage : Panel
             _session.Crashed -= OnBrowserCrashed;
             _session.ViewReplaced -= OnViewReplaced;
             _session.SiteScriptChanged -= SyncScriptChip;
+            _analyzeMenu.Dispose();
             _session.Dispose();
         };
     }
@@ -382,24 +387,24 @@ internal sealed class BrowserPage : Panel
         var right = new FlowLayoutPanel
         {
             Dock = DockStyle.Right, AutoSize = true, WrapContents = false,
-            FlowDirection = FlowDirection.LeftToRight, Padding = new Padding(6, 11, 12, 0), BackColor = Color.White,
+            FlowDirection = FlowDirection.LeftToRight, Padding = new Padding(0, 11, 12, 0), BackColor = Color.White,
         };
+        // 收藏夹紧贴地址框（需求 2026-12-12）：脚本爬取胶囊从工具条上撤掉后，
+        // 这里只剩「收藏夹 + 一键分析」两个控件，左内边距收到 0，与地址胶囊之间只剩 4px。
         _favToggle = Ghost("收藏夹 ▾", 96, 34, ToggleFavorites);
-        // 站点脚本入口：原「导入 Edge」的位置改放它（脚本是「原项目」的爬取能力，
-        // 按域名自动匹配，点一下就能用脚本自己的并发抓取，比逐集翻页快一个数量级）
-        _scriptChip = Ghost("无站点脚本", 140, 34, OnScriptChipClick);
-        ButtonTips.SetToolTip(_scriptChip, "按域名自动匹配站点爬取脚本（browser-extension/config）\n点击：运行 / 停止脚本；脚本面板默认隐藏，结果显示在右侧列表");
-        // 补漏是显式动作：一键分析 / 站点脚本都不再自动补抓，避免接口型站点白等超时。
-        _topup = Ghost("补漏", 72, 34, OnTopUpClick);
-        ButtonTips.SetToolTip(_topup, "补漏：先在浏览器里打开「缺的那一集」的播放页，再点这个按钮\n"
-                                    + "程序会嗅探当前页（优先走站点播放接口），按「剧名 · 集号 · 地址+请求头」补进结果列表");
-        _analyze = Solid("一键分析", 108, 34, OnAnalyzeClick);
-        right.Controls.Add(_scriptChip);
+        _favToggle.Margin = new Padding(0, 0, 8, 0);
+        // 脚本爬取 / 补漏收进 ▾ 抽屉：主区点了照旧直接分析（最高频动作不该多一次点击），
+        // ▾ 才展开选择。原来两个 Ghost 按钮（脚本 140px + 补漏 72px）占了 212px，
+        // 把收藏夹顶到离地址框一百多像素外。
+        _analyze = new AnalyzeSplitButton { Margin = new Padding(0, 0, 0, 0) };
+        _analyze.Text = "一键分析";
+        _analyze.Clicked += OnAnalyzeClick;
+        _analyze.MenuClicked += ShowAnalyzeMenu;
+        ButtonTips.SetToolTip(_analyze, "一键分析当前剧集（右侧 ▾ 可选：脚本爬取 / 补漏）");
         right.Controls.Add(_favToggle);
-        right.Controls.Add(_topup);
         right.Controls.Add(_analyze);
 
-        var omniHost = new Panel { Dock = DockStyle.Fill, Padding = new Padding(2, 11, 6, 13), BackColor = Color.White };
+        var omniHost = new Panel { Dock = DockStyle.Fill, Padding = new Padding(2, 11, 4, 13), BackColor = Color.White };
         _address.BackColor = Color.White;
         _address.ForeColor = Color.FromArgb(32, 33, 36);
         _address.KeyDown += (_, e) =>
@@ -939,9 +944,46 @@ internal sealed class BrowserPage : Panel
     }
 
     // ============================================================
-    // 站点爬取脚本（原项目的 browser-extension/config 脚本）
+    // 「一键分析 ▾」抽屉：脚本爬取 / 补漏（原来两个独立按钮）
     // ============================================================
-    /// <summary>胶囊按钮：没在跑就运行，正在跑就停。</summary>
+    /// <summary>展开动作抽屉。每次展开都重建条目 —— 脚本名、抓取状态、分析状态都会变。</summary>
+    void ShowAnalyzeMenu()
+    {
+        CloseFavorites();
+        _analyzeMenu.ShowItems(_analyze, BuildAnalyzeItems());
+    }
+
+    /// <summary>抽屉条目。抽出来是为了能在不开真实窗口的情况下断言状态（分析中补漏必须变灰）。</summary>
+    internal List<AnalyzeDrawerItem> BuildAnalyzeItems() =>
+    [
+        new("\uE768", _analyzing ? "停止分析" : "一键分析",
+            _analyzing ? "正在抓取中 · 点击立即停止" : "分析当前剧集 · 逐集取播放地址",
+            true, OnAnalyzeClick),
+        new("\uE943", _session.SiteScriptRunning ? "停止脚本爬取" : "脚本爬取",
+            ScriptHint(), !_topupBusy, OnScriptChipClick),
+        // 补漏是显式动作：一键分析 / 站点脚本都不再自动补抓，避免接口型站点白等超时。
+        new("\uE896", "补漏", TopUpHint(), !_topupBusy && !_analyzing, OnTopUpClick),
+    ];
+
+    /// <summary>抽屉里「脚本爬取」的副标题：站点脚本名 + 当前状态。</summary>
+    string ScriptHint()
+    {
+        var site = _session.CurrentSiteScript?.Site ?? "";
+        if (_session.SiteScriptRunning)
+            return site.Length > 0 ? $"{site} · 正在抓取，点击停止" : "正在抓取，点击停止";
+        if (_topupBusy) return "补漏进行中，稍后再试";
+        return site.Length > 0 ? $"{site} · 按域名匹配到脚本" : "本站没有匹配的爬取脚本";
+    }
+
+    /// <summary>抽屉里「补漏」的副标题：为什么不能点，比灰着不给理由好。</summary>
+    string TopUpHint()
+    {
+        if (_analyzing) return "分析进行中，结束后再补漏";
+        if (_topupBusy) return "正在嗅探当前页…";
+        return "先打开缺的那一集，再点这里";
+    }
+
+    /// <summary>胶囊按钮（现已收进抽屉）：没在跑就运行，正在跑就停。</summary>
     void OnScriptChipClick()
     {
         CloseFavorites();
@@ -972,10 +1014,10 @@ internal sealed class BrowserPage : Panel
     async void OnTopUpClick()
     {
         CloseFavorites();
-        if (!_topup.Enabled) return;
+        if (_topupBusy) return;
         if (_session.IsAnalyzing) { OnStatus("分析中不能补漏，请等分析结束"); return; }
-        _topup.Enabled = false;
-        _topup.Text = "补漏中…";
+        _topupBusy = true;
+        _analyzeMenu.Close();   // 抽屉里那一项已变灰，开着也没意义
         OnStatus("正在嗅探当前页…");
         try
         {
@@ -990,26 +1032,19 @@ internal sealed class BrowserPage : Panel
             OnStatus("补漏失败：" + ex.Message);
             _session.Log.Error("补漏", ex.Message);
         }
-        finally
-        {
-            _topup.Enabled = true;
-            _topup.Text = "补漏";
-        }
+        finally { _topupBusy = false; }
     }
 
-    /// <summary>脚本状态 → 胶囊文字。在 UI 线程外触发，需转回来。</summary>
+    /// <summary>
+    /// 脚本状态 → 按钮上的小黄点。原来这些状态是写在独立胶囊按钮文字里的
+    /// （「抓取中 · 柚子短剧」/「无站点脚本」），胶囊收进抽屉后，工具条上只留一颗点表示在跑；
+    /// 具体站点名去抽屉里看。在 UI 线程外触发，需转回来。
+    /// </summary>
     void SyncScriptChip()
     {
         if (IsDisposed || !IsHandleCreated) return;
         if (InvokeRequired) { try { BeginInvoke(new Action(SyncScriptChip)); } catch { } return; }
-        try
-        {
-            var site = _session.CurrentSiteScript?.Site ?? "";
-            _scriptChip.Text = _session.SiteScriptRunning
-                ? (site.Length > 0 ? $"抓取中 · {site}" : "抓取中…")
-                : (site.Length > 0 ? $"站点脚本：{site}" : "无站点脚本");
-            _scriptChip.ForeColor = _session.SiteScriptRunning ? Theme.Accent : Color.FromArgb(60, 64, 67);
-        }
+        try { _analyze.SetBusy(_session.SiteScriptRunning); }
         catch { }
     }
 
