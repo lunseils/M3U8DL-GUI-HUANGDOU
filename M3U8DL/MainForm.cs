@@ -142,6 +142,8 @@ internal sealed partial class MainForm : Form
     bool ytDlpOnPath;
     bool ffmpegOnPath;
     bool depsProbed;
+    /// <summary>后台正在重探 PATH 依赖（打开设置浮层时触发）：防重入，避免连点「设置」起一堆探测线程。</summary>
+    bool depsProbing;
     /// <summary>托盘图标：首次最小化时才创建（测试/纯命令行场景不留托盘残影）。</summary>
     NotifyIcon? tray;
     /// <summary>浏览器插件接收端。null = 未开启（设置里关掉或启动失败）。</summary>
@@ -789,6 +791,13 @@ internal sealed partial class MainForm : Form
             pushAggTimer.Dispose();
             reDotDebounce.Stop();
             reDotDebounce.Dispose();
+            // 设置的合并生效定时器必须在窗口销毁前停掉并解除订阅：
+            // 它是字段初始化器 new 出来的，不进 components 容器，Form 不会替我释放。
+            // 留着它继续 Tick 就会在已释放的窗体上调 SyncMcp / ApplyAdBlock ——
+            // 轻则抛 ObjectDisposedException 被吞，重则改到静态开关（PageScripts.AdBlockEnabled）
+            // 污染下一个窗口实例。
+            settingsApplyTimer.Stop();
+            settingsApplyTimer.Dispose();
             DisposeTray();   // 托盘图标不释放会在任务栏留下"幽灵图标"
             // 先记账再收尾：RunTrace.End() 删掉痕迹文件后，下次启动就不会把这次当成「未正常退出」。
             // 顺序不能反 —— 万一 Dispose 后面那几步又出事，痕迹已经清了，下次就会误报。

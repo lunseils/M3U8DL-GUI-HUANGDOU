@@ -14,13 +14,24 @@ internal sealed class CardPanel : Panel
 {
     int _cornerRadius = 14;
 
+    /// <summary>
+    /// 上一次算过的 Region 参数（宽 / 高 / 半径 / DPI）。四项都没变就不重建 Region。
+    /// <para>
+    /// 为什么必须缓存：<see cref="OnLayout"/> 在一次布局传递里可能被调用好几次，
+    /// 而每次 <see cref="ApplyRegion"/> 都要 new Region + Dispose 旧对象（GDI 对象创建），
+    /// 设置浮层里有十来个圆角卡片，窗口一动就上百次分配 —— 实测一次重排要 37~85ms，
+    /// 也就是拖动窗口时每秒只能画十几帧。参数没变就直接返回，这笔钱一分都不用花。
+    /// </para>
+    /// </summary>
+    (int W, int H, int R, int Dpi) _regionKey;
+
     /// <summary>圆角半径（逻辑像素，96 DPI）。WFO1000：公开可写属性需隐藏序列化。</summary>
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     [Browsable(false)]
     public int CornerRadius
     {
         get => _cornerRadius;
-        set { if (_cornerRadius == value) return; _cornerRadius = Math.Max(0, value); ApplyRegion(); }
+        set { if (_cornerRadius == value) return; _cornerRadius = Math.Max(0, value); ApplyRegion(force: true); }
     }
 
     public CardPanel()
@@ -37,13 +48,17 @@ internal sealed class CardPanel : Panel
 
     protected override void OnLayout(LayoutEventArgs e) { ApplyRegion(); base.OnLayout(e); }
     protected override void OnSizeChanged(EventArgs e) { ApplyRegion(); base.OnSizeChanged(e); }
-    protected override void OnDpiChangedAfterParent(EventArgs e) { ApplyRegion(); base.OnDpiChangedAfterParent(e); }
+    protected override void OnDpiChangedAfterParent(EventArgs e) { ApplyRegion(force: true); base.OnDpiChangedAfterParent(e); }
 
-    void ApplyRegion()
+    /// <summary>重建圆角 Region；参数与上次完全相同则跳过（见 <see cref="_regionKey"/> 的说明）。</summary>
+    void ApplyRegion(bool force = false)
     {
         if (Width <= 0 || Height <= 0) return;
         float s = DeviceDpi / 96f;
         int r = Math.Min((int)Math.Round(_cornerRadius * s), Math.Min(Width, Height) / 2);
+        var key = (Width, Height, r, DeviceDpi);
+        if (!force && key == _regionKey) return;
+        _regionKey = key;
         using var path = RoundedRect(0, 0, Width, Height, r);
         var old = Region;
         Region = new Region(path);

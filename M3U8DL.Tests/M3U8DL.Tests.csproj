@@ -100,6 +100,7 @@
     <Compile Include="..\M3U8DL\Browser\EpisodeApi.cs" />
     <Compile Include="..\M3U8DL\Browser\EpisodeApiHttp.cs" />
     <Compile Include="AnalyzeTests.cs" />
+    <Compile Include="SettingsPerf.cs" />
   </ItemGroup>
 
 </Project>

@@ -39,7 +39,7 @@ internal sealed class CardGroupBox : GroupBox
 
     protected override void OnLayout(LayoutEventArgs e) { ApplyRegion(); base.OnLayout(e); }
     protected override void OnSizeChanged(EventArgs e) { ApplyRegion(); base.OnSizeChanged(e); }
-    protected override void OnDpiChangedAfterParent(EventArgs e) { ApplyRegion(); base.OnDpiChangedAfterParent(e); }
+    protected override void OnDpiChangedAfterParent(EventArgs e) { ApplyRegion(force: true); base.OnDpiChangedAfterParent(e); }
 
     int ScaledRadius()
     {
@@ -47,11 +47,17 @@ internal sealed class CardGroupBox : GroupBox
         return Math.Max(0, (int)Math.Round(CornerRadius * s));
     }
 
-    void ApplyRegion()
+    /// <summary>上次算过的 Region 参数；四项都没变就不重建（理由同 CardPanel._regionKey）。</summary>
+    (int W, int H, int R, int Dpi) _regionKey;
+
+    void ApplyRegion(bool force = false)
     {
         // 首次 OnLayout 时 ClientSize 可能仍是 0：此时设 Region 会把控件整个裁没
         if (Width <= 0 || Height <= 0) return;
         int r = Math.Min(ScaledRadius(), Math.Min(Width, Height) / 2);
+        var key = (Width, Height, r, DeviceDpi);
+        if (!force && key == _regionKey) return;
+        _regionKey = key;
         using var path = CardPanel.RoundedRect(0, 0, Width, Height, r);
         var old = Region;
         Region = new Region(path);

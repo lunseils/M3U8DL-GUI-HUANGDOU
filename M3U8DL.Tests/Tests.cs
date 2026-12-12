@@ -323,6 +323,7 @@ internal static class Tests
                 LayoutTests();
                 BrowserSplitTests();   // 浏览器页分栏比例（默认 / 全屏 / 缩回）
             }
+            else if (what.Equals("perf", StringComparison.OrdinalIgnoreCase)) _fail += SettingsPerf.Run();
             else if (what.Equals("grid", StringComparison.OrdinalIgnoreCase)) GridSafetyTests();
             else if (what.Equals("trace", StringComparison.OrdinalIgnoreCase)) RunTraceTests();
             else Console.WriteLine("  （未知分组，未执行任何用例）");

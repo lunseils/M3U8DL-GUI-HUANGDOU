@@ -72,6 +72,65 @@ internal sealed partial class MainForm : Form
     /// <summary>settings.json 里的 analysisOrchestrator 原值（无界面控件，保存时原样写回）。</summary>
     string _orchestratorSetting = "";
 
+    // ============================================================
+    // 设置项的「合并生效」
+    // ============================================================
+    /// <summary>
+    /// 设置项的即时生效在这里合并执行：控件事件只置脏位，停手 160ms 后才统一跑一次。
+    /// <para>
+    /// 为什么要合并：这些"立刻生效"每一项都是真活 —— MCP / 插件接收端要起停
+    /// <see cref="System.Net.HttpListener"/>（几十到几百毫秒），去广告要往页面注入 37KB 脚本
+    /// 并让 Chromium 重排，日志栏收起会改布局并让 WebView2 重分配绘制表面。
+    /// 用户连点开关、或长按数字框箭头时 ValueChanged 会连发十几次，逐次执行就是肉眼可见的一顿；
+    /// 合并后只跑最后一次，手感立刻顺滑，而"改完就生效"的语义没有变（只是最多晚 160ms）。
+    /// </para>
+    /// </summary>
+    readonly System.Windows.Forms.Timer settingsApplyTimer = new() { Interval = 160 };
+    bool _dirtyMcp, _dirtyAdBlock;
+    /// <summary>上次真正套用到运行时的 MCP 配置；用它判断"这次改动到底需不需要重启监听"。</summary>
+    (bool On, int Port) _mcpApplied;
+
+    void InitSettingsApply()
+    {
+        settingsApplyTimer.Tick += (_, _) =>
+        {
+            settingsApplyTimer.Stop();
+            if (_dirtyMcp) { _dirtyMcp = false; SyncMcp(); }
+            if (_dirtyAdBlock) { _dirtyAdBlock = false; ApplyAdBlock(); }
+        };
+    }
+
+    /// <summary>重置合并计时器：每来一次新改动就重新计时，停手 160ms 才执行。</summary>
+    void RestartApplyTimer()
+    {
+        settingsApplyTimer.Stop();
+        settingsApplyTimer.Start();
+    }
+
+    void QueueMcpApply() { if (loading) return; _dirtyMcp = true; RestartApplyTimer(); }
+    void QueueAdBlockApply() { if (loading) return; _dirtyAdBlock = true; RestartApplyTimer(); }
+
+    // 落盘时机保持原样：关闭设置浮层 / 退出程序时各写一次（见 CloseSettings）。
+    // 曾经试过"改动 600ms 后自动落盘"，被撤掉：一是写盘本身只有 1~5ms，根本不是卡顿来源；
+    // 二是它把"控件被程序改动"也当成用户操作 —— 测试里同一进程连续创建窗口时，
+    // 上一个场景的开关状态会被带到下一个场景，属于拿真实的行为变更换一个并不存在的收益。
+
+    /// <summary>
+    /// 去广告开关生效。与旧的内联实现相比只多做了一件事：日志按「状态」去重 ——
+    /// 连点 10 次不会刷 10 行，只在最终状态与上次不同时写一行。
+    /// </summary>
+    bool? _adBlockLogged;
+    void ApplyAdBlock()
+    {
+        var on = C("webAdBlock");
+        if (browserPage is not null) _ = browserPage.Session.SetAdBlockAsync(on);
+        else PageScripts.AdBlockEnabled = on;
+        if (_adBlockLogged == on) return;
+        _adBlockLogged = on;
+        AppendLog(on ? "✅ 网页去广告：已开启（新页面自动生效）" : "网页去广告：已关闭");
+    }
+
+
     /// <summary>构造期加载设置并套用到控件；失败静默降级到默认值。</summary>
     void LoadSettings()
     {
@@ -91,45 +150,48 @@ internal sealed partial class MainForm : Form
             AppendLog($"⚠ 设置文件无法解析，已按默认值启动（原文件未被覆盖，修好或删掉后重启即可）：{readError}");
         _orchestratorSetting = s.AnalysisOrchestrator ?? "";
 
-        // 引擎选择 / 路径：存档值优先，缺省走探测默认值。
-        txtExe.Text = string.IsNullOrWhiteSpace(s.Executable) ? DetectReExecutable() : s.Executable;
-        txtWorkDir.Text = string.IsNullOrWhiteSpace(s.WorkDir) ? DefaultWorkDir() : s.WorkDir;
-        txtMux.Text = s.MuxFile ?? "";
-        // 老存档里 homeUrl 可能是空串（那时还没默认主页），不能因此让首页按钮失效
-        txtHome.Text = string.IsNullOrWhiteSpace(s.HomeUrl) ? DefaultHomeUrl : s.HomeUrl;
-
-        // 指纹策略：存档值是枚举名；老配置没有这个字段 → Auto（默认）
-        cmbFingerprint.SelectedIndex = (Enum.TryParse<ImpersonateMode>(s.Fingerprint, out var mode) ? mode : ImpersonateMode.Auto)
-            switch
-            {
-                ImpersonateMode.Chrome => 1,
-                ImpersonateMode.Off => 2,
-                _ => 0,
-            };
-
-        SetNud(nudConc, s.Concurrent, 1);
-        SetNud(nudThreads, s.Threads, 32);
-        SetNud(nudRetry, s.Retry, 3);
-        SetNud(nudTimeout, s.Timeout, 100);
-        SetNud(nudSpeed, s.Speed, 0);
-        // 0 是有效值（= 关闭自动重试），不能用 SetNud（它把 ≤0 一律当缺省值），越界夹紧即可。
-        nudAutoRetry.Value = Math.Clamp(s.AutoRetryRounds,
-            (int)nudAutoRetry.Minimum, (int)nudAutoRetry.Maximum);
-        concurrentLimit = Math.Max(1, (int)nudConc.Value);
-
-        if (s.Toggles is not null)
-            foreach (var kv in s.Toggles)
-                if (chk.TryGetValue(kv.Key, out var c)) c.Checked = kv.Value;
-        // 顶层 UseYtDlp 与 Toggles["useYtDlp"] 双写：老版本/手工编辑的配置可能只有前者，
-        // 只按 Toggles 恢复会让引擎选择与用户保存的值相反。
-        if ((s.Toggles is null || !s.Toggles.ContainsKey("useYtDlp")) &&
-            chk.TryGetValue("useYtDlp", out var engineToggle))
-            engineToggle.Checked = s.UseYtDlp;
-
-        // MCP 端口：恢复时不要触发 ValueChanged 里的即时重启（那时控件还没填完）
+        // 整段恢复都关掉「即时生效」：控件赋值会触发 CheckedChanged / ValueChanged，
+        // 那些处理函数会去起停监听、注入脚本、写日志 —— 启动时一次性跑十几遍纯属浪费，
+        // 而且顺序还依赖控件创建次序。这里只负责把值填进控件，运行期副作用由构造函数
+        // 末尾的 SyncMcp / SyncBridge 统一套一次。
         loading = true;
         try
         {
+            // 引擎选择 / 路径：存档值优先，缺省走探测默认值。
+            txtExe.Text = string.IsNullOrWhiteSpace(s.Executable) ? DetectReExecutable() : s.Executable;
+            txtWorkDir.Text = string.IsNullOrWhiteSpace(s.WorkDir) ? DefaultWorkDir() : s.WorkDir;
+            txtMux.Text = s.MuxFile ?? "";
+            // 老存档里 homeUrl 可能是空串（那时还没默认主页），不能因此让首页按钮失效
+            txtHome.Text = string.IsNullOrWhiteSpace(s.HomeUrl) ? DefaultHomeUrl : s.HomeUrl;
+
+            // 指纹策略：存档值是枚举名；老配置没有这个字段 → Auto（默认）
+            cmbFingerprint.SelectedIndex = (Enum.TryParse<ImpersonateMode>(s.Fingerprint, out var mode) ? mode : ImpersonateMode.Auto)
+                switch
+                {
+                    ImpersonateMode.Chrome => 1,
+                    ImpersonateMode.Off => 2,
+                    _ => 0,
+                };
+
+            SetNud(nudConc, s.Concurrent, 1);
+            SetNud(nudThreads, s.Threads, 32);
+            SetNud(nudRetry, s.Retry, 3);
+            SetNud(nudTimeout, s.Timeout, 100);
+            SetNud(nudSpeed, s.Speed, 0);
+            // 0 是有效值（= 关闭自动重试），不能用 SetNud（它把 ≤0 一律当缺省值），越界夹紧即可。
+            nudAutoRetry.Value = Math.Clamp(s.AutoRetryRounds,
+                (int)nudAutoRetry.Minimum, (int)nudAutoRetry.Maximum);
+            concurrentLimit = Math.Max(1, (int)nudConc.Value);
+
+            if (s.Toggles is not null)
+                foreach (var kv in s.Toggles)
+                    if (chk.TryGetValue(kv.Key, out var c)) c.Checked = kv.Value;
+            // 顶层 UseYtDlp 与 Toggles["useYtDlp"] 双写：老版本/手工编辑的配置可能只有前者，
+            // 只按 Toggles 恢复会让引擎选择与用户保存的值相反。
+            if ((s.Toggles is null || !s.Toggles.ContainsKey("useYtDlp")) &&
+                chk.TryGetValue("useYtDlp", out var engineToggle))
+                engineToggle.Checked = s.UseYtDlp;
+
             nudMcpPort.Value = Math.Clamp(s.McpPort <= 0 ? McpDebugServer.DefaultPort : s.McpPort,
                 (int)nudMcpPort.Minimum, (int)nudMcpPort.Maximum);
         }
@@ -292,11 +354,18 @@ internal sealed partial class MainForm : Form
     /// <summary>
     /// 按设置里当前的「启用 / 端口」启停 MCP 调试服务，并刷新状态文案。
     /// 端口变了会先停旧监听再起新的（McpDebugServer.Start 内部处理），所以改完立刻生效。
+    /// <para>
+    /// 先比对"上次真正套用的配置"：开关和端口都没变就直接返回。
+    /// 拖动数字框、或价格框失焦之类会重复触发 ValueChanged，每来一次都 Stop+Start 一遍
+    /// <see cref="System.Net.HttpListener"/> 是没必要的抖动（起监听本身要几十毫秒，还会丢掉正在处理的请求）。
+    /// </para>
     /// </summary>
     void SyncMcp()
     {
         var want = C("mcpEnabled");
         var port = (int)nudMcpPort.Value;
+        if (_mcpApplied == (want, port) && McpDebugServer.IsRunning == want) { RefreshMcpState(); return; }
+        _mcpApplied = (want, port);
         try
         {
             if (want) McpDebugServer.Start(port);

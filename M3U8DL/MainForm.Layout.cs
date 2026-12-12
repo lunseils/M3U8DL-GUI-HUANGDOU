@@ -13,6 +13,10 @@ namespace M3U8DL;
 internal sealed partial class MainForm : Form
 {
     // ---- S4 新布局字段（跨方法访问）----
+    // 遮罩层刻意用普通 Panel，不开双缓冲：它的底色是带 alpha 的深色（FillRectangle 时由 GDI+
+    // 与下面的界面做混合，这就是"半透明遮罩"的效果）。改成双缓冲后，混合会发生在
+    // BufferedGraphics 的内存位图上 —— 那张位图初始内容未定义，alpha 叠在它上面会发黑，
+    // 视觉直接变样。掉帧的主因不在这里（见 CloseSettings / QueueMcpApply 的说明），不值得为它冒险。
     readonly Panel settingsOverlay = new()
     {
         Dock = DockStyle.Fill,
@@ -20,7 +24,9 @@ internal sealed partial class MainForm : Form
         BackColor = Color.FromArgb(140, 31, 41, 55),
     };
     readonly CardPanel settingsCard = new() { CornerRadius = 14 };
-    readonly Panel compatHost = new() { BackColor = Color.Transparent };
+    // 曾用 Color.Transparent：它会让每个子控件重绘时都向上问一次父背景（透明链），
+    // 卡片底色本来就是 Surface，改成实色后链路断掉，重绘成本直接降下来，视觉完全一致。
+    readonly Panel compatHost = new() { BackColor = Theme.Surface };
 
     // 这两组现在都在设置浮层里，是 compatHost 的直接子控件（布局断言 C）。
     // CardGroupBox 继承 GroupBox：as GroupBox / OfType<GroupBox> / Text 断言全部成立，外观为现代圆角卡片。
@@ -712,10 +718,21 @@ internal sealed partial class MainForm : Form
         settingsCard.Size = new Size(760, 660);
         settingsOverlay.Resize += (_, _) =>
         {
-            settingsCard.Height = Math.Min(680, Math.Max(420, settingsOverlay.Height - 24));
-            settingsCard.Location = new Point(
+            var h = Math.Min(680, Math.Max(420, settingsOverlay.Height - 24));
+            var loc = new Point(
                 Math.Max(0, (settingsOverlay.Width - settingsCard.Width) / 2),
-                Math.Max(0, (settingsOverlay.Height - settingsCard.Height) / 2));
+                Math.Max(0, (settingsOverlay.Height - h) / 2));
+            // 只在真的变了才赋值：改 Height/Location 会触发卡片 Resize →
+            // 内部 AutoScroll 面板重算滚动范围 → 整棵子树重排。窗口每动 1px 都走一遍，
+            // 拖动时就是持续掉帧。值没变直接跳过（最大化/还原/切页时尤其常见）。
+            if (settingsCard.Height == h && settingsCard.Location == loc) return;
+            settingsCard.SuspendLayout();
+            try
+            {
+                settingsCard.Height = h;
+                settingsCard.Location = loc;
+            }
+            finally { settingsCard.ResumeLayout(false); }
         };
         settingsOverlay.Controls.Add(settingsCard);
 
@@ -795,7 +812,8 @@ internal sealed partial class MainForm : Form
         optGroup.Controls.Add(generalLayout);
         compatHost.Controls.Add(optGroup);
         // 勾选变化立即生效：用户勾上就希望插件马上能连，不必重启程序
-        chk["browserBridge"].CheckedChanged += (_, _) => SyncBridge();
+        // （加载设置期间不算"用户勾选"，构造函数末尾的 SyncBridge 会统一套一次）
+        chk["browserBridge"].CheckedChanged += (_, _) => { if (!loading) SyncBridge(); };
 
         // ---- 2) 下载选项（340×196，与性能设置并排）：原左栏 5 个开关去掉 yt-dlp 引擎后的 4 个 ----
         // 用普通 CheckBox 而不是左栏那种 ToggleSwitch 列表：设置浮层里其余四组都是 CheckBox，
@@ -1128,28 +1146,27 @@ internal sealed partial class MainForm : Form
         mcpLayout.SetColumnSpan(lblMcpState, 3);
         mcpGroup.Controls.Add(mcpLayout);
         compatHost.Controls.Add(mcpGroup);
-        // 端口 / 开关改动即时生效：用户改完不必重启程序（没开浏览器也能先起监听）
-        chk["mcpEnabled"].CheckedChanged += (_, _) => { if (!loading) SyncMcp(); };
-        nudMcpPort.ValueChanged += (_, _) => { if (!loading) SyncMcp(); };
+        // 端口 / 开关改动走合并队列：起停 HttpListener 是几十毫秒的同步活，
+        // 用户连点开关或长按端口箭头时不能每一下都跑一遍（见 QueueMcpApply 的说明）。
+        chk["mcpEnabled"].CheckedChanged += (_, _) => QueueMcpApply();
+        nudMcpPort.ValueChanged += (_, _) => QueueMcpApply();
         btnMcpCopy.Click += (_, _) => CopyMcpEndpoint();
 
-        // 去广告：改完即时生效（浏览器页可能还没创建，那就只存进静态开关，创建时再套用）
-        chk["webAdBlock"].CheckedChanged += (_, _) =>
-        {
-            if (loading) return;
-            var on = C("webAdBlock");
-            if (browserPage is not null) _ = browserPage.Session.SetAdBlockAsync(on);
-            else PageScripts.AdBlockEnabled = on;
-            AppendLog(on ? "✅ 网页去广告：已开启（新页面自动生效）" : "网页去广告：已关闭");
-        };
+        // 去广告：改完即时生效，但同样合并（注入 37KB 脚本 + Chromium 重排，连点会连发）
+        chk["webAdBlock"].CheckedChanged += (_, _) => QueueAdBlockApply();
 
         // 日志栏默认收起：改完立刻套到当前面板（面板还没创建就等创建时按设置定初态）。
         // SetCollapsed 与当前状态相同时是空操作，不会把用户手动拉开的日志条又收回去。
+        // 但"立刻套用"会让 WebView2 重新分配绘制表面 —— 而此刻它正被设置浮层整个盖住，
+        // 用户根本看不到这次变化。所以拖动设置页期间只记状态，关闭浮层时统一套用一次
+        // （见 CloseSettings），避免在遮罩后面白做一次几十毫秒的重排。
         chk["webLogCollapsed"].CheckedChanged += (_, _) =>
         {
             if (loading) return;
-            browserPage?.SetLogCollapsed(C("webLogCollapsed"));
+            if (!settingsOverlay.Visible) browserPage?.SetLogCollapsed(C("webLogCollapsed"));
         };
+
+        InitSettingsApply();
     }
 
     void AddPathRow(TableLayoutPanel layout, int row, string label, TextBox box, Action browse)
@@ -1164,17 +1181,46 @@ internal sealed partial class MainForm : Form
 
     void OpenSettings()
     {
-        // 打开设置时重扫一次 PATH：用户很可能刚装好 yt-dlp / FFmpeg 就进来核对状态点
-        depsProbed = false;
-        RefreshDependencyDots();
+        // 先把浮层显示出来，再做别的：用户点「设置」到看见界面之间的等待要尽量短。
         settingsOverlay.Visible = true;
         settingsOverlay.BringToFront();
+
+        // 重扫一次 PATH（用户很可能刚装好 yt-dlp / FFmpeg 就进来核对状态点）。
+        // 这一步会读两级注册表 + 枚举 PATH 目录，冷启动时可达几十毫秒 —— 放到后台做，
+        // 界面先显示，状态点等结果回来再变色（差几十毫秒用户察觉不到，但"点设置要等一下"很明显）。
+        if (depsProbing) return;
+        depsProbing = true;
+        _ = Task.Run(() =>
+        {
+            bool yt = false, ff = false;
+            try
+            {
+                yt = BundledTools.FindYtDlp() is not null;
+                ff = BundledTools.FindFfmpeg() is not null;
+            }
+            catch { }
+            Ui(() =>
+            {
+                depsProbing = false;
+                // 期间用户可能又改过 RE 路径：这里只更新 PATH 级的两项，RE 点由 UpdateReDot 实时跟
+                ytDlpOnPath = yt;
+                ffmpegOnPath = ff;
+                depsProbed = true;
+                dotYtDlp.ForeColor = ytDlpOnPath ? Theme.DotOn : Theme.DotOff;
+                dotFfmpeg.ForeColor = ffmpegOnPath ? Theme.DotOn : Theme.DotOff;
+                UpdateReDot();
+            });
+        });
     }
 
     void CloseSettings()
     {
         settingsOverlay.Visible = false;
-        SaveSettings(); // S6：关闭设置浮层即持久化当前选项
+        // 关浮层时才把「日志栏默认收起」套到浏览器页：设置页盖着的时候做这件事，
+        // 用户看不见结果却要付一次 WebView2 重分配绘制表面的代价（真机上是几十毫秒的一顿）。
+        if (browserPage is not null) browserPage.SetLogCollapsed(C("webLogCollapsed"));
+        // 立即落盘：用户关掉设置后很可能马上退出程序，不能等下次
+        SaveSettings();
     }
 
     /// <summary>刷新表格空态与队列计数徽标。</summary>
