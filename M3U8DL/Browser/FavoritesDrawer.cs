@@ -384,6 +384,18 @@ internal sealed class FavoritesDrawer : Panel
         _blankMenu.Items.OfType<ToolStripMenuItem>().Select(i => i.Text).ToArray();
     /// <summary>自动化验证用：其中真正带上站点图标的格数（＝字母块数应为 0）。</summary>
     internal int SiteIconCountForTest => _sitePool.Count(v => v.Visible && v.HasIconForTest);
+    /// <summary>自动化验证用：第 i 行收藏的根控件 —— 测试要给它发真实鼠标消息。</summary>
+    internal Control? RowRootForTest(int i) => i >= 0 && i < _pool.Count ? _pool[i].Root : null;
+    /// <summary>自动化验证用：第 i 个站点格的控件。</summary>
+    internal Control? SiteTileForTest(int i) => i >= 0 && i < _sitePool.Count ? _sitePool[i] : null;
+    /// <summary>自动化验证用：测试里弹出的右键菜单要能关掉，否则会一直挂在桌面上。</summary>
+    internal void CloseMenusForTest()
+    {
+        _rowMenu.Close();
+        _blankMenu.Close();
+    }
+    /// <summary>自动化验证用：现在有没有菜单开着。</summary>
+    internal bool MenuOpenForTest => _rowMenu.Visible || _blankMenu.Visible;
 
     /// <summary>抽屉里按 Esc 收起。搜索框取消后没有输入控件了，快捷键得自己接。</summary>
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
@@ -551,14 +563,12 @@ internal sealed class FavoritesDrawer : Panel
             Root.Controls.Add(_edit);
             Root.Controls.Add(_del);
 
-            // 右键菜单由抽屉共享（见 FavoritesDrawer._rowMenu）：这里只负责把「右键的是哪一条」
-            // 和屏幕坐标交出去。MouseUp 不会从子控件冒泡，所以每个子控件都要挂一份。
-            foreach (var c in new Control[] { Root, _icon, _name })
-                c.MouseUp += (_, e) =>
-                {
-                    if (e.Button != MouseButtons.Right || _item is null) return;
-                    owner.ShowRowMenu(_item, c.PointToScreen(e.Location));
-                };
+            // 行内任何一处松手都走同一个判定（见 OnRowMouseUp）：右键弹菜单，左键才算点。
+            // 必须挂在 MouseUp 上而不是 Click —— 「点一条收藏就打开网址」原本用的是 Click，
+            // 而 Control 的 Click 对右键也会触发（只有 ButtonBase 那类才按左右键分流），
+            // 于是右键一松手：菜单刚弹出，页面已经跳走、抽屉被导航收起，菜单还悬在半空。
+            foreach (var c in new Control[] { Root, _icon, _name, _edit, _del })
+                c.MouseUp += (_, e) => OnRowMouseUp(owner, c, e);
 
             Label Glyph(string text)
             {
@@ -591,14 +601,34 @@ internal sealed class FavoritesDrawer : Panel
             {
                 c.MouseEnter += (_, _) => Hover(true);
                 c.MouseLeave += (_, _) => Hover(false);
-                c.Click += (_, _) => { if (_item is not null) owner.OpenRequested?.Invoke(_item); };
             }
             _edit.MouseEnter += (_, _) => { _edit.ForeColor = AccentOnGlass; Hover(true); };
             _edit.MouseLeave += (_, _) => { _edit.ForeColor = GlyphOnGlass; Hover(false); };
-            _edit.Click += (_, _) => { if (_item is not null) owner.EditRequested?.Invoke(_item); };
             _del.MouseEnter += (_, _) => { _del.ForeColor = DangerOnGlass; Hover(true); };
             _del.MouseLeave += (_, _) => { _del.ForeColor = GlyphOnGlass; Hover(false); };
-            _del.Click += (_, _) => { if (_item is not null) owner.DeleteRequested?.Invoke(_item); };
+        }
+
+        /// <summary>
+        /// 这一行上的松手：右键 → 共享右键菜单；左键 → 打开 / 修改 / 删除。
+        /// <para>
+        /// 两个细节：
+        /// ① 只认 <see cref="MouseButtons.Left"/> —— 右键是「要菜单」，绝不能顺手打开网址；
+        /// ② 松手点必须还在按下时那个控件里（行内按下、拖出去松手不算点击，和 Click 的判定一致）。
+        /// </para>
+        /// </summary>
+        void OnRowMouseUp(FavoritesDrawer owner, Control source, MouseEventArgs e)
+        {
+            if (_item is null) return;
+            if (e.Button == MouseButtons.Right)
+            {
+                owner.ShowRowMenu(_item, source.PointToScreen(e.Location));
+                return;
+            }
+            if (e.Button != MouseButtons.Left) return;
+            if (!source.ClientRectangle.Contains(e.Location)) return;
+            if (source == _edit) owner.EditRequested?.Invoke(_item);
+            else if (source == _del) owner.DeleteRequested?.Invoke(_item);
+            else owner.OpenRequested?.Invoke(_item);
         }
 
         /// <summary>把一条收藏刷到这一行（不新建任何控件）。</summary>
@@ -756,9 +786,13 @@ internal sealed class FavoritesDrawer : Panel
             Invalidate();
         }
 
-        protected override void OnClick(EventArgs e)
+        protected override void OnMouseUp(MouseEventArgs e)
         {
-            base.OnClick(e);
+            base.OnMouseUp(e);
+            // 只认左键：Control 的 Click 对右键也会触发，用它做「点一格进站」会变成
+            // 右键一出菜单就把该站打开（抽屉也跟着被导航收起）。
+            if (e.Button != MouseButtons.Left) return;
+            if (!ClientRectangle.Contains(e.Location)) return;
             if (_tile is { Url.Length: > 0 }) _owner.SiteRequested?.Invoke(_tile.Url);
         }
     }

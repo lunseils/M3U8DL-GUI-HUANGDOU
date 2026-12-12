@@ -348,6 +348,11 @@ internal sealed class BrowserPage : Panel
         _split.Panel1.BackColor = Color.White;
         _split.Panel2.BackColor = Color.White;
         _split.SplitterWidth = 5;
+        // 结果列尺寸一变（拖分隔条 / 窗口缩放 / 比例重排）抽屉要重新盖满它 ——
+        // 抽屉的尺寸就是照 Panel2 的矩形算的，漏这一次重算就会错位。
+        // 挂 Layout 而不是 Panel2.SizeChanged：分隔条是 SplitContainer 自己摆的，
+        // 只有 OnLayout 跑完时 Panel2 的 Left/Width 才是新值。
+        _split.Layout += (_, _) => { if (_drawer.IsOpen) LayoutDrawer(); };
         // 宽度一变就按比例重摆一次。必须挂 SizeChanged：窗口刚打开时页面先以「构造期宽度」
         // 走一遍布局，等到真正拿到最终宽度时，SplitContainer 会按旧比例把分隔条停在一个
         // 中间值上（表现就是「刚打开时网页区和结果表是反的，全屏一下才对」）。
@@ -1814,23 +1819,40 @@ internal sealed class BrowserPage : Panel
     }
 
     /// <summary>
-    /// 抽屉贴在工具条右下方，宽度固定、<b>底边一直落到分析日志条上方</b>。
-    /// 抽屉是覆盖层，盖住结果表和「提交下载」条是预期的（它就是来代替那块区域的）；
-    /// 但分析日志必须始终可见 —— 抓流的进度、报错都在那儿。
+    /// 摆抽屉：<b>整块盖住右侧「结果列表栏」（<see cref="_split"/>.Panel2）</b>。
+    /// <para>
+    /// 需求（2026-12-13 补充）：抽屉打开时结果列表要一点都看不见。原来抽屉是固定 384px 贴在
+    /// 页面右边缘 —— 结果列比它宽时左边会漏出「名称 / 来源」两列，像没盖严；结果列被拖窄时
+    /// 又会反过来压到网页上。现在直接取 Panel2 的实际矩形（换算到本页客户坐标），
+    /// 网页区 / 结果列的比例本来就是用户可拖的，宽窄都跟着结果列走。
+    /// </para>
+    /// <para>
+    /// 结果列窄于 320px 时不再继续收窄（行内标题 + 行尾两个按钮需要这点位置），
+    /// 多出来的宽度往左压到网页区上 —— 抽屉是覆盖层，压住一点网页不影响「结果列全被盖住」。
+    /// 底边仍停在分析日志条上方：抓流进度和报错必须始终可见。
+    /// </para>
     /// </summary>
     void LayoutDrawer()
     {
-        if (IsDisposed || _bar is null) return;
-        var w = Math.Min(FavoritesDrawer.DefaultWidth, Math.Max(280, ClientSize.Width - 36));
-        var top = _bar.Height + 4;
-        // 日志条还没完成布局（首次打开 / 极端尺寸）时退回「日志条收起高度 + 留白」的估算
-        var bottom = _logPanel.Height > 0
-            ? _logPanel.Top - 8
-            : ClientSize.Height - AnalysisLogPanel.HeaderBarHeight - 8;
-        var maxH = Math.Max(220, ClientSize.Height - top - 10);
-        var h = Math.Clamp(bottom - top, 220, maxH);
+        if (IsDisposed || _bar is null || !_split.IsHandleCreated) return;
+        const int minWidth = 320;
+        // 结果列在本页里的矩形：直接累加偏移，不走屏幕坐标 —— 拖分隔条时 SplitterDistance
+        // 是同步更新的，而 Panel2 的原生窗口要到下一次 WM_SIZE 才挪，用 RectangleToScreen
+        // 会在拖动那一帧算到旧位置（抽屉原地不动，结果列已经跑左边去了）。
+        var column = _split.Panel2;
+        var r = new Rectangle(_split.Left + column.Left, _split.Top + column.Top,
+                              Math.Max(0, column.Width), Math.Max(0, column.Height));
+        var w = Math.Max(minWidth, r.Width);
+        var top = Math.Max(0, r.Top);
+        // 底边与结果列底边齐平（结果列下面就是日志条），但绝不吃进日志条：
+        // 日志条还没完成布局（首次打开 / 极端尺寸）时退回「日志条收起高度」的估算。
+        var logTop = _logPanel.Height > 0
+            ? _logPanel.Top
+            : ClientSize.Height - AnalysisLogPanel.HeaderBarHeight;
+        var h = Math.Max(220, Math.Min(logTop, r.Bottom) - top);
         _drawer.Size = new Size(w, h);
-        _drawer.Location = new Point(Math.Max(0, ClientSize.Width - w - 14), top);
+        // 右边缘与结果列的右边缘对齐：多出来的宽度（minWidth 兜底）全往左伸
+        _drawer.Location = new Point(Math.Max(0, r.Right - w), top);
     }
 
     void BookmarkCurrent()

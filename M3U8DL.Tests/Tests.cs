@@ -889,8 +889,103 @@ internal static class Tests
                 Check("收藏夹：抽屉里已无搜索框", !hasSearch);
                 Check("收藏夹：没有搜索框时条目全显示", page.Drawer.RowCountForTest == 2,
                       $"rows={page.Drawer.RowCountForTest}");
+
+                // 需求（2026-12-13 补充）：抽屉打开时把「结果列表栏」整列盖住，一点表格都不该露。
+                // 上一版是固定 384px 贴右边缘：结果列比它宽就漏出左边两列，比它窄又反过来压住网页。
+                {
+                    // 真实入口是 ToggleFavorites：先摆位置再显示。这里直接 OpenWith（要控制条目），
+                    // 摆放得手动补一次，否则量到的是上一次布局留下的旧矩形。
+                    Call(page, "LayoutDrawer");
+                    Application.DoEvents();
+                    var split = (SplitContainer)GetField(page, "_split");
+                    var col = page.RectangleToClient(
+                        split.Panel2.RectangleToScreen(split.Panel2.ClientRectangle));
+                    var db = page.Drawer.Bounds;
+                    Check("收藏夹：抽屉完全覆盖结果列表栏（左右上下都不露）",
+                          db.Left <= col.Left && db.Right >= col.Right &&
+                          db.Top <= col.Top && db.Bottom >= col.Bottom,
+                          $"drawer={db} column={col}");
+
+                    // 结果列被拖窄 / 拉宽后仍要盖满（比例是用户可拖的）
+                    var widthBefore = page.Drawer.Width;
+                    split.SplitterDistance = Math.Max(split.Panel1MinSize, split.SplitterDistance - 120);
+                    Application.DoEvents();
+                    var col2 = page.RectangleToClient(
+                        split.Panel2.RectangleToScreen(split.Panel2.ClientRectangle));
+                    var db2 = page.Drawer.Bounds;
+                    Check("收藏夹：分隔条拖动后抽屉仍盖满结果列",
+                          db2.Right >= col2.Right && db2.Left <= col2.Left && db2.Bottom >= col2.Bottom,
+                          $"drawer={db2} column={col2}");
+                    Check("收藏夹：结果列变宽时抽屉跟着变宽（不是固定 384）",
+                          page.Drawer.Width != widthBefore || col2.Width == col.Width,
+                          $"{widthBefore} → {page.Drawer.Width}, column {col.Width} → {col2.Width}");
+                }
+
                 page.Drawer.Close();
                 Check("收藏夹：抽屉可收起", !page.Drawer.Visible);
+
+                // 右键 ≠ 点开。Control 的 Click 对右键也会触发（只有 ButtonBase 那类按左右键分流），
+                // 上一版「点一条收藏就打开网址」用的是 Click：右键一松手，菜单刚弹出，
+                // 页面已经跳到该收藏的网址、抽屉被导航顺手收起，菜单悬在半空。
+                using (var host = new Form { ClientSize = new Size(420, 560), ShowInTaskbar = false })
+                {
+                    var drawer = new M3U8DL.Browser.FavoritesDrawer { Dock = DockStyle.Fill, Visible = true };
+                    host.Controls.Add(drawer);
+                    host.Show();
+                    Application.DoEvents();
+                    drawer.OpenWith([new M3U8DL.Browser.Favorite { Title = "示例站点", Url = "https://example.com/a" }]);
+                    Application.DoEvents();
+
+                    var opened = 0;
+                    var sites = 0;
+                    var edited = 0;
+                    var deleted = 0;
+                    drawer.OpenRequested += _ => opened++;
+                    drawer.SiteRequested += _ => sites++;
+                    drawer.EditRequested += _ => edited++;
+                    drawer.DeleteRequested += _ => deleted++;
+
+                    var row = drawer.RowRootForTest(0);
+                    var tile = drawer.SiteTileForTest(0);
+                    if (row is null || tile is null)
+                    {
+                        Check("收藏夹：右键手势（控件就绪）", false,
+                              $"row={row is not null}, tile={tile is not null}");
+                    }
+                    else
+                    {
+                        ClickControl(row, right: true);
+                        Application.DoEvents();
+                        Check("收藏夹：条目上右键只弹菜单，不打开该收藏",
+                              opened == 0 && edited == 0 && deleted == 0,
+                              $"open={opened} edit={edited} del={deleted}");
+                        Check("收藏夹：条目右键后抽屉仍开着（不再被导航收起）", drawer.Visible);
+                        Check("收藏夹：条目右键确实弹出了菜单", drawer.MenuOpenForTest);
+                        drawer.CloseMenusForTest();
+
+                        // 行尾 ✎ / × 也是 Label：右键它们同样不能触发「修改 / 删除」
+                        var pencil = row.Controls.OfType<Label>().FirstOrDefault(c => c.Text == "\uE70F");
+                        var cross = row.Controls.OfType<Label>().FirstOrDefault(c => c.Text == "\uE711");
+                        if (pencil is not null) { ClickControl(pencil, right: true); Application.DoEvents(); drawer.CloseMenusForTest(); }
+                        if (cross is not null) { ClickControl(cross, right: true); Application.DoEvents(); drawer.CloseMenusForTest(); }
+                        Check("收藏夹：右键行尾 ✎ / × 不触发修改、删除",
+                              edited == 0 && deleted == 0, $"edit={edited} del={deleted}");
+
+                        ClickControl(tile, right: true);
+                        Application.DoEvents();
+                        drawer.CloseMenusForTest();
+                        Check("收藏夹：站点格上右键不打开该站（抽屉也还开着）",
+                              sites == 0 && drawer.Visible, $"site={sites}");
+
+                        // 左键必须照旧：点一下就是打开
+                        ClickControl(row, right: false);
+                        Application.DoEvents();
+                        Check("收藏夹：左键点条目仍然打开该收藏", opened == 1, $"open={opened}");
+                        ClickControl(tile, right: false);
+                        Application.DoEvents();
+                        Check("收藏夹：左键点站点格仍然打开该站", sites == 1, $"site={sites}");
+                    }
+                }
 
                 // 结果表「来源」列：内容实际是「站点适配器 · 主清单 · 含Cookie」，原来钉死 92px 会被裁。
                 // 三条锁住：窄栏给名称列留位置、宽栏按内容给足、极窄栏不塌成 0。
@@ -3975,6 +4070,29 @@ internal static class Tests
     // ---------------- 反射辅助 ----------------
     static object GetField(object o, string name) =>
         o.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(o)!;
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    /// <summary>
+    /// 给控件发一次<b>真实</b>鼠标按下 / 抬起。必须走 WndProc：WinForms 的 Click 是在
+    /// <c>Control.WmMouseUp</c> 里对任何键都会发的，直接在测试里调 <c>OnMouseUp</c> 复现不出来
+    /// ——「右键把收藏打开了」正是这么来的。
+    /// </summary>
+    static void ClickControl(Control c, bool right, int x = 4, int y = 4)
+    {
+        var lp = (IntPtr)((y << 16) | (x & 0xFFFF));
+        if (right)
+        {
+            SendMessage(c.Handle, 0x0204, (IntPtr)2, lp);   // WM_RBUTTONDOWN（MK_RBUTTON）
+            SendMessage(c.Handle, 0x0205, IntPtr.Zero, lp); // WM_RBUTTONUP
+        }
+        else
+        {
+            SendMessage(c.Handle, 0x0201, (IntPtr)1, lp);   // WM_LBUTTONDOWN（MK_LBUTTON）
+            SendMessage(c.Handle, 0x0202, IntPtr.Zero, lp); // WM_LBUTTONUP
+        }
+    }
 
     /// <summary>读一个属性（含 internal 的测试用只读属性，如 QueueStatusForTest）。</summary>
     static object? GetProp(object o, string name) =>

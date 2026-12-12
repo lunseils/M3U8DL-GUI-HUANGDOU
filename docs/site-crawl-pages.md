@@ -982,3 +982,61 @@ layout **144/0**。已 `refresh.ps1` 发布（47.6MB / 17 份脚本），实例 
 
 **回归**：units **962/0**、browser **274/0**、layout **146/0**、ui **74/0**（+3：默认窗口居中、
 拉宽到 1920 仍居中、缩回 1400 复位）。发布版截图实测：页签中线 = 顶栏中线。
+
+## 三十一、收藏夹右键不再「点开」/ 抽屉盖满结果列（2026-12-13 凌晨四轮）
+
+**1）右键一按就跳走：`Click` 对右键也会触发**
+
+用户报「右键收藏条目，菜单刚出来，页面已经打开该站、抽屉也没了」。原因不在菜单，在**打开**那一步：
+
+```csharp
+// 旧代码（RowView / SiteTileView）
+c.Click += (_, _) => owner.OpenRequested?.Invoke(_item);
+```
+
+`ButtonBase`（真正的按钮）在按左右键分流，左键才发 `Click`；而 `Panel` / `Label` / 裸
+`Control` 走的是 `Control.WmMouseUp`，**右键同样会发 `Click`** —— 于是右键松手时：
+① 菜单弹出；② 同一个 `Click` 把该收藏/站点打开；③ `NavigateTo` 顺手 `CloseFavorites()`。
+用户看到的就是「右键=打开网站 + 抽屉消失」。
+
+改法：所有「点一下」都认按钮，不再用 `Click`：
+
+- `RowView` 的 Root / 图标 / 标题 / ✎ / × 共用一个 `OnRowMouseUp`：右键 → 共享菜单；
+  左键且松手点仍在原控件内 → 打开 / 修改 / 删除（行内按下、拖出去松手不算，和 `Click` 判定一致）；
+- `SiteTileView` 从 `OnClick` 改成 `OnMouseUp(Left)`，同样判 `ClientRectangle.Contains`。
+
+**2）抽屉要完全盖住「结果列表栏」**
+
+原来抽屉固定 384px 贴页面右边缘：结果列比它宽时左边漏出「名称 / 来源」两列；结果列被
+拖窄时又反过来压到网页上。现在抽屉矩形直接取 `SplitContainer.Panel2`：
+
+```csharp
+var r = new Rectangle(_split.Left + column.Left, _split.Top + column.Top,
+                      column.Width, column.Height);   // 累加偏移，不用屏幕坐标
+_drawer.Size = new Size(Math.Max(320, r.Width), Math.Min(logTop, r.Bottom) - r.Top);
+_drawer.Location = new Point(r.Right - _drawer.Width, r.Top);
+```
+
+两个坑：
+
+- **别用 `RectangleToScreen`**：`SplitterDistance` 是同步更新的，而 `Panel2` 的原生窗口要等
+  下一次 `WM_SIZE` 才挪 —— 拖动那一帧会算到旧位置（抽屉原地不动，结果列已经跑左边去了）；
+- **重排要挂 `_split.Layout`**：`Panel2.SizeChanged` 在分隔条被 `SplitContainer` 自己摆时
+  不可靠，`OnLayout` 跑完才是新值；抽屉开着时每次重排都重新对齐。
+
+兜底：结果列窄于 320px 时不继续收窄（行内标题 + 行尾两个按钮要位置），多出的宽度往左压到
+网页区——它是覆盖层，压住一点网页不影响「结果列全被盖住」。底边与结果列底边齐平、不吃进
+分析日志条（抓流进度必须始终可见）。
+
+**3）调试工具**
+
+- `tools/click_at.py` 加第 4 个参数 `left|right`：右键要连 Down/Up 一起发，只发 UP 控件收不到；
+- 新增 `tools/key_at.py <pid> [esc|enter|tab|…]`：菜单「按 Esc 收起」这类只能用键盘验，
+  点别处会先关菜单，看不出「只关菜单、不关抽屉」。
+
+**回归**：units **962/0**、browser **274/0**、layout **146/0**、ui **84/0**（+10：条目右键不打开、
+抽屉仍开、菜单确实弹出、✎/× 右键不触发、站点格右键不打开、左键两者照常、
+抽屉完全覆盖结果列、拖分隔条后仍盖满、结果列变宽抽屉跟着变宽）。
+
+新增的右键用例走**真实 WndProc**（`SendMessage` 发 `WM_RBUTTONDOWN/UP`）—— 直接调
+`OnMouseUp` 复现不出这个 bug，因为 `Click` 是在 `WmMouseUp` 里发的。
