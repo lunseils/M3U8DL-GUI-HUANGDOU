@@ -1702,9 +1702,14 @@ class SiteAnalyzer:
         # 只对「Referer 能对上已知分集页」的流做判定：很多 CDN 会把 Referer 写成清单自身的地址
         # （黄桃实测 Referer=yd-ymwq-hls…），那不是归属信号，不能据此判错。
         # 真正被判错的是「Referer 明明白白指向另一集的分集页」——那说明这条流属于别的集。
+        # 但只有 browser-nav（导航到该集分集页后抓到的）才算归属证据：
+        # iframe 注入 / 接口直读 / 预取的流，src_page 是「抓取时所在的页面」（常常是种子页），
+        # 不代表流属于哪一集。黄瓜实测：种子页 ep-2，页面内注入的第 1 集流 Referer=ep-2，
+        # 按旧逻辑被判「错配 1 集」，而三段式里的 Referer 明明是 ep-1 —— 纯误判。
         rev_all = {page_key(u): e for e, u in ep_pages.items() if u}
         bad_page = [ep for ep, s in ordered.items()
-                    if s.src_page and rev_all.get(page_key(s.src_page), ep) != ep]
+                    if s.via == "browser-nav" and s.src_page
+                    and rev_all.get(page_key(s.src_page), ep) != ep]
         res.counts["page_mismatch"] = len(bad_page)
         if bad_page:
             res.log(f"集页错配 {len(bad_page)} 集：{bad_page[:12]}（流的 Referer 指向别的分集页）")

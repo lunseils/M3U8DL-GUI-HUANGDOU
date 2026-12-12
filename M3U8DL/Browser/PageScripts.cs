@@ -105,7 +105,7 @@ internal static class PageScripts
             {h:['57duanju.net','57cg9.com','57chigua.co'],
              x:'#ad-banner-slot,#age-gate,#rating-modal',c:'#age-gate-enter,#rating-close'},
             {h:['2048ai.vip'],
-             x:'.v32-banner,.v32-feed-slot,.v32-placement,.v32-list-footer,.sandboxed-ad-html,[class*="countdown-ad"],[class*="floating-icon-ad"],[class*="promo-banner"],[class*="download-float"]',
+             x:'.v32-banner,.v32-feed-slot,.v32-placement,.v32-list-footer,.sandboxed-ad-html,[class*="countdown-ad"],[class*="floating-icon-ad"],[class*="promo-banner"],[class*="download-float"],.v32-announcement__veil,[class*="v32-announcement"]',
              c:''},
             {h:['yeguodj.com','agvibdto.cc','jtzatly.cn'],x:'',c:'#age-gate-boot .age-continue,#age-gate-boot button,.age-gate .age-continue'},
             {h:['youzidj.com','yzdju.cc'],x:'.home-hero-shade',c:'#youzi-browser-age-confirmation .age-continue,dialog.age-gate .age-continue,.age-gate .age-continue'},
@@ -131,6 +131,42 @@ internal static class PageScripts
 
           function prot(el){ if(!el||!el.closest)return false; try{return !!el.closest(PROT);}catch(e){return false;} }
 
+          // 空遮罩清理：公告弹窗这类「全屏暗色层 + 内部面板」的结构，面板一旦消失，
+          // 遮罩还挂着 pointer-events:auto，整站就点不动了（2048 实测）。只收掉
+          // 「铺满视口 + 暗色半透明 + 内部没有任何可见实内容」的那种，正常弹窗不动。
+          function hasReal(el){
+            var es=el.querySelectorAll('*');
+            for(var i=0;i<es.length&&i<300;i++){ var e=es[i]; if(e.nodeType!==1)continue;
+              var cs=getComputedStyle(e);
+              if(cs.display==='none'||cs.visibility==='hidden')continue;
+              var r=e.getBoundingClientRect(); if(r.width<40||r.height<40)continue;
+              var t=e.tagName;
+              if(t==='BUTTON'||t==='A'||t==='IMG'||t==='VIDEO'||t==='CANVAS'||t==='INPUT')return true;
+              if((e.textContent||'').replace(/\s+/g,'').length>=2)return true; }
+            return false;
+          }
+          function veil(){
+            var W=innerWidth,H=innerHeight; if(!W||!H)return;
+            var ps; try{ps=document.querySelectorAll('div,section,aside');}catch(e){return;}
+            var hit=0;
+            for(var i=0;i<ps.length&&i<1500;i++){ var e=ps[i]; if(e.nodeType!==1)continue;
+              if(prot(e))continue;
+              var cs=getComputedStyle(e);
+              if(cs.position!=='fixed'||cs.display==='none'||cs.visibility==='hidden')continue;
+              var r=e.getBoundingClientRect();
+              if(r.width<W*0.9||r.height<H*0.9)continue;
+              var m=(cs.backgroundColor||'').match(/rgba?\(([^)]+)\)/); if(!m)continue;
+              var p=m[1].split(',').map(function(x){return parseFloat(x);});
+              var a=p.length>3?p[3]:1;
+              if(!(a>=0.3&&p[0]<90&&p[1]<90&&p[2]<90))continue;
+              if(hasReal(e))continue;
+              try{ e.style.setProperty('display','none','important');
+                   e.style.setProperty('pointer-events','none','important');
+                   document.documentElement.style.setProperty('overflow','auto','important');
+                   document.body.style.setProperty('overflow','auto','important'); hit++; }catch(x){} }
+            return hit;
+          }
+
           var clicked=0;
           function tick(){
             if(!site||!site.c||clicked>12)return;
@@ -141,10 +177,10 @@ internal static class PageScripts
                 try{n[k].click();clicked++;}catch(e){} } }
           }
 
-          put();tick();
-          if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){put();tick();},{once:true});
-          window.addEventListener('load',function(){put();tick();},{once:true});
-          setInterval(function(){put();tick();},1500);
+          put();tick();veil();
+          if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){put();tick();veil();},{once:true});
+          window.addEventListener('load',function(){put();tick();veil();},{once:true});
+          setInterval(function(){put();tick();veil();},1500);
         })();
         """;
 
@@ -288,7 +324,7 @@ internal static class PageScripts
             }
             var xo=XMLHttpRequest.prototype.open;
             XMLHttpRequest.prototype.open=function(m,u){
-              try{ arguments[1]=fix(u); }catch(e){}
+              try{ arguments[1]=fix(u);               }catch(e){}
               return xo.apply(this,arguments);
             };
           }catch(e){}

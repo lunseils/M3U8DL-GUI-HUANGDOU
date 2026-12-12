@@ -480,6 +480,8 @@ internal sealed partial class BrowserSession
     public async Task<(int Added, int Ep, string Series)> HarvestCurrentPageAsync(CancellationToken ct = default)
     {
         if (_view.CoreWebView2 is null || _disposed) return (0, 0, "");
+        // 补漏是用户主动取址：必须显式开闸，否则下面点播放时发起的流会被媒体闸门一起挡掉
+        using var gate = OpenMediaGate("补漏取址");
         var page = await EnsurePageReadyAsync(await ProbeAsync(), ct, 8000);
         var pageUrl = page.Url.Length > 0 ? page.Url : CurrentUrl;
         if (pageUrl.Length == 0) return (0, 0, "");

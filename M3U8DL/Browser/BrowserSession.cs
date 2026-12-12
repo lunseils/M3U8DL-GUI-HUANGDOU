@@ -359,6 +359,50 @@ internal sealed partial class BrowserSession : IDisposable
     public string CurrentUrl { get { lock (_urlGate) return _currentUrl; } }
     string _currentUrl = "";
 
+    // ============================================================
+    // 入库闸门：只有「用户主动抓取」时才写入结果表
+    // ============================================================
+    /// <summary>
+    /// 主动抓取的嵌套计数（一键分析 / 补漏 / 站点脚本用）。用计数而不是布尔：
+    /// 补漏可能在一键分析内部调用，先结束的那个不能把闸门关掉。
+    /// </summary>
+    int _gateHold;
+
+    /// <summary>
+    /// 是否允许「写入结果表」：只认用户手动触发的三种动作 —— 一键分析、站点脚本、补漏。
+    /// <para>
+    /// <b>网络请求本身不设限</b>：页面照常预加载、播放器照常播，这是浏览器该有的行为，
+    /// 也是各站页面逻辑依赖的（拦掉请求会让播放器停在错误态，手动点播放也救不回来）。
+    /// 被限制的只是<b>收录</b>：页面自己拉取的推荐位预览流、广告流只走网络，不进结果列表，
+    /// 否则用户什么都没点，列表里就已经躺着一堆别的剧的地址。
+    /// </para>
+    /// <para>
+    /// 收口在 <see cref="MediaSniffer.CollectGuard"/>：写结果表的入口有十来个（网络请求、
+    /// 响应体映射、播放接口、补漏、站点脚本、整季预取…），逐个加判断迟早漏一个，而漏掉的那个
+    /// 必然表现为「没点一键分析，列表里却冒出一条」。
+    /// </para>
+    /// </summary>
+    public bool MediaCollectOpen => IsAnalyzing || SiteScriptRunning || Volatile.Read(ref _gateHold) > 0;
+
+    /// <summary>打开入库闸门，<c>Dispose</c> 时关闭。用 <c>using</c> 保证异常路径也能复位。</summary>
+    public IDisposable OpenMediaGate(string reason)
+    {
+        Interlocked.Increment(ref _gateHold);
+        Log.Debug("网络", $"入库闸门打开：{reason}");
+        return new GateHold(this, reason);
+    }
+
+    sealed class GateHold(BrowserSession owner, string reason) : IDisposable
+    {
+        int _done;
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _done, 1) != 0) return;
+            Interlocked.Decrement(ref owner._gateHold);
+            owner.Log.Debug("网络", $"入库闸门关闭：{reason}");
+        }
+    }
+
     /// <summary>已拦下的弹窗数。用于确认拦截真的在工作（MCP get_analysis_status 与状态栏都读它）。</summary>
     public int PopupBlocked => Volatile.Read(ref _popupBlocked);
 
@@ -661,6 +705,9 @@ internal sealed partial class BrowserSession : IDisposable
     public async Task InitAsync()
     {
         McpDebugServer.Attach(this);   // 本机 MCP 调试服务指向当前浏览器会话
+        // 结果表收口：入库统一经过 MediaSniffer.Add，这里把「是否收录」绑到主动抓取态。
+        // 手动点播放只放行网络请求、不进列表（见 MediaCollectOpen）。
+        _sniffer.CollectGuard = () => MediaCollectOpen;
 
         // 内核自检（放在最前面）：内置浏览器用的是 Evergreen WebView2 —— 也就是本机 Edge 的
         // Chromium 内核，跟着 Edge 一起打安全补丁，体积只有 CEF/Electron 的几十分之一。
@@ -915,6 +962,9 @@ internal sealed partial class BrowserSession : IDisposable
         // 「弹出半屏新标签页」，而且那个窗口不受本程序管辖：CDP 嗅探、站点脚本、去广告全部失效，
         // 用户在那边点什么都不会被记录，回头只会觉得「程序没反应」。见 OnNewWindowRequested。
         cwv.NewWindowRequested += OnNewWindowRequested;
+        // 这里刻意**不挂 WebResourceRequested**：媒体请求放行，页面该预加载就预加载、
+        // 播放器该播就播。限制只发生在「写入结果表」那一侧（见 MediaCollectOpen），
+        // 拦请求会让播放器死在错误态，反而把「手动点播放」也一起废掉。
         // 页面 / 站点脚本的 alert/confirm 会直接把 WebView2 卡在模态框上：无人值守时
         // 表现为「分析一直不结束」。一律自动应答（beforeunload 选「留在本页」）。
         cwv.ScriptDialogOpening += (_, e) =>
@@ -1275,8 +1325,13 @@ internal sealed partial class BrowserSession : IDisposable
     }
 
     /// <summary>
-    /// 一键分析：重载当前页 → 分析本集 → 点页面上的「下一集」→ 确认页面确实换了 → 再分析，直到本剧完结。
-    /// 没有「下一集」控件时回退到页内分集链接逐个走；整程都从真实网络流里取 m3u8，不猜接口。
+    /// 一键分析（需求变更后<b>不再逐集导航</b>）：识别域名 → 处理广告/年龄门 → 读剧集详情 →
+    /// 播放接口直读 → （仅 57 / 橙果）整季预取 → 收尾校验并列出缺失集。
+    /// <para>
+    /// 缺失的集<b>不再自动补抓</b>：由用户打开那一集的播放页后点「补漏」，
+    /// 用 CDP 嗅探就地把地址取回来（见 <see cref="HarvestCurrentPageAsync"/>）。
+    /// 全程只从真实网络流 / 站点播放接口取 m3u8，不猜地址。
+    /// </para>
     /// </summary>
     /// <summary>
     /// 一键分析的对外入口：<b>只做「异常兜底 + 复位状态」</b>。
@@ -1382,7 +1437,7 @@ internal sealed partial class BrowserSession : IDisposable
         //   ① 脚本卡住/面板读不到 → 一键分析跟着停住，界面上就是「一直在分析」；
         //   ② 脚本抓到几条就跳过逐集 CDP → 缺的集再也补不上；
         //   ③ 脚本失效（站点改版）等于一键分析也失效。
-        // 现在这里只走通用链路（详情页播放源 + 源码扫描 + 逐集 CDP + 完整性校验），
+        // 现在这里只走通用链路（详情页播放源 + 播放接口直读 + 分集页扫描 + 完整性校验），
         // 站点脚本仍由地址栏的脚本胶囊 / 工具栏单独手动运行，谁失效都不影响另一方。
         if (SiteScriptRunning)
             Log.Debug("脚本", "站点脚本正在单独运行：一键分析只走通用链路，两边互不等待（结果都进同一张表）");
@@ -2315,13 +2370,23 @@ internal sealed partial class BrowserSession : IDisposable
             try { NetLog.OnFailed(id, error); } catch { }
         if (id.Length > 0 && _pending.TryRemove(id, out var p) &&
             MediaSniffer.LooksLikeMedia(p.Url, p.Mime))
-            Log.Warn("网络", $"媒体请求失败：{AnalysisLog.OneLine(p.Url, 160)} · {AnalysisLog.OneLine(error, 80)}");
+        {
+            // 未收流时页面自己的预加载失败属预期（推荐位没资源 / 播放器换源重试），
+            // 不该按「警告」把界面刷屏；分析/补漏期间的失败才是要看的。
+            var line = $"媒体请求失败：{AnalysisLog.OneLine(p.Url, 160)} · {AnalysisLog.OneLine(error, 80)}";
+            if (MediaCollectOpen) Log.Warn("网络", line);
+            else Log.Debug("网络", "（未收流，已忽略）" + line);
+        }
     }
 
     // ---------------- 工具 ----------------
 
     void Consider(string id, string url, Pending p, string source)
     {
+        // 非主动抓取态一律不入库：页面自己会在无人操作时预加载预览流（2048 实测首页会自动请求
+        // 推荐位的 m3u8），旧逻辑把这些也当结果收进表，用户看到的就是「没点分析却已经有结果」。
+        // 手动点播放同理：网络放行（否则播放器报废），但结果列表只收主动抓取的流。
+        if (!MediaCollectOpen) return;
         // 快速排除：绝大多数请求的地址里连 m3u8 / mpd 字样都没有，先用两次字符串查找挡掉，
         // 省掉 Uri 解析与 mime 判断 —— 这个方法是「每个网络请求」的必经之路。
         if (p.Mime.Length == 0 &&

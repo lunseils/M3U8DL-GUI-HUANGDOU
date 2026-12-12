@@ -829,12 +829,27 @@ internal sealed class MediaSniffer
         return false;
     }
 
+    /// <summary>
+    /// 入库闸门：返回 <c>false</c> 时 <see cref="Add"/> 一律丢弃，结果表不涨。
+    /// <para>
+    /// 为什么放在这里而不是每个调用点各判一次：写结果表的入口有十来个（网络请求、响应体映射、
+    /// 播放接口、补漏、站点脚本、整季预取…），逐个加判断迟早漏一个，而漏掉的那个必然表现为
+    /// 「没点一键分析，结果表里却冒出一条」。放在唯一收口处，新增通路自动受约束。
+    /// </para>
+    /// <para>
+    /// 由 <c>BrowserSession</c> 绑到「是否处于主动抓取态」：手动点播放只放行网络请求、不入库。
+    /// </para>
+    /// </summary>
+    public Func<bool>? CollectGuard { get; set; }
+
     public SniffedMedia? Add(string requestId, string url, IEnumerable<string> headers,
                              string source, bool isMaster = false, string? name = null, string mime = "",
                              string? pageUrl = null, int episode = 0, int episodeTo = 0,
                              string? keyOverride = null, bool replaceUrlOnHit = false,
                              bool epAuthoritative = false)
     {
+        // 非主动抓取态：一条都不进结果表（页面被动播放的流只放行、不收录）
+        if (CollectGuard is { } collect && !collect()) return null;
         if (!LooksLikeMedia(url, mime)) return null;
         // 演示流一条都不能要：它会让「本集无源」看起来像「已抓到」，下载下来还是别人的测试片
         if (IsDemoStream(url)) return null;
@@ -1181,6 +1196,10 @@ internal sealed class MediaSniffer
                 if (!string.Equals(NormUrlStatic(it.PageUrl), page, StringComparison.OrdinalIgnoreCase)) continue;
                 it.EpisodeNo = episode;
                 it.EpisodeTo = episode;
+                // 本页唯一一条无集号的流 = 这一页正在播的那一集，集号由页面决定。
+                // 必须标权威：否则收尾 RelabelByReferer 会拿 Referer（详情页/种子页）再算一次，
+                // 把「详情页即第 1 集」的站全部改写掉（黄瓜 / 黄果实测）。
+                it.EpisodeAuthoritative = true;
                 if (!it.Name.Contains('第'))
                     it.Name = (series.Length > 0 ? series + " " : "") + $"第{episode:00}集";
                 changed++;
@@ -1217,6 +1236,9 @@ internal sealed class MediaSniffer
                 if (it.EpisodeNo == episode && it.EpisodeTo == episode) continue;
                 it.EpisodeNo = episode;
                 it.EpisodeTo = episode;
+                // 集号来自「用户点的第几个格子」，地址里本来就没有集号。
+                // 不标权威的话，RelabelByReferer 会把整季都按 play.m3u8 的恒为 1 的路径段压成第 1 集。
+                it.EpisodeAuthoritative = true;
                 if (!it.Name.Contains('第'))
                     it.Name = (series.Length > 0 ? series + " " : "") + $"第{episode:00}集";
                 changed++;
@@ -1249,6 +1271,10 @@ internal sealed class MediaSniffer
                 if (it.EpisodeNo == episode && it.EpisodeTo == episode && it.Name == name) continue;
                 it.EpisodeNo = episode;
                 it.EpisodeTo = episode;
+                // 补漏时用户打开的<b>就是</b>这一集的播放页，集号由页面决定，比 Referer 更可信。
+                // 不标权威的话：在 ep-2 种子页上补第 1 集，收尾会按 Referer 把它改回第 2 集，
+                // 用户看到的就是「补了还是缺」——这正是补漏按钮失效的根因之一。
+                it.EpisodeAuthoritative = true;
                 it.Name = name;
                 changed.Add(it);
             }

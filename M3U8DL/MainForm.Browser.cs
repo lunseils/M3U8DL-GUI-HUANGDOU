@@ -36,7 +36,10 @@ internal sealed partial class MainForm
         browserPage = new BrowserPage(IngestFromBrowser, OnBrowserSubmitted, HasUrl)
         {
             Dock = DockStyle.Fill,
-            Visible = false,
+            // 常驻可见（只是被下载页盖住）：WebView2 一旦 Visible=false，Chromium 会把
+            // 该页降频甚至暂停渲染，正在跑的一键分析会在切到下载页那一下卡住不动。
+            // 切页改成调 Z 序（见 SelectPage），两个页面始终都在渲染。
+            Visible = true,
         };
         pageHost.Controls.Add(browserPage);
         // 设置项（LoadSettings 已先跑）：网页去广告。
@@ -97,13 +100,20 @@ internal sealed partial class MainForm
         return b;
     }
 
-    /// <summary>切页。两个页面始终存在，只切可见性，切换是瞬时的，也不会打断正在跑的下载。</summary>
+    /// <summary>
+    /// 切页。两个页面始终存在且始终可见，只调 Z 序 —— <b>不能用 Visible 开关</b>：
+    /// WebView2 被隐藏后 Chromium 会停止渲染该页，正在跑的翻页 / 嗅探会跟着停，
+    /// 用户切到下载页看一眼进度再切回来，看到的就是「分析卡住不动了」。
+    /// </summary>
     internal void SelectPage(int page)
     {
         if (page == PageBrowser) EnsureBrowserPage();
         currentPage = page;
-        if (downloadPage is not null) downloadPage.Visible = page == PageDownload;
-        if (browserPage is not null) browserPage.Visible = page == PageBrowser;
+        // 两个页面都保持可见，靠 BringToFront 决定谁在上层
+        if (downloadPage is not null) downloadPage.Visible = true;
+        if (browserPage is not null) browserPage.Visible = true;
+        if (page == PageDownload) downloadPage?.BringToFront();
+        else browserPage?.BringToFront();
 
         var active = page == PageBrowser ? tabBrowser : tabDownload;
         var idle = page == PageBrowser ? tabDownload : tabBrowser;
