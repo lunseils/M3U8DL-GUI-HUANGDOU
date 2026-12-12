@@ -1,0 +1,1112 @@
+{
+  "huangguo": {
+    "name": "黄果短剧",
+    "brand": "黄果",
+    "config_hosts": [
+      "huangguoai.com",
+      "huangguoac.com",
+      "qxeylvrkf.cc"
+    ],
+    "hosts": [
+      "huangguoac.com",
+      "ys8y.qxeylvrkf.cc",
+      "c2c09b.iddprxiou.cc",
+      "hgai52.com",
+      "huang-guo.pages.dev",
+      "huangguo88.pages.dev",
+      "huangguojob.com",
+      "huangguotv.github.io",
+      "ae97.wysqmxmna.cc",
+      "hgai53.com",
+      "huangguoai.com",
+      "qxeylvrkf.cc",
+      "gitlab.com",
+      "pic.jshdwz.cn",
+      "zsharex.com",
+      "pic.hfdqcn.cn"
+    ],
+    "available": [
+      "huangguoac.com",
+      "ys8y.qxeylvrkf.cc",
+      "c2c09b.iddprxiou.cc",
+      "hgai52.com",
+      "huang-guo.pages.dev",
+      "huangguo88.pages.dev",
+      "huangguojob.com",
+      "huangguotv.github.io",
+      "ae97.wysqmxmna.cc",
+      "hgai53.com"
+    ],
+    "checked_at": "2026-12-11 22:44:29",
+    "discovered": [
+      "ys8y.qxeylvrkf.cc",
+      "c2c09b.iddprxiou.cc",
+      "gitlab.com",
+      "hgai52.com",
+      "huang-guo.pages.dev",
+      "huangguo88.pages.dev",
+      "huangguojob.com",
+      "huangguotv.github.io",
+      "pic.jshdwz.cn",
+      "zsharex.com",
+      "ae97.wysqmxmna.cc",
+      "hgai53.com",
+      "pic.hfdqcn.cn"
+    ],
+    "probe": [
+      {
+        "host": "huangguoac.com",
+        "ok": true,
+        "status": 200,
+        "title": "黄果漫剧｜AI漫剧·成人短剧·里番动漫·日漫韩漫在线观看",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "ys8y.qxeylvrkf.cc",
+        "ok": true,
+        "status": 200,
+        "title": "黄果短剧官网 - AI短剧、原创短剧在线观看",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "c2c09b.iddprxiou.cc",
+        "ok": true,
+        "status": 200,
+        "title": "黄果短剧官网 - AI短剧、原创短剧在线观看",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "hgai52.com",
+        "ok": true,
+        "status": 200,
+        "title": "黄果短剧 · 官方最新地址入口",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "huang-guo.pages.dev",
+        "ok": true,
+        "status": 200,
+        "title": "黄果短剧|最新地址|最新可用地址",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "huangguo88.pages.dev",
+        "ok": true,
+        "status": 200,
+        "title": "黄果短剧|最新地址|最新可用地址",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "huangguojob.com",
+        "ok": true,
+        "status": 200,
+        "title": "一起，把想象 变成下一部爆款 - 黄果招聘",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "huangguotv.github.io",
+        "ok": true,
+        "status": 200,
+        "title": "黄果短剧 - 官方最新地址发布页 | 永久回家地址导航",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "ae97.wysqmxmna.cc",
+        "ok": true,
+        "status": 200,
+        "title": "黄果短剧官网 - AI短剧、原创短剧在线观看",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "hgai53.com",
+        "ok": true,
+        "status": 200,
+        "title": "黄果短剧 · 官方最新地址入口",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "huangguoai.com",
+        "ok": false,
+        "status": 0,
+        "title": "",
+        "reason": "连不上：[Errno 11004] getaddrinfo failed"
+      },
+      {
+        "host": "qxeylvrkf.cc",
+        "ok": false,
+        "status": 0,
+        "title": "",
+        "reason": "连不上：[Errno 11001] getaddrinfo failed"
+      },
+      {
+        "host": "gitlab.com",
+        "ok": false,
+        "status": 200,
+        "title": "GitLab - Speed with control for agentic software engineering",
+        "reason": "品牌不符（title=GitLab - Speed with cont）"
+      },
+      {
+        "host": "pic.jshdwz.cn",
+        "ok": false,
+        "status": 0,
+        "title": "",
+        "reason": "HTTP 404 · The requested URL '/' was not found on this server.\n"
+      },
+      {
+        "host": "zsharex.com",
+        "ok": false,
+        "status": 200,
+        "title": "众享官网｜分享任务兼职赚钱平台",
+        "reason": "品牌不符（title=众享官网｜分享任务兼职赚钱平台）"
+      },
+      {
+        "host": "pic.hfdqcn.cn",
+        "ok": false,
+        "status": 200,
+        "title": "",
+        "reason": "品牌不符（title=空）"
+      }
+    ]
+  },
+  "huangdou": {
+    "name": "黄豆魔改短剧",
+    "brand": "黄豆",
+    "config_hosts": [
+      "kkdrep8cb2.cc",
+      "lyfxoxpf.cc"
+    ],
+    "hosts": [
+      "kkdrep8cb2.cc",
+      "lyfxoxpf.cc"
+    ],
+    "available": [
+      "kkdrep8cb2.cc",
+      "lyfxoxpf.cc"
+    ],
+    "checked_at": "2026-12-12 00:20:18",
+    "discovered": [],
+    "probe": [
+      {
+        "host": "kkdrep8cb2.cc",
+        "ok": true,
+        "status": 200,
+        "title": "黄豆短剧",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "lyfxoxpf.cc",
+        "ok": true,
+        "status": 200,
+        "title": "黄豆短剧",
+        "reason": "可达·品牌匹配"
+      }
+    ]
+  },
+  "2048": {
+    "name": "2048短剧",
+    "brand": "2048",
+    "config_hosts": [
+      "2048ai.vip"
+    ],
+    "hosts": [
+      "2048ai.vip",
+      "h5.w0f50nmh.work"
+    ],
+    "available": [
+      "2048ai.vip",
+      "h5.w0f50nmh.work"
+    ],
+    "checked_at": "2026-12-12 00:15:48",
+    "discovered": [
+      "h5.w0f50nmh.work"
+    ],
+    "probe": [
+      {
+        "host": "2048ai.vip",
+        "ok": true,
+        "status": 200,
+        "title": "麻豆传媒AI，原创AI成人视频、真实热门黑料，国产AV，中文AV，在线免费观看",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "h5.w0f50nmh.work",
+        "ok": true,
+        "status": 200,
+        "title": "麻豆传媒AI，原创AI成人视频、真实热门黑料，国产AV，中文AV，在线免费观看",
+        "reason": "可达·品牌匹配"
+      }
+    ]
+  },
+  "57": {
+    "name": "57短剧",
+    "brand": "57",
+    "config_hosts": [
+      "57duanju.net",
+      "57cg9.com",
+      "57chigua.co"
+    ],
+    "hosts": [
+      "57duanju.net",
+      "57cg9.com",
+      "57chigua.co",
+      "www.57cg9.com",
+      "www.57duanju.net",
+      "57cg7.com",
+      "chaoduan.net",
+      "dnpf.chigzaa.cc"
+    ],
+    "available": [
+      "57duanju.net"
+    ],
+    "checked_at": "2026-12-12 00:25:51",
+    "discovered": [
+      "www.57cg9.com",
+      "www.57duanju.net",
+      "57cg7.com",
+      "chaoduan.net",
+      "dnpf.chigzaa.cc"
+    ],
+    "probe": [
+      {
+        "host": "57duanju.net",
+        "ok": true,
+        "status": 200,
+        "title": "每日更新高清AI成人短剧 | 激情爆款合集-57吃瓜网",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "57cg9.com",
+        "ok": false,
+        "status": 0,
+        "title": "",
+        "reason": "TimeoutError: The read operation timed out"
+      },
+      {
+        "host": "57chigua.co",
+        "ok": false,
+        "status": 0,
+        "title": "",
+        "reason": "TimeoutError: timed out"
+      },
+      {
+        "host": "www.57cg9.com",
+        "ok": false,
+        "status": 200,
+        "title": "57吃瓜网 - 全网最劲爆的免费吃瓜平台",
+        "reason": "品牌同前缀但不像同一站（无剧情特征）"
+      },
+      {
+        "host": "www.57duanju.net",
+        "ok": false,
+        "status": 0,
+        "title": "",
+        "reason": "RemoteDisconnected: Remote end closed connection without response"
+      },
+      {
+        "host": "57cg7.com",
+        "ok": false,
+        "status": 200,
+        "title": "57吃瓜网 - 全网最劲爆的免费吃瓜平台",
+        "reason": "品牌同前缀但不像同一站（无剧情特征）"
+      },
+      {
+        "host": "chaoduan.net",
+        "ok": false,
+        "status": 0,
+        "title": "",
+        "reason": "TimeoutError: The read operation timed out"
+      },
+      {
+        "host": "dnpf.chigzaa.cc",
+        "ok": false,
+        "status": 200,
+        "title": "57吃瓜网 - 全网最劲爆的免费吃瓜平台",
+        "reason": "品牌同前缀但不像同一站（无剧情特征）"
+      }
+    ]
+  },
+  "yeguo": {
+    "name": "野果短剧",
+    "brand": "野果",
+    "config_hosts": [
+      "yeguodj.com",
+      "agvibdto.cc",
+      "jtzatly.cn",
+      "ygdj34.com"
+    ],
+    "hosts": [
+      "yeguodj.com",
+      "agvibdto.cc",
+      "jtzatly.cn",
+      "ygdj34.com",
+      "www.yeguodj.com"
+    ],
+    "available": [
+      "yeguodj.com"
+    ],
+    "checked_at": "2026-12-11 23:43:41",
+    "discovered": [
+      "www.yeguodj.com"
+    ],
+    "probe": [
+      {
+        "host": "yeguodj.com",
+        "ok": true,
+        "status": 200,
+        "title": "野果短剧官网 - AI色情短剧每日更新，高清AV短剧免费在线观看",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "agvibdto.cc",
+        "ok": false,
+        "status": 0,
+        "title": "",
+        "reason": "连不上：[Errno 11001] getaddrinfo failed"
+      },
+      {
+        "host": "jtzatly.cn",
+        "ok": false,
+        "status": 0,
+        "title": "",
+        "reason": "连不上：[Errno 11001] getaddrinfo failed"
+      },
+      {
+        "host": "ygdj34.com",
+        "ok": false,
+        "status": 200,
+        "title": "",
+        "reason": "品牌不符（title=空）"
+      },
+      {
+        "host": "www.yeguodj.com",
+        "ok": false,
+        "status": 0,
+        "title": "",
+        "reason": "连不上：[Errno 11004] getaddrinfo failed"
+      }
+    ]
+  },
+  "17rip": {
+    "name": "17RIP",
+    "brand": "17RIP",
+    "config_hosts": [
+      "17rip.com"
+    ],
+    "hosts": [
+      "17rip.com"
+    ],
+    "available": [
+      "17rip.com"
+    ],
+    "checked_at": "2026-12-11 23:49:18",
+    "discovered": [],
+    "probe": [
+      {
+        "host": "17rip.com",
+        "ok": true,
+        "status": 200,
+        "title": "17RIP - 分享高清免费视频",
+        "reason": "可达·品牌匹配"
+      }
+    ]
+  },
+  "huangtao": {
+    "name": "黄桃短剧",
+    "brand": "黄桃",
+    "config_hosts": [
+      "aihuangdou.com",
+      "mcdkghtu.cc",
+      "bf4a33.mcdkghtu.cc"
+    ],
+    "hosts": [
+      "aihuangdou.com",
+      "bf4a33.mcdkghtu.cc",
+      "244.hdgssoxkt.cc",
+      "huangdoudj.github.io",
+      "ykzqfceww.cc",
+      "6f11.fqbsvqpl.cc",
+      "mcdkghtu.cc",
+      "theporndude.com"
+    ],
+    "available": [
+      "aihuangdou.com",
+      "bf4a33.mcdkghtu.cc",
+      "244.hdgssoxkt.cc",
+      "huangdoudj.github.io",
+      "ykzqfceww.cc",
+      "6f11.fqbsvqpl.cc"
+    ],
+    "checked_at": "2026-12-11 22:43:22",
+    "discovered": [
+      "244.hdgssoxkt.cc",
+      "huangdoudj.github.io",
+      "theporndude.com",
+      "ykzqfceww.cc",
+      "6f11.fqbsvqpl.cc"
+    ],
+    "probe": [
+      {
+        "host": "aihuangdou.com",
+        "ok": true,
+        "status": 200,
+        "title": "黄桃短剧 - AI成人短剧在线观看 - AI漫剧与AI魔改视频",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "bf4a33.mcdkghtu.cc",
+        "ok": true,
+        "status": 200,
+        "title": "黄桃短剧 - AI成人短剧在线观看 - AI漫剧与AI魔改视频",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "244.hdgssoxkt.cc",
+        "ok": true,
+        "status": 200,
+        "title": "黄桃短剧 - AI成人短剧在线观看 - AI漫剧与AI魔改视频",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "huangdoudj.github.io",
+        "ok": true,
+        "status": 200,
+        "title": "黄桃短剧|最新地址|最新可用地址",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "ykzqfceww.cc",
+        "ok": true,
+        "status": 200,
+        "title": "黄桃短剧 - 海量热门短剧高清在线观看，每日更新免费看",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "6f11.fqbsvqpl.cc",
+        "ok": true,
+        "status": 200,
+        "title": "黄桃短剧 - AI成人短剧在线观看 - AI漫剧与AI魔改视频",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "mcdkghtu.cc",
+        "ok": false,
+        "status": 0,
+        "title": "",
+        "reason": "连不上：[Errno 11001] getaddrinfo failed"
+      },
+      {
+        "host": "theporndude.com",
+        "ok": false,
+        "status": 200,
+        "title": "Porn Dude - Best Porn Sites & Free Porn Tubes List of 2026!",
+        "reason": "品牌不符（title=Porn Dude - Best Porn Si）"
+      }
+    ]
+  },
+  "youzi": {
+    "name": "柚子短剧",
+    "brand": "柚子",
+    "config_hosts": [
+      "youzidj.com",
+      "yzdju.cc"
+    ],
+    "hosts": [
+      "youzidj.com",
+      "yzdju.cc",
+      "yzdju.online",
+      "theporndude.com"
+    ],
+    "available": [
+      "youzidj.com",
+      "yzdju.cc",
+      "yzdju.online"
+    ],
+    "checked_at": "2026-12-11 23:53:03",
+    "discovered": [
+      "theporndude.com",
+      "yzdju.online"
+    ],
+    "probe": [
+      {
+        "host": "youzidj.com",
+        "ok": true,
+        "status": 200,
+        "title": "柚子短剧官网 | AI成人短剧、AI换脸、AI魔改与AI成人视频免费在线观看",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "yzdju.cc",
+        "ok": true,
+        "status": 200,
+        "title": "柚子短剧官网 | AI成人短剧、AI换脸、AI魔改与AI成人视频免费在线观看",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "yzdju.online",
+        "ok": true,
+        "status": 200,
+        "title": "柚子短剧 · 官方最新地址",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "theporndude.com",
+        "ok": false,
+        "status": 200,
+        "title": "Porn Dude - Best Porn Sites & Free Porn Tubes List of 2026!",
+        "reason": "品牌不符（title=Porn Dude - Best Porn Si）"
+      }
+    ]
+  },
+  "aibyq": {
+    "name": "AI不用钱",
+    "brand": "AI不用钱",
+    "config_hosts": [
+      "aibyq.cc",
+      "xactandhit.aibyq.cc"
+    ],
+    "hosts": [
+      "aibyq.cc",
+      "xactandhit.aibyq.cc"
+    ],
+    "available": [],
+    "checked_at": "2026-12-12 00:17:28",
+    "discovered": [],
+    "probe": [
+      {
+        "host": "aibyq.cc",
+        "ok": false,
+        "status": 200,
+        "title": "正在进入 AI短剧...",
+        "reason": "品牌不符（title=正在进入 AI短剧...）"
+      },
+      {
+        "host": "xactandhit.aibyq.cc",
+        "ok": false,
+        "status": 200,
+        "title": "正在进入 AI短剧...",
+        "reason": "品牌不符（title=正在进入 AI短剧...）"
+      }
+    ]
+  },
+  "91crdj": {
+    "name": "91成人短剧",
+    "brand": "91成人",
+    "config_hosts": [
+      "91crdj.com"
+    ],
+    "hosts": [
+      "91crdj.com"
+    ],
+    "available": [],
+    "checked_at": "2026-12-12 00:19:30",
+    "discovered": [],
+    "probe": [
+      {
+        "host": "91crdj.com",
+        "ok": false,
+        "status": 0,
+        "title": "",
+        "reason": "连不上：[Errno 11004] getaddrinfo failed"
+      }
+    ]
+  },
+  "chengguo": {
+    "name": "橙果短剧",
+    "brand": "橙果",
+    "config_hosts": [
+      "chengguodj.com",
+      "vraufytk.cc"
+    ],
+    "hosts": [
+      "chengguodj.com",
+      "11.qxqgtqaj.cc",
+      "api2.chengguodj.com",
+      "c141.datcavcnr.cc",
+      "cgdj7.com",
+      "qwe.jimobbsis.cc",
+      "11.museujfh.cc",
+      "60697.datcavcnr.cc",
+      "qwe.fgmvosqdn.cc",
+      "vraufytk.cc"
+    ],
+    "available": [
+      "chengguodj.com",
+      "11.qxqgtqaj.cc",
+      "api2.chengguodj.com",
+      "c141.datcavcnr.cc",
+      "cgdj7.com",
+      "qwe.jimobbsis.cc",
+      "11.museujfh.cc",
+      "60697.datcavcnr.cc",
+      "qwe.fgmvosqdn.cc"
+    ],
+    "checked_at": "2026-12-11 22:41:44",
+    "discovered": [
+      "11.qxqgtqaj.cc",
+      "api2.chengguodj.com",
+      "c141.datcavcnr.cc",
+      "cgdj7.com",
+      "qwe.jimobbsis.cc",
+      "11.museujfh.cc",
+      "60697.datcavcnr.cc",
+      "qwe.fgmvosqdn.cc"
+    ],
+    "probe": [
+      {
+        "host": "chengguodj.com",
+        "ok": true,
+        "status": 200,
+        "title": "橙果短剧 - 免费短剧在线看|原创魔改|AI漫剧|真人短剧",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "11.qxqgtqaj.cc",
+        "ok": true,
+        "status": 200,
+        "title": "橙果短剧 - 免费短剧在线看|原创魔改|AI漫剧|真人短剧",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "api2.chengguodj.com",
+        "ok": true,
+        "status": 200,
+        "title": "橙果短剧",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "c141.datcavcnr.cc",
+        "ok": true,
+        "status": 200,
+        "title": "橙果短剧",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "cgdj7.com",
+        "ok": true,
+        "status": 200,
+        "title": "橙果短剧官方入口 - 最新地址与备用线路 cgdjai.com",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "qwe.jimobbsis.cc",
+        "ok": true,
+        "status": 200,
+        "title": "橙果短剧 - 免费短剧在线看|原创魔改|AI漫剧|真人短剧",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "11.museujfh.cc",
+        "ok": true,
+        "status": 200,
+        "title": "橙果短剧 - 免费短剧在线看|原创魔改|AI漫剧|真人短剧",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "60697.datcavcnr.cc",
+        "ok": true,
+        "status": 200,
+        "title": "橙果短剧",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "qwe.fgmvosqdn.cc",
+        "ok": true,
+        "status": 200,
+        "title": "橙果短剧 - 免费短剧在线看|原创魔改|AI漫剧|真人短剧",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "vraufytk.cc",
+        "ok": false,
+        "status": 0,
+        "title": "",
+        "reason": "连不上：[Errno 11001] getaddrinfo failed"
+      }
+    ]
+  },
+  "huanggua": {
+    "name": "黄瓜短剧",
+    "brand": "黄瓜",
+    "config_hosts": [
+      "hgaihub.com"
+    ],
+    "hosts": [
+      "hgaihub.com",
+      "6930.ntgcgasy.cc",
+      "hgdja13.com",
+      "j9z70.ejmwgovs.cc",
+      "j9z70.gyhkjwyzv.cc",
+      "7ac3.urowaour.cc",
+      "hgdja14.com",
+      "d3f7g.0v2zng-t1t1.icu",
+      "pic.tukqxb.cn"
+    ],
+    "available": [
+      "hgaihub.com",
+      "6930.ntgcgasy.cc",
+      "hgdja13.com",
+      "j9z70.ejmwgovs.cc",
+      "j9z70.gyhkjwyzv.cc",
+      "7ac3.urowaour.cc",
+      "hgdja14.com"
+    ],
+    "checked_at": "2026-12-11 22:59:37",
+    "discovered": [
+      "6930.ntgcgasy.cc",
+      "d3f7g.0v2zng-t1t1.icu",
+      "hgdja13.com",
+      "j9z70.ejmwgovs.cc",
+      "pic.tukqxb.cn",
+      "j9z70.gyhkjwyzv.cc",
+      "7ac3.urowaour.cc",
+      "hgdja14.com"
+    ],
+    "probe": [
+      {
+        "host": "hgaihub.com",
+        "ok": true,
+        "status": 200,
+        "title": "黄瓜短剧 - AI短剧、原创短剧免费在线观看每日更新",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "6930.ntgcgasy.cc",
+        "ok": true,
+        "status": 200,
+        "title": "黄瓜短剧 - AI短剧、原创短剧免费在线观看每日更新",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "hgdja13.com",
+        "ok": true,
+        "status": 200,
+        "title": "黄瓜短剧最新入口 - 访问地址、备用网址与免费短剧在线观看导航",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "j9z70.ejmwgovs.cc",
+        "ok": true,
+        "status": 200,
+        "title": "黄瓜短剧 - AI短剧、原创短剧免费在线观看每日更新",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "j9z70.gyhkjwyzv.cc",
+        "ok": true,
+        "status": 200,
+        "title": "黄瓜短剧 - AI短剧、原创短剧免费在线观看每日更新",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "7ac3.urowaour.cc",
+        "ok": true,
+        "status": 200,
+        "title": "黄瓜短剧 - AI短剧、原创短剧免费在线观看每日更新",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "hgdja14.com",
+        "ok": true,
+        "status": 200,
+        "title": "黄瓜短剧最新入口 - 访问地址、备用网址与免费短剧在线观看导航",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "d3f7g.0v2zng-t1t1.icu",
+        "ok": false,
+        "status": 200,
+        "title": "正在进入...",
+        "reason": "品牌不符（title=正在进入...）"
+      },
+      {
+        "host": "pic.tukqxb.cn",
+        "ok": false,
+        "status": 200,
+        "title": "",
+        "reason": "品牌不符（title=空）"
+      }
+    ]
+  },
+  "xiangjiao": {
+    "name": "香蕉短剧",
+    "brand": "香蕉",
+    "config_hosts": [
+      "xjdj01.com",
+      "xjduanju.com"
+    ],
+    "hosts": [
+      "xjdj01.com",
+      "xjduanju.com",
+      "xjdj02.com",
+      "17sou.me",
+      "d1x5mhlq97qqyw.cloudfront.net",
+      "d2v717qvrpwc26.cloudfront.net",
+      "hlgua18.com",
+      "huangtao.live",
+      "ksx6ea.kuiuoi.com",
+      "miku18.com",
+      "www.rcyq.net"
+    ],
+    "available": [
+      "xjdj01.com",
+      "xjduanju.com",
+      "xjdj02.com"
+    ],
+    "checked_at": "2026-12-12 00:30:53",
+    "discovered": [
+      "17sou.me",
+      "d1x5mhlq97qqyw.cloudfront.net",
+      "d2v717qvrpwc26.cloudfront.net",
+      "hlgua18.com",
+      "huangtao.live",
+      "ksx6ea.kuiuoi.com",
+      "miku18.com",
+      "www.rcyq.net",
+      "xjdj02.com"
+    ],
+    "probe": [
+      {
+        "host": "xjdj01.com",
+        "ok": true,
+        "status": 200,
+        "title": "香蕉短剧 - AI成人短剧 - 精品短剧在线观看平台",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "xjduanju.com",
+        "ok": true,
+        "status": 200,
+        "title": "香蕉短剧 - AI成人短剧 - 精品短剧在线观看平台",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "xjdj02.com",
+        "ok": true,
+        "status": 200,
+        "title": "香蕉短剧 - AI成人短剧 - 精品短剧在线观看平台",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "17sou.me",
+        "ok": false,
+        "status": 0,
+        "title": "",
+        "reason": "连不上：_ssl.c:1015: The handshake operation timed out"
+      },
+      {
+        "host": "d1x5mhlq97qqyw.cloudfront.net",
+        "ok": false,
+        "status": 0,
+        "title": "",
+        "reason": "HTTP 403 · <?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>AccessDenied</Code><Message>Access Denied</Message></Erro"
+      },
+      {
+        "host": "d2v717qvrpwc26.cloudfront.net",
+        "ok": false,
+        "status": 200,
+        "title": "黄桃短剧App下载｜海量高清短剧，每日更新",
+        "reason": "品牌不符（title=黄桃短剧App下载｜海量高清短剧，每日更新）"
+      },
+      {
+        "host": "hlgua18.com",
+        "ok": false,
+        "status": 200,
+        "title": "黑料瓜田 - 吃瓜爆料黑料第一站| 独家海角社区热点与全网大瓜实时更新",
+        "reason": "品牌不符（title=黑料瓜田 - 吃瓜爆料黑料第一站| 独家海角社区）"
+      },
+      {
+        "host": "huangtao.live",
+        "ok": false,
+        "status": 200,
+        "title": "黄桃短剧 - AI成人短剧 - 精品短剧在线观看平台",
+        "reason": "品牌不符（title=黄桃短剧 - AI成人短剧 - 精品短剧在线观看）"
+      },
+      {
+        "host": "ksx6ea.kuiuoi.com",
+        "ok": false,
+        "status": 0,
+        "title": "",
+        "reason": "HTTP 403 · invalid sign name"
+      },
+      {
+        "host": "miku18.com",
+        "ok": false,
+        "status": 0,
+        "title": "",
+        "reason": "TimeoutError: The read operation timed out"
+      },
+      {
+        "host": "www.rcyq.net",
+        "ok": false,
+        "status": 200,
+        "title": "MediaHub - 海量影视小说漫画资讯有声,在线畅享",
+        "reason": "品牌不符（title=MediaHub - 海量影视小说漫画资讯有声,）"
+      }
+    ]
+  },
+  "lizhi": {
+    "name": "荔枝短剧",
+    "brand": "荔枝",
+    "config_hosts": [
+      "lzweifwfs.cc",
+      "liz01.com",
+      "liz02.com",
+      "liz03.com",
+      "liz04.com",
+      "liz05.com",
+      "liz06.com",
+      "liz07.com",
+      "liz08.com",
+      "liz09.com",
+      "liz10.com"
+    ],
+    "hosts": [
+      "lzweifwfs.cc",
+      "liz01.com",
+      "liz02.com",
+      "liz03.com",
+      "liz04.com",
+      "liz05.com",
+      "liz06.com",
+      "liz07.com",
+      "liz08.com",
+      "liz09.com",
+      "liz10.com",
+      "web.tinxss.com"
+    ],
+    "available": [
+      "lzweifwfs.cc",
+      "liz01.com",
+      "liz02.com",
+      "liz03.com",
+      "liz04.com",
+      "liz05.com",
+      "liz06.com",
+      "liz07.com",
+      "liz08.com",
+      "liz09.com",
+      "liz10.com"
+    ],
+    "checked_at": "2026-12-11 23:09:22",
+    "discovered": [
+      "web.tinxss.com"
+    ],
+    "probe": [
+      {
+        "host": "lzweifwfs.cc",
+        "ok": true,
+        "status": 200,
+        "title": "荔枝短剧官网liz01.com_AI短剧、AI魔改、真人短剧免费在线观看",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "liz01.com",
+        "ok": true,
+        "status": 200,
+        "title": "荔枝短剧官网liz01.com_AI短剧、AI魔改、真人短剧免费在线观看",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "liz02.com",
+        "ok": true,
+        "status": 200,
+        "title": "荔枝短剧官网liz01.com_AI短剧、AI魔改、真人短剧免费在线观看",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "liz03.com",
+        "ok": true,
+        "status": 200,
+        "title": "荔枝短剧官网liz01.com_AI短剧、AI魔改、真人短剧免费在线观看",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "liz04.com",
+        "ok": true,
+        "status": 200,
+        "title": "荔枝短剧官网liz01.com_AI短剧、AI魔改、真人短剧免费在线观看",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "liz05.com",
+        "ok": true,
+        "status": 200,
+        "title": "荔枝短剧官网liz01.com_AI短剧、AI魔改、真人短剧免费在线观看",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "liz06.com",
+        "ok": true,
+        "status": 200,
+        "title": "荔枝短剧官网liz01.com_AI短剧、AI魔改、真人短剧免费在线观看",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "liz07.com",
+        "ok": true,
+        "status": 200,
+        "title": "荔枝短剧官网liz01.com_AI短剧、AI魔改、真人短剧免费在线观看",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "liz08.com",
+        "ok": true,
+        "status": 200,
+        "title": "荔枝短剧官网liz01.com_AI短剧、AI魔改、真人短剧免费在线观看",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "liz09.com",
+        "ok": true,
+        "status": 200,
+        "title": "荔枝短剧官网liz01.com_AI短剧、AI魔改、真人短剧免费在线观看",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "liz10.com",
+        "ok": true,
+        "status": 200,
+        "title": "荔枝短剧官网liz01.com_AI短剧、AI魔改、真人短剧免费在线观看",
+        "reason": "可达·品牌匹配"
+      },
+      {
+        "host": "web.tinxss.com",
+        "ok": false,
+        "status": 200,
+        "title": "合作伙伴 - 优质合作资源导航",
+        "reason": "品牌不符（title=合作伙伴 - 优质合作资源导航）"
+      }
+    ]
+  },
+  "mama": {
+    "name": "妈妈短剧",
+    "brand": "妈妈",
+    "config_hosts": [
+      "mamatest.shop",
+      "mamaduanju.com"
+    ],
+    "hosts": [
+      "mamatest.shop",
+      "mamaduanju.com"
+    ],
+    "available": [],
+    "checked_at": "2026-12-12 00:21:39",
+    "discovered": [],
+    "probe": [
+      {
+        "host": "mamatest.shop",
+        "ok": false,
+        "status": 0,
+        "title": "",
+        "reason": "连不上：_ssl.c:1015: The handshake operation timed out"
+      },
+      {
+        "host": "mamaduanju.com",
+        "ok": false,
+        "status": 0,
+        "title": "",
+        "reason": "连不上：[Errno 11004] getaddrinfo failed"
+      }
+    ]
+  }
+}
