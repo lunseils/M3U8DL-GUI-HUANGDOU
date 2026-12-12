@@ -590,6 +590,9 @@ internal static partial class McpDebugServer
             ["episodeRoute"] = p.EpisodeRoute,
             ["episodeSelector"] = p.EpisodeSelector,
             ["epStart"] = p.EpStart,
+            // 两个「不导航取址」开关：排查「详情页为什么不出地址」时先看这两项
+            ["prefetch"] = p.Prefetch,
+            ["sourceHarvest"] = p.SourceHarvest,
             ["crawl"] = new JsonObject
             {
                 ["concurrency"] = p.Concurrency,

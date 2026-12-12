@@ -1436,36 +1436,24 @@ internal sealed partial class BrowserSession : IDisposable
         var detailHits = LastDetail is null ? 0 : HarvestDetailPlays(LastDetail);
         if (detailHits > 0) Log.Debug("详情", $"详情页播放源新增 {detailHits} 条（其余集靠播放接口 / 预取补齐，缺的再点「补漏」）");
 
-        // ⑤b 单集站：整部剧只有 1 集时，「逐集导航」本来就等价于「打开那一集」，
-        //     而一键分析不导航 → 这类站永远 0 条，只能让用户自己打开播放页再点补漏。
-        //     17RIP 就是这种站（每条「剧」就是一集视频，入口只有一个「正片」）。
-        //     这里只用 HTTP 取那一页的源码（不动浏览器、不点播放），挖到清单就入库：
-        //     代价是 1 次请求，收益是单集站真正能一键出结果。
-        if (detailHits == 0 && LastDetail is { Total: 1 } && !ct.IsCancellationRequested)
+        // ⑤b 详情页直取：真清单写在这一集「播放页的源码」里，就用 HTTP 把每集播放页取回来挖，
+        //     全程不导航、不点播放 —— 用户停在详情页点一下「一键分析」就该拿到地址。
+        //     两类站走这里：
+        //       ① 档案登记 sourceHarvest 的站（17RIP：每条「剧」就是一集视频，入口只有一条「正片」；
+        //          清单写在播放页的 var player_aaaa 里，而播放器跑在 jx 解析器 iframe 中，
+        //          点播放本页一条请求都不发 —— CDP 嗅探永远等不到）；
+        //       ② 整部剧只有 1 集的单集站（没登记也试一次：代价只有 1 次请求）。
+        //     以前这里写死了「Total == 1 且只取第 1 集」，一旦站点把「线路/正片」列成两条就被跳过；
+        //     现在按「档案开关 + 每集一条入口」来跑，单集站与多线路站都不再漏。
+        var srcHits = 0;
+        if (detailHits == 0 && LastDetail is { } srcDetail && !ct.IsCancellationRequested)
         {
-            var only = LastDetail.Links.FirstOrDefault(l => l.Ep == 1 && l.Url.Length > 0);
-            var onlyUrl = only.Url ?? "";
-            if (onlyUrl.Length > 0 && !string.Equals(onlyUrl.TrimEnd('/'), (beforeReload.Url ?? "").TrimEnd('/'),
-                                                     StringComparison.OrdinalIgnoreCase))
+            var srcProfile = SiteProfiles.For(srcDetail.Url) ?? SiteProfiles.Default;
+            if (srcProfile.SourceHarvest || srcDetail.Total == 1)
             {
-                var profile = SiteProfiles.For(onlyUrl) ?? SiteProfiles.Default;
-                var urls = await FetchEpMediaAsync(onlyUrl, _sniffer.DefaultUserAgent,
-                                                   Math.Min(profile.EpisodeTimeoutMs, 12_000), ct);
-                if (urls.Count > 0)
-                {
-                    var series = _sniffer.SeriesName;
-                    var name = series.Length > 0 ? $"{series} 第01集" : "第01集";
-                    var added = 0;
-                    foreach (var u in urls.Take(2))
-                        if (_sniffer.Add("html", u, ["Referer: " + onlyUrl], "单集直取", name: name,
-                                         pageUrl: onlyUrl, episode: 1, episodeTo: 1, epAuthoritative: true) is not null)
-                            added++;
-                    if (added > 0)
-                        Log.Key("详情", $"单集站：已在那一集的播放页源码里取到 {added} 条地址"
-                                        + $"（{AnalysisLog.OneLine(onlyUrl, 80)}）");
-                    else Log.Debug("详情", "单集站：挖到的地址都没入库（可能不是本条剧的清单）");
-                }
-                else Log.Debug("详情", $"单集站：播放页源码里没有 m3u8（{AnalysisLog.OneLine(onlyUrl, 90)}）· 需打开该页点「补漏」");
+                try { srcHits = await HarvestEpisodeSourcesAsync(srcDetail, srcProfile, ct); }
+                catch (OperationCanceledException) { }
+                catch (Exception ex) { Log.Debug("详情", "详情页直取失败：" + AnalysisLog.OneLine(ex.Message, 120)); }
             }
         }
 
@@ -1514,8 +1502,13 @@ internal sealed partial class BrowserSession : IDisposable
         //     同源 fetch、自动带 Cookie、站点自己补设备头，拿回来的就是带签名的真清单，
         //     第 1 集与第 N 集完全等价（实现见 EpisodeApis）。
         //     这是全流程成功率最高的一条通道，所以放在最前面。
+        // 源码直取已经把整季拿全的站（17RIP）不必再问播放接口：这类站根本没有下发地址的接口，
+        // 每问一次只是把「通用适配器探测」白跑一遍（实测多花 0.6~1 秒，日志里只有一行「未识别」）。
+        var srcComplete = srcHits > 0 && LastDetail is { Total: > 0 }
+                          && _sniffer.CoveredEpisodes().Count >= LastDetail.Total
+                          && (SiteProfiles.For(LastDetail.Url)?.SourceHarvest ?? false);
         var apiHits = 0;
-        if (LastDetail is not null && !_singleEpisode && !ct.IsCancellationRequested)
+        if (LastDetail is not null && !_singleEpisode && !srcComplete && !ct.IsCancellationRequested)
         {
             try { apiHits = await HarvestPlaybackApiAsync(LastDetail, ct); }
             catch (OperationCanceledException) { }

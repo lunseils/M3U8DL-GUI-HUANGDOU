@@ -801,6 +801,90 @@ internal sealed partial class BrowserSession
         return added;
     }
 
+    /// <summary>详情页直取一次最多排几集（防呆：别把几千条入口全排进队列）。</summary>
+    const int MaxSourceEps = 60;
+
+    /// <summary>
+    /// 详情页直取：把每一集「播放页」的源码用 HTTP 取回来，挖出清单入库。
+    /// <para>
+    /// <b>为什么需要它</b>：有一类站的真清单只写在播放页的播放配置里（17RIP 的
+    /// <c>var player_aaaa={…"url":"…index.m3u8"}</c>），而详情页 HTML 里一条 m3u8 都没有；
+    /// 更麻烦的是播放器跑在第三方解析器 iframe 里（<c>jx.*.com/m3u8/?url=…</c>），
+    /// 点「播放」只会让那个 iframe 自己跑，本页一条请求都不发 —— CDP 嗅探永远等不到。
+    /// 所以只能「自己去取播放页的源码」，全程不导航、不点播放：
+    /// 用户停在详情页点一下「一键分析」，地址就该出来。
+    /// </para>
+    /// <para>
+    /// 每集的 Referer 必须是<b>这一集自己的播放页</b>：CDN 按 Referer 校验盗链，统一填详情页会 403；
+    /// 收尾的 <c>RelabelByReferer</c> 也靠它反推集号（统一填详情页会把整季压成第 1 集）。
+    /// </para>
+    /// </summary>
+    async Task<int> HarvestEpisodeSourcesAsync(SeriesDetail detail, SiteProfile profile, CancellationToken ct)
+    {
+        var have = _sniffer.CoveredEpisodes();
+        var eps = detail.Links
+            .Where(l => l.Ep > 0 && l.Url.Length > 0)
+            .GroupBy(l => l.Ep).Select(g => g.First())
+            .Where(l => !have.Contains(l.Ep))
+            .OrderBy(l => l.Ep)
+            .Take(MaxSourceEps)
+            .ToList();
+        // 详情页自己就是第 1 集时不去取自己（那等于把已经打开的页面再下回来一遍）
+        var self = NormUrl(detail.Url);
+        eps.RemoveAll(l => NormUrl(l.Url) == self);
+        if (eps.Count == 0) return 0;
+
+        var series = _sniffer.SeriesName;
+        var timeout = Math.Min(profile.EpisodeTimeoutMs, 15_000);
+        // 站点并发上限给到 8，但这类「取一页 HTML」是纯 IO，仍然限制在 4 以内：
+        // 再高只会把站点的风控/限速触发起来（实测 17RIP 并发 6 反而更容易拿到空页）
+        var gate = new SemaphoreSlim(Math.Clamp(profile.Concurrency, 1, 4));
+        var missed = new List<int>();
+        var added = 0;
+
+        Log.Debug("详情", $"详情页直取：按播放页源码取址 {eps.Count} 集"
+                          + $"（{string.Join(",", eps.Take(10).Select(e => e.Ep))}{(eps.Count > 10 ? "…" : "")}）");
+
+        var tasks = eps.Select(async e =>
+        {
+            await gate.WaitAsync(ct);
+            try
+            {
+                if (ct.IsCancellationRequested) return;
+                var urls = await FetchEpMediaAsync(e.Url, _sniffer.DefaultUserAgent, timeout, ct);
+                if (urls.Count == 0) { lock (missed) missed.Add(e.Ep); return; }
+                var name = series.Length > 0 ? $"{series} 第{e.Ep:00}集" : $"第{e.Ep:00}集";
+                var n = 0;
+                // 一页给多条（master + 子清单、多线路镜像）时只取前 2 条：再多也是同一集的镜像
+                foreach (var u in urls.Take(2))
+                    if (_sniffer.Add("html", u, ["Referer: " + e.Url], "详情直取", name: name,
+                                     pageUrl: e.Url, episode: e.Ep, episodeTo: e.Ep,
+                                     epAuthoritative: true) is not null)
+                        n++;
+                if (n == 0) lock (missed) missed.Add(e.Ep);
+                Interlocked.Add(ref added, n);
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                lock (missed) missed.Add(e.Ep);
+                Log.Debug("详情", $"第 {e.Ep} 集播放页取源失败：{AnalysisLog.OneLine(ex.Message, 90)}");
+            }
+            finally { gate.Release(); }
+        }).ToList();
+        await Task.WhenAll(tasks);
+        gate.Dispose();
+
+        if (added > 0)
+            Log.Key("详情", $"详情页直取：{eps.Count} 集播放页源码里取到 {added} 条地址"
+                            + (missed.Count > 0
+                                ? $"（{missed.Count} 集没挖到：{string.Join(",", missed.OrderBy(x => x).Take(8))}）"
+                                : " · 已拿全"));
+        else if (missed.Count > 0)
+            Log.Debug("详情", $"详情页直取：{missed.Count} 集播放页源码里都没有 m3u8 · 需打开该页点「补漏」");
+        return added;
+    }
+
     /// <summary>
     /// ⑤b 播放接口逐集直读：把原项目油猴脚本那套「不碰播放器、直接问接口要地址」的做法
     /// 原生实现进一键分析（见 <see cref="EpisodeApis"/>）。返回新增条数。

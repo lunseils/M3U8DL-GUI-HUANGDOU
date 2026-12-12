@@ -248,7 +248,8 @@
         "episodeTimeoutMs": 10000,
         "settleMs": 600
       },
-      "note": "苹果CMS 模板，每条「剧」就是一集视频（分集清单里只有一条「正片」）→ 单集站。实测 2026-12-12：播放页源码里的 var player_aaaa 直接给清单地址（hsm3.*/…/index.m3u8），而播放器 iframe 是 jx.bfhsck.com 的解析器（/m3u8/?url=<真清单>）——点播放只会让那个 iframe 自己跑，本页一条流都不发。所以取址走「本页源码直取 / 单集直取」，不点播放、也不等 CDP 嗅探。广告为 APP 下载浮层/弹窗，另有 #buffer / #install 两个 0×0 自加载 iframe（点击劫持容器，弹窗靠 NewWindowRequested 拦截）。"
+      "sourceHarvest": true,
+      "note": "苹果CMS 模板，每条「剧」就是一集视频（分集清单里只有一条「正片」）。实测 2026-12-12：播放页源码里的 var player_aaaa 直接给清单地址（hsm3.*/…/index.m3u8），而播放器 iframe 是 jx.bfhsck.com 的解析器（/m3u8/?url=<真清单>）——点播放只会让那个 iframe 自己跑，本页一条流都不发。所以标记 sourceHarvest：详情页点「一键分析」时用 HTTP 把每集播放页源码取回来取址（不导航、不点播放），详情页 HTML 里本来一条 m3u8 都没有。广告为 APP 下载浮层/弹窗，另有 #buffer / #install 两个 0×0 自加载 iframe（点击劫持容器，弹窗靠 NewWindowRequested 拦截）。"
     },
     {
       "id": "huangtao",

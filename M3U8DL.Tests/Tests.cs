@@ -921,6 +921,18 @@ internal static class Tests
         Check("整季预取：默认档位是关闭（新登记的站点不会意外开预取）",
             SiteProfiles.Default.Prefetch == false);
 
+        // 详情页直取（sourceHarvest）：真清单只写在「播放页源码」里的站，
+        // 详情页 HTML 一条 m3u8 都没有，播放器还跑在第三方解析器 iframe 里（点播放本页不发流）。
+        // 这类站只能在详情页用 HTTP 把播放页取回来挖地址 —— 需求「在详情页就可以获取链接」。
+        Check("详情页直取：17RIP 开着（清单写在播放页的 var player_aaaa 里）",
+            SiteProfiles.For("https://17rip.com/voddetail/70995.html")?.SourceHarvest == true,
+            SiteProfiles.For("https://17rip.com/voddetail/70995.html")?.SourceHarvest.ToString() ?? "(null)");
+        Check("详情页直取：黄桃没开（地址由播放接口下发，取播放页源码也挖不到）",
+            SiteProfiles.For("https://aihuangdou.com/drama/34190/")?.SourceHarvest == false,
+            SiteProfiles.For("https://aihuangdou.com/drama/34190/")?.SourceHarvest.ToString() ?? "(null)");
+        Check("详情页直取：默认档位是关闭（新登记的站点不会意外多打一轮请求）",
+            SiteProfiles.Default.SourceHarvest == false);
+
         // 分集模板：黄桃是 /video/{id}/{ep}/，第 1 集省略集号
         const string htPage = "https://aihuangdou.com/drama/34190/";
         var ht = SiteProfiles.For(htPage);

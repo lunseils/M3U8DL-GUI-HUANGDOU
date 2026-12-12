@@ -52,6 +52,17 @@ internal sealed record SiteProfile(
     /// </para>
     /// </summary>
     bool Prefetch,
+    /// <summary>
+    /// 「分集播放页的源码里就有清单」：允许在<b>详情页</b>上用 HTTP 把每一集播放页取回来挖 m3u8，
+    /// 不导航、不点播放（配置项：<c>"sourceHarvest": true</c>）。
+    /// <para>
+    /// 与 <see cref="Prefetch"/> 的区别是「地址写在哪个页面上」：Prefetch 找的是<b>详情/分集页 HTML</b>
+    /// 里的 hls（57 短剧、橙果），本项找的是<b>播放页源码</b>里的播放配置（17RIP 的
+    /// <c>var player_aaaa={…url:"…m3u8"}</c>）。后者不能靠 CDP 嗅探拿到：播放器跑在
+    /// 第三方解析器 iframe 里，本页一条请求都不发，点播放等于白等。
+    /// </para>
+    /// </summary>
+    bool SourceHarvest,
     string Note)
 {
     /// <summary>日志 / MCP 里的一行摘要。</summary>
@@ -87,7 +98,7 @@ internal static class SiteProfiles
     /// <summary>配置里的默认值（文件缺失时也用这一份，保证任何情况下都能跑）。</summary>
     static readonly SiteProfile DefaultValue = new(
         "default", "默认", [], [], "", "auto", "", "", "", "", false, SiteAdRules.Empty,
-        3, 20000, 800, false, "未配置的站点：并发 3、单集 20 秒、静默 800ms");
+        3, 20000, 800, false, false, "未配置的站点：并发 3、单集 20 秒、静默 800ms");
 
     public static SiteProfile Default => DefaultValue;
 
@@ -206,6 +217,8 @@ internal static class SiteProfiles
         // prefetch: "on" 才开启整季预取；"off" / 缺省一律关闭（默认关闭是刻意的，见 SiteProfile.Prefetch）
         var prefetchText = Str(e, "prefetch").Trim().ToLowerInvariant();
         var prefetch = prefetchText.Length == 0 ? fallback.Prefetch : prefetchText is "on" or "true" or "yes" or "1";
+        // sourceHarvest: 默认继承 defaults（一般是关）；站点显式写 true 才启用
+        var sourceHarvest = Bool(e, "sourceHarvest", fallback.SourceHarvest);
 
         return new SiteProfile(
             id.Length > 0 ? id : fallback.Id,
@@ -224,6 +237,7 @@ internal static class SiteProfiles
             Math.Clamp(timeout, 3000, 60000),
             Math.Clamp(settle, 200, 5000),
             prefetch,
+            sourceHarvest,
             note);
     }
 
