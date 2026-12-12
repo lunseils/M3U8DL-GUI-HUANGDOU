@@ -230,7 +230,7 @@ FAKE_EXE="../Fake/publish/FakeDownloader.exe" ./bin/Debug/net10.0-windows/M3U8DL
 | `browser-extension/config/` | 站点侧的**全部**差异：`site-profiles.json` / `episode-apis.json` / `playback-grants.json` / `site-domains.json`、12 份站点脚本、站点图标 |
 | `tools/fetch-tools.ps1` | 下载并校验随包工具（RE / yt-dlp / ffmpeg），生成 `tools.lock.json` |
 | `tools/analyze_orchestrator.py` | 逐站回归编排：`--site` / `--all` / `--seed`（钉死剧集页，跳过首页挑剧，可无人值守跑完 JS 门站点） |
-| `tools/{probe_controls,shot_window,click_at}.py` | 原生窗口调试三件套：量控件矩形 / 整窗截图 / 坐标点击（ctypes + Pillow，不依赖 UI 自动化框架） |
+| `tools/{probe_controls,shot_window,click_at,key_at}.py` | 原生窗口调试四件套：量控件矩形 / 整窗截图 / 坐标点击（可指定左/右键）/ 发送按键（Esc 等，用来验证「关菜单但不关抽屉」这类交互），ctypes + Pillow，不依赖 UI 自动化框架 |
 | `M3U8DL/Controls/` | 自绘控件：圆角卡片、阴影宿主、开关、徽标、带进度条的表格 |
 | `M3U8DL.Tests/` | 回归测试（含反射式访问私有成员的契约测试、`--probe` 站点排障、`--only=perf` 卡顿探针） |
 | `Fake/` | 假下载引擎，供测试注入各种失败场景 |

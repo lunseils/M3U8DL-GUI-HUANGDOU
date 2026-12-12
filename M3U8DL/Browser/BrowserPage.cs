@@ -1849,7 +1849,9 @@ internal sealed class BrowserPage : Panel
         var logTop = _logPanel.Height > 0
             ? _logPanel.Top
             : ClientSize.Height - AnalysisLogPanel.HeaderBarHeight;
-        var h = Math.Max(220, Math.Min(logTop, r.Bottom) - top);
+        // 上限（而非下限）是日志条上沿：宁可在极端矮窗口里收窄抽屉，也不许盖住日志条。
+        var avail = Math.Min(logTop, r.Bottom) - top;
+        var h = Math.Max(160, avail);
         _drawer.Size = new Size(w, h);
         // 右边缘与结果列的右边缘对齐：多出来的宽度（minWidth 兜底）全往左伸
         _drawer.Location = new Point(Math.Max(0, r.Right - w), top);

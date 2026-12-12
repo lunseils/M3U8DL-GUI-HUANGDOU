@@ -404,33 +404,6 @@ internal sealed partial class BrowserSession
         }.ToJsonString();
     }
 
-    /// <summary>
-    /// 网络条件模拟（DevTools「Network conditions」：离线 / 限速）。
-    /// 排查「同一地址在弱网下播放器直接放弃」这类问题时，这是唯一能复现的手段。
-    /// </summary>
-    public async Task<string> ThrottleAsync(bool offline, int latencyMs, int downloadKbps, int uploadKbps)
-    {
-        var payload = new JsonObject
-        {
-            ["offline"] = offline,
-            ["latency"] = Math.Max(0, latencyMs),
-            // CDP 用字节/秒，-1 表示不限制
-            ["downloadThroughput"] = downloadKbps <= 0 ? -1 : downloadKbps * 1024 / 8,
-            ["uploadThroughput"] = uploadKbps <= 0 ? -1 : uploadKbps * 1024 / 8,
-        };
-        await Call("Network.emulateNetworkConditions", payload.ToJsonString());
-        var restored = !offline && latencyMs <= 0 && downloadKbps <= 0 && uploadKbps <= 0;
-        return new JsonObject
-        {
-            ["offline"] = offline,
-            ["latencyMs"] = latencyMs,
-            ["downloadKbps"] = downloadKbps,
-            ["uploadKbps"] = uploadKbps,
-            ["restored"] = restored,
-            ["hint"] = restored ? "已恢复正常网络" : "条件已生效，重新加载页面才会全部命中",
-        }.ToJsonString();
-    }
-
     /// <summary>URL 拦截（DevTools「Block request URL」）。验证「哪个接口其实可有可无」时非常有效。</summary>
     public async Task<string> BlockUrlsAsync(string[] patterns)
     {

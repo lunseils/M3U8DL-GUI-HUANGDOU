@@ -247,6 +247,12 @@ internal class PillButton : Control
     /// <summary>图标与文字之间的间距。</summary>
     const int GlyphGap = 6;
 
+    /// <summary>
+    /// ▾ 用的字形字体。<b>静态共享</b>：按钮每次重绘都 new 一个 Font 会持续产生 GDI 对象，
+    /// 悬停 / 焦点闪烁时一秒就是几十个；字体是不可变的，全进程一份足够。
+    /// </summary>
+    static readonly Font GlyphFont = new("Segoe MDL2 Assets", 9F);
+
     /// <summary>后台站点脚本是否在跑（▾ 右上角画状态点）。</summary>
     internal bool Busy;
 
@@ -387,8 +393,7 @@ internal class PillButton : Control
 
         if (HasCaretZone)
         {
-            using var glyph = new Font("Segoe MDL2 Assets", 9F);
-            TextRenderer.DrawText(g, CaretUp ? "\uE70E" : "\uE70D", glyph,
+            TextRenderer.DrawText(g, CaretUp ? "\uE70E" : "\uE70D", GlyphFont,
                 new Rectangle(textRight, 0, caretZone, Height),
                 Light ? Color.FromArgb(95, 99, 104) : Color.White,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);

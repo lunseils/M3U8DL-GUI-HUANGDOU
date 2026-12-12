@@ -14,6 +14,10 @@
 !/CHANGELOG.md
 !/LICENSE
 !/M3U8DL.sln
+# 发布脚本也入库：README / CHANGELOG 都在教运行 build.ps1 / refresh.ps1，
+# 白名单漏了它俩，clone 下来的人就没法按文档出包。
+!/build.ps1
+!/refresh.ps1
 !/M3U8DL/
 !/M3U8DL.Tests/
 !/Fake/

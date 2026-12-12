@@ -3,6 +3,13 @@
   <ItemGroup>
     <!-- 内置浏览器：WebView2 Runtime 由系统提供（Win10/11 普遍已自带），此包只包含托管程序集 -->
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
+    <!--
+      单文件发布（PublishSingleFile=true）会自动打开 EnableSingleFileAnalyzer，SDK 随后悄悄
+      注入 Microsoft.NET.ILLink.Tasks；普通 build / test 不注入。于是「两种模式两张依赖图」，
+      锁文件写给谁都不对：写普通版 → build.ps1 发布时 NU1004；写发布版 → 先 build 再发布也 NU1004。
+      显式钉住它，两条路径的图恒等；只作分析器用，不进产物。
+    -->
+    <PackageReference Include="Microsoft.NET.ILLink.Tasks" Version="10.0.7" PrivateAssets="all" />
   </ItemGroup>
 
   <ItemGroup>
@@ -12,7 +19,9 @@
            browser-extension\config\*.js + index.json
            browser-extension\sites.js（内置站点适配器：补「没有 config 脚本的站」这个空白，
                                     漏掉它适配器会静默失效，只在仓库内调试时才"看起来能用"）
-           userscripts\短剧站去广告.user.js -->
+           userscripts\短剧站去广告.user.js
+         注意：这些条目只保证「编译输出目录」里有；发布目录还有一层清理陷阱，
+         由文件末尾的 <c>ResyncRuntimeAssets</c> 目标兜底，原因写在那里。 -->
     <None Include="..\browser-extension\config\*.js"
           Link="browser-extension\config\%(Filename)%(Extension)"
           CopyToOutputDirectory="PreserveNewest" />
@@ -52,6 +61,42 @@
           CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <!--
+    发布收尾：把「内置浏览器运行时按路径读的资产」再同步一遍。
+    只靠上面的 CopyToOutputDirectory 不够 —— 发布时的复制默认 SkipUnchangedFiles，
+    第二次往同一个 -o 目录发布，这些文件没被复制、也就不在本轮写入清单里，
+    MSBuild 会按 obj\...\PublishOutputs.<hash>.txt（上一轮清单）把它们当过期产物删掉：
+    publish\userscripts\*.user.js、publish\browser-extension\config\* 会被清空（可稳定复现）。
+    CI 每次都是干净目录所以看不出来，只有本机反复 build.ps1 / refresh.ps1 才会踩到，
+    而本机那套目录正是桌面快捷方式实际运行的那份 —— 于是「解压/发布出来就是缺脚本」。
+    这里用 SkipUnchangedFiles=false 在清理之后补一次覆盖，发布目录恒定完整。
+  -->
+  <Target Name="ResyncRuntimeAssets" AfterTargets="Publish">
+    <ItemGroup>
+      <_Userscript Include="..\userscripts\*.user.js" />
+      <_SiteJs Include="..\browser-extension\sites.js" />
+      <_ConfigJs Include="..\browser-extension\config\*.js" />
+      <_ConfigJson Include="..\browser-extension\config\*.json" />
+      <_ConfigIcon Include="..\browser-extension\config\site-icons\*.png" />
+    </ItemGroup>
+    <MakeDir Directories="$(PublishDir)userscripts;$(PublishDir)browser-extension\config\site-icons" />
+    <Copy SourceFiles="@(_Userscript)"
+          DestinationFiles="@(_Userscript->'$(PublishDir)userscripts\%(Filename)%(Extension)')"
+          SkipUnchangedFiles="false" />
+    <Copy SourceFiles="@(_SiteJs)"
+          DestinationFiles="@(_SiteJs->'$(PublishDir)browser-extension\sites.js')"
+          SkipUnchangedFiles="false" />
+    <Copy SourceFiles="@(_ConfigJs)"
+          DestinationFiles="@(_ConfigJs->'$(PublishDir)browser-extension\config\%(Filename)%(Extension)')"
+          SkipUnchangedFiles="false" />
+    <Copy SourceFiles="@(_ConfigJson)"
+          DestinationFiles="@(_ConfigJson->'$(PublishDir)browser-extension\config\%(Filename)%(Extension)')"
+          SkipUnchangedFiles="false" />
+    <Copy SourceFiles="@(_ConfigIcon)"
+          DestinationFiles="@(_ConfigIcon->'$(PublishDir)browser-extension\config\site-icons\%(Filename)%(Extension)')"
+          SkipUnchangedFiles="false" />
+  </Target>
+
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
@@ -76,6 +121,13 @@
       升级依赖后执行 restore 并加 force-evaluate，提交更新后的锁文件。
     -->
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <!--
+      声明 RID 池，锁文件才会同时含「框架段」和「win-x64 段」：
+      不声明时 `dotnet build`（无 -r）会按纯框架重写锁文件、把 win-x64 段抹掉，
+      紧接着 `build.ps1` 的 `-r win-x64 -p:RestoreLockedMode=true` 就报 NU1004 —— 循环失败。
+      发布命令照旧显式带 -r win-x64，这里只用来稳定锁文件内容。
+    -->
+    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
   </PropertyGroup>
 
 </Project>

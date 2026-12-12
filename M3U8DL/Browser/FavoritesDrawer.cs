@@ -378,10 +378,10 @@ internal sealed class FavoritesDrawer : Panel
     internal int SiteTileCountForTest => _sitePool.Count(v => v.Visible);
     /// <summary>自动化验证用：条目右键菜单的项（顺序即显示顺序）。</summary>
     internal string[] RowMenuItemsForTest =>
-        _rowMenu.Items.OfType<ToolStripMenuItem>().Select(i => i.Text).ToArray();
+        _rowMenu.Items.OfType<ToolStripMenuItem>().Select(i => i.Text ?? string.Empty).ToArray();
     /// <summary>自动化验证用：空白右键菜单的项。</summary>
     internal string[] BlankMenuItemsForTest =>
-        _blankMenu.Items.OfType<ToolStripMenuItem>().Select(i => i.Text).ToArray();
+        _blankMenu.Items.OfType<ToolStripMenuItem>().Select(i => i.Text ?? string.Empty).ToArray();
     /// <summary>自动化验证用：其中真正带上站点图标的格数（＝字母块数应为 0）。</summary>
     internal int SiteIconCountForTest => _sitePool.Count(v => v.Visible && v.HasIconForTest);
     /// <summary>自动化验证用：第 i 行收藏的根控件 —— 测试要给它发真实鼠标消息。</summary>

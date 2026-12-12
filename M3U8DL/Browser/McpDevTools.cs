@@ -89,35 +89,8 @@ internal static partial class McpDebugServer
                 },
             });
 
-        yield return Tool("net_har",
-            "导出 HAR 1.2（等价于开发者工具「Save all as HAR」）。默认只回摘要，savePath 可落盘完整文件。",
-            new JsonObject
-            {
-                ["type"] = "object",
-                ["properties"] = new JsonObject
-                {
-                    ["contains"] = new JsonObject { ["type"] = "string", ["description"] = "只导出 URL 含此文字的条目" },
-                    ["includeBodies"] = new JsonObject { ["type"] = "boolean", ["description"] = "是否内联响应体，默认 false" },
-                    ["savePath"] = new JsonObject { ["type"] = "string", ["description"] = "保存到的绝对路径（.har）；不填则返回摘要与 JSON 片段" },
-                },
-            });
-
         yield return Tool("net_clear", "清空 Network 面板记录（不影响已嗅探的媒体结果）。",
             new JsonObject { ["type"] = "object" });
-
-        yield return Tool("net_throttle",
-            "网络条件（Network conditions）：离线 / 加延迟 / 限速。用于复现弱网下播放器放弃加载的问题。全 0 即恢复。",
-            new JsonObject
-            {
-                ["type"] = "object",
-                ["properties"] = new JsonObject
-                {
-                    ["offline"] = new JsonObject { ["type"] = "boolean", ["description"] = "是否断网，默认 false" },
-                    ["latencyMs"] = new JsonObject { ["type"] = "integer", ["description"] = "附加延迟毫秒" },
-                    ["downloadKbps"] = new JsonObject { ["type"] = "integer", ["description"] = "下行限制 KB/s，0 为不限" },
-                    ["uploadKbps"] = new JsonObject { ["type"] = "integer", ["description"] = "上行限制 KB/s，0 为不限" },
-                },
-            });
 
         yield return Tool("block_urls",
             "拦截指定 URL（Network → Block request URL），支持 * 通配。用于验证「哪个接口其实可有可无」。",
@@ -305,9 +278,7 @@ internal static partial class McpDebugServer
             case "net_list": return NetList(args);
             case "net_detail": return NetDetail(args);
             case "net_body": return NetBody(args);
-            case "net_har": return NetHar(args);
             case "net_clear": return ClearNetLog();
-            case "net_throttle": return NetThrottle(args);
             case "block_urls": return BlockUrls(args);
             case "console_list": return ConsoleList(args);
             case "console_eval": return ConsoleEval(args);
@@ -400,8 +371,10 @@ internal static partial class McpDebugServer
             {
                 ["elements"] = new JsonArray("dom_query", "dom_html", "computed_style", "dom_highlight", "dom_scroll"),
                 ["console"] = new JsonArray("console_list", "console_eval", "console_clear"),
-                ["network"] = new JsonArray("net_list", "net_detail", "net_body", "net_har", "net_clear",
-                                            "net_throttle", "block_urls"),
+                // net_har / net_throttle 已下线：前者等于「把整份请求表导出成文件」，
+                // 与 net_body + cdp_call 完全重复，且多一条任意文件写入口；
+                // 后者只模拟弱网，与「抓得准不准」无关。爬取链路的网络面板只留读与拦截。
+                ["network"] = new JsonArray("net_list", "net_detail", "net_body", "net_clear", "block_urls"),
                 ["application"] = new JsonArray("app_storage"),
                 ["performance"] = new JsonArray("perf_metrics"),
                 ["emulation"] = new JsonArray("set_emulation", "clear_emulation", "screenshot"),
@@ -617,31 +590,6 @@ internal static partial class McpDebugServer
             "。写到别处等于允许外部进程借截图/HAR 覆盖任意文件，已拒绝：" + full);
     }
 
-    static string NetHar(JsonElement args)    {
-        var s = Current ?? throw new Exception("内置浏览器尚未打开");
-        var har = s.NetLog.ToHar(ArgStr(args, "contains", ""), ArgBool(args, "includeBodies", false), out var count);
-        var savePath = ArgStr(args, "savePath", "").Trim();
-        if (savePath.Length > 0)
-        {
-            savePath = SafeWritePath(savePath, ".har");
-            File.WriteAllText(savePath, har, System.Text.Encoding.UTF8);
-            return new JsonObject
-            {
-                ["saved"] = savePath,
-                ["entries"] = count,
-                ["bytes"] = System.Text.Encoding.UTF8.GetByteCount(har),
-                ["hint"] = "可直接拖进 Chrome DevTools 的 Network 面板或 HAR Analyzer 查看。",
-            }.ToJsonString();
-        }
-        // 不回整份 HAR：几百条事务带正文时能到几 MB，等于把一次工具调用变成一次大文件传输
-        return new JsonObject
-        {
-            ["entries"] = count,
-            ["bytes"] = System.Text.Encoding.UTF8.GetByteCount(har),
-            ["preview"] = har.Length > 2000 ? har[..2000] + "…" : har,
-            ["hint"] = "需要完整文件就再调一次并给 savePath。",
-        }.ToJsonString();
-    }
 
     static string ConsoleList(JsonElement args)
     {
@@ -741,15 +689,6 @@ internal static partial class McpDebugServer
         var selector = ArgStr(args, "selector", "");
         if (selector.Length == 0) throw new Exception("selector 不能为空");
         return OnUiReadLong(s => s.ScrollIntoViewAsync(selector), 30, "滚动到元素");
-    }
-
-    static string NetThrottle(JsonElement args)
-    {
-        var offline = ArgBool(args, "offline", false);
-        var latency = ArgInt(args, "latencyMs", 0);
-        var down = ArgInt(args, "downloadKbps", 0);
-        var up = ArgInt(args, "uploadKbps", 0);
-        return OnUiReadLong(s => s.ThrottleAsync(offline, latency, down, up), 20, "设置网络条件");
     }
 
     static string BlockUrls(JsonElement args)
