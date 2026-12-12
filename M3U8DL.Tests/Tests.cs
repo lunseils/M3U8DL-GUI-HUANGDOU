@@ -493,13 +493,21 @@ internal static class Tests
 
             f.SelectPage(0);
             browser = (Control?)GetField(f, "browserPage");
-            Check("双页：切到浏览器页时懒创建并显示、下载页隐藏",
-                  browser is { Visible: true } && download is { Visible: false },
+            // 2026-12-12 起切页不再用 Visible 开关：WebView2 一旦 Visible=false，Chromium 会把
+            // 该页降频甚至暂停渲染，正在跑的一键分析会卡住。两个页面现在都常驻可见，
+            // 谁在前靠 Z 序（GetChildIndex 越小越靠前）。
+            static bool InFront(Control? front, Control? back) =>
+                front is not null && back is not null && front.Parent is not null &&
+                ReferenceEquals(front.Parent, back.Parent) &&
+                front.Parent.Controls.GetChildIndex(front) < front.Parent.Controls.GetChildIndex(back);
+
+            Check("双页：切到浏览器页时懒创建，两页都保持可见、浏览器页在前",
+                  browser is { Visible: true } && download is { Visible: true } && InFront(browser, download),
                   $"browser={browser?.Visible}, download={download?.Visible}");
 
             f.SelectPage(1);
-            Check("双页：切回下载页后浏览器页隐藏、队列页恢复",
-                  browser is { Visible: false } && download is { Visible: true },
+            Check("双页：切回下载页后两页仍可见、队列页在前",
+                  browser is { Visible: true } && download is { Visible: true } && InFront(download, browser),
                   $"browser={browser?.Visible}, download={download?.Visible}");
 
             // 切到下载页不应销毁浏览器页：再切回去还是同一个对象（不重新初始化 WebView2）
@@ -524,6 +532,16 @@ internal static class Tests
                 host.Show();
                 bpage.CreateControl();
                 Application.DoEvents();
+
+                // 设置项「日志栏默认收起」：构造时传 true，日志条一创建就只剩工具栏一行。
+                // 面板自己不会在后续布局里被撑回去（FitHeight 对收起态直接跳过）。
+                using (var collapsedPage = new M3U8DL.Browser.BrowserPage(
+                           _ => (0, new List<string>()), null, _ => false, logCollapsed: true))
+                {
+                    var barPanel = (Control?)GetField(collapsedPage, "_logPanel");
+                    Check("日志栏默认收起：构造时即为收起态（高度 = 工具栏一行）",
+                          barPanel is { Height: 34 }, $"h={barPanel?.Height}");
+                }
 
                 // 两条流：old 已在队列里，new 是新的
                 bpage.Session.Sniffer.Add("r1", "https://cdn.example/old/2/index.m3u8", [], "网络请求",
@@ -598,7 +616,10 @@ internal static class Tests
             var downloadPage2 = (Control?)GetField(f, "downloadPage");
             var browserPage2 = (Control?)GetField(f, "browserPage");
             Check("页签：点「下载队列」从浏览器页切回去（此前点不动）",
-                  downloadPage2 is { Visible: true } && browserPage2 is { Visible: false },
+                  downloadPage2 is { Visible: true } && browserPage2 is { Visible: true } &&
+                  downloadPage2.Parent is not null && ReferenceEquals(downloadPage2.Parent, browserPage2?.Parent) &&
+                  downloadPage2.Parent.Controls.GetChildIndex(downloadPage2) <
+                  downloadPage2.Parent.Controls.GetChildIndex(browserPage2!),
                   $"download={downloadPage2?.Visible}, browser={browserPage2?.Visible}");
 
             // 4) 收藏夹是抽屉（常驻面板 + 搜索过滤），不是被裁切的右键菜单
@@ -696,6 +717,19 @@ internal static class Tests
                       $"{lines} 行 / 上限 {M3U8DL.Browser.AnalysisLogPanel.MaxLinesForTest}");
                 Check("分析日志：裁剪后仍保留最新一条",
                       panel.LineCountForTest > 100, lines.ToString());
+
+                // 设置项「日志栏默认收起」走的就是 SetCollapsed：只能改日志条自身高度，
+                // 不能把面板藏成 0 高（否则用户再也点不到「展开」按钮，日志就永久看不见了）。
+                // 注意用「不挂进窗体」的实例：Dock=Fill 的面板设 Height 会被停靠布局立刻改回去，
+                // 断言就永远看不到收起态（真实面板是 Dock=Bottom，高度由自己说了算）。
+                using var bar = new M3U8DL.Browser.AnalysisLogPanel(log);
+                Check("分析日志：默认是展开态", !bar.IsCollapsed && bar.Height > 34, $"h={bar.Height}");
+                bar.SetCollapsed(true);
+                Check("分析日志：SetCollapsed(true) 收成工具栏一行",
+                      bar.IsCollapsed && bar.Height == 34, $"{bar.IsCollapsed} / h={bar.Height}");
+                bar.SetCollapsed(false);
+                Check("分析日志：SetCollapsed(false) 恢复展开（高度 > 工具栏）",
+                      !bar.IsCollapsed && bar.Height > 34, $"{bar.IsCollapsed} / h={bar.Height}");
             }
 
             f.Close();
@@ -2171,6 +2205,32 @@ internal static class Tests
                       AllControls(gWeb).OfType<CheckBox>().Any(c => c.Text.Contains("去广告")));
                 Check("不再提供「自动运行站点爬取脚本」开关",
                       !AllControls(gWeb).OfType<CheckBox>().Any(c => c.Text.Contains("自动运行")));
+                Check("内置浏览器组含「日志栏默认收起」开关",
+                      AllControls(gWeb).OfType<CheckBox>().Any(c => c.Text.Contains("日志栏默认收起")));
+
+                // 新开关放在去广告同一行的右半列：既不能压到左边那个，也不能顶出分组右边界
+                var cbAd = AllControls(gWeb).OfType<CheckBox>().First(c => c.Text.Contains("去广告"));
+                var cbLog = AllControls(gWeb).OfType<CheckBox>().First(c => c.Text.Contains("日志栏默认收起"));
+                var rowWidth = cbLog.Parent?.ClientSize.Width ?? 0;
+                Check("「日志栏默认收起」不压去广告、不顶出分组边界",
+                      rowWidth <= 0 || (cbAd.Right <= cbLog.Left && cbLog.Right <= rowWidth),
+                      $"ad.Right={cbAd.Right}, log=[{cbLog.Left},{cbLog.Right}], w={rowWidth}");
+            }
+
+            // 日志栏默认收起：默认不勾（保持原来的展开态）→ 勾上能持久化 → 另一实例读回
+            {
+                var toggles = (Dictionary<string, CheckBox>)GetField(f, "chk");
+                Check("日志栏默认收起开关默认不勾（保持展开）", !toggles["webLogCollapsed"].Checked,
+                      toggles["webLogCollapsed"].Checked.ToString());
+                toggles["webLogCollapsed"].Checked = true;
+                Call(f, "SaveSettings");
+                using var reloadedLog = new MainForm();
+                reloadedLog.Show();
+                Application.DoEvents();
+                var logBack = ((Dictionary<string, CheckBox>)GetField(reloadedLog, "chk"))["webLogCollapsed"].Checked;
+                Check("日志栏默认收起能持久化并读回", logBack, logBack.ToString());
+                toggles["webLogCollapsed"].Checked = false;
+                Call(f, "SaveSettings");
             }
 
             // 主页设置：存盘后另一实例能原样读回（房子按钮跳的就是这个值）

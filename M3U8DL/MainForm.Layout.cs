@@ -980,6 +980,21 @@ internal sealed partial class MainForm : Form
             "关掉后新页面立即恢复原样（已注入的规则会一并撤销）。");
         webLayout.Controls.Add(adBlock, 0, 0);
 
+        // 日志栏默认收起：只影响启动时的初态（以及改设置的那一刻），用户随时可点日志条
+        // 右上角的「收起 / 展开」。放在去广告同一行的右半列 —— 不新增行，分组高度不变，
+        // 也就不会把下面 7 个分组的坐标整体推下去（有一条回归测试专门盯着这组间距）。
+        var logCollapse = new CheckBox
+        {
+            Text = "日志栏默认收起", AutoSize = true, Checked = false,
+            ForeColor = Theme.TextPrimary, Font = Theme.Fonts.Body,
+            Anchor = AnchorStyles.Left, Margin = new Padding(4, 4, 0, 0),
+        };
+        chk["webLogCollapsed"] = logCollapse;
+        tips.SetToolTip(logCollapse,
+            "勾选后：程序启动时内置浏览器底部的「分析日志」只有一行工具栏，\n" +
+            "给网页区和结果列表让出高度。日志照常记录，点「展开」立刻能看到。");
+        webLayout.Controls.Add(logCollapse, 1, 0);
+
         // 主页地址：程序打开时自动打开它，左上角房子按钮也跳这里。放在本组而不是「通用设置」——
         // 它只影响内置浏览器，跟下载行为无关。
         var homeRow = new Panel { Dock = DockStyle.Fill, Margin = new Padding(4, 4, 4, 0) };
@@ -1126,6 +1141,14 @@ internal sealed partial class MainForm : Form
             if (browserPage is not null) _ = browserPage.Session.SetAdBlockAsync(on);
             else PageScripts.AdBlockEnabled = on;
             AppendLog(on ? "✅ 网页去广告：已开启（新页面自动生效）" : "网页去广告：已关闭");
+        };
+
+        // 日志栏默认收起：改完立刻套到当前面板（面板还没创建就等创建时按设置定初态）。
+        // SetCollapsed 与当前状态相同时是空操作，不会把用户手动拉开的日志条又收回去。
+        chk["webLogCollapsed"].CheckedChanged += (_, _) =>
+        {
+            if (loading) return;
+            browserPage?.SetLogCollapsed(C("webLogCollapsed"));
         };
     }
 

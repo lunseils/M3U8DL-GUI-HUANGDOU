@@ -33,7 +33,8 @@ internal sealed partial class MainForm
         if (browserPage is not null) return browserPage;
         // 第三个参数是「这条地址是否已在下载队列里」：提交前用它把重复的挑出来，
         // 避免用户再点一次提交时被队列静默跳过、却照样被切到下载页（看着像失败）。
-        browserPage = new BrowserPage(IngestFromBrowser, OnBrowserSubmitted, HasUrl)
+        // 第四个是「日志栏默认收起」：设置里勾了就让日志条一启动就是收起态。
+        browserPage = new BrowserPage(IngestFromBrowser, OnBrowserSubmitted, HasUrl, C("webLogCollapsed"))
         {
             Dock = DockStyle.Fill,
             // 常驻可见（只是被下载页盖住）：WebView2 一旦 Visible=false，Chromium 会把

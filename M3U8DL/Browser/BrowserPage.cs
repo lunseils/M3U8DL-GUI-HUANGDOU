@@ -206,18 +206,28 @@ internal sealed class BrowserPage : Panel
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public string StartupUrl { get; set; } = "";
 
+    /// <summary>
+    /// 设置里改「日志栏默认收起」后立即套到当前面板（不必重启程序）。
+    /// 只影响日志条高度；用户手动点「收起 / 展开」仍然随时可用。
+    /// </summary>
+    public void SetLogCollapsed(bool collapsed) => _logPanel.SetCollapsed(collapsed);
+
     // ---- 自动化验证用（不参与界面逻辑）----
     internal FavoritesDrawer Drawer => _drawer;
 
     public BrowserPage(Func<BridgePush, (int Added, List<string> Skipped)> ingest,
                        Action<BrowserSubmit>? onSubmitted = null,
-                       Func<string, bool>? inQueue = null)
+                       Func<string, bool>? inQueue = null,
+                       bool logCollapsed = false)
     {
         _ingest = ingest;
         _onSubmitted = onSubmitted;
         _inQueue = inQueue;
         _favorites = Favorites.Load();
         _logPanel = new AnalysisLogPanel(_session.Log);
+        // 设置 → 内置浏览器 → 「日志栏默认收起」：初态就按设置定，省得每次启动手动点。
+        // 放在挂 Requested 之前：此刻还没有宿主布局可重算，只改自身高度。
+        if (logCollapsed) _logPanel.SetCollapsed(true);
         // 日志条展开 / 收起后按比例重算一次（展开高度由比例决定，不再固定 220）
         _logPanel.Requested += ApplyLayout;
         BackColor = Color.FromArgb(247, 249, 252);

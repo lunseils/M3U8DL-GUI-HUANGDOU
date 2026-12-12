@@ -233,12 +233,21 @@ internal sealed class AnalysisLogPanel : Panel
         if (Height != h) Height = h;
     }
 
-    void Toggle()
+    void Toggle() => SetCollapsed(!IsCollapsed);
+
+    /// <summary>
+    /// 直接设定收起 / 展开。给「设置 → 内置浏览器 → 日志栏默认收起」用：
+    /// 创建面板时按设置定初态，改设置时也能立刻套到当前面板，不必重启。
+    /// <para>
+    /// 与当前状态相同时什么都不做 —— 免得用户在设置里点一下就把手动拉开的日志条又收回去。
+    /// </para>
+    /// </summary>
+    public void SetCollapsed(bool collapse)
     {
-        var collapsed = IsCollapsed;
-        Height = collapsed ? ExpandedHeight : CollapsedHeight;
-        _toggle.Text = collapsed ? "收起" : "展开";
-        if (collapsed) ScrollBottom();
+        if (IsDisposed || IsCollapsed == collapse) return;
+        Height = collapse ? CollapsedHeight : ExpandedHeight;
+        _toggle.Text = collapse ? "展开" : "收起";
+        if (!collapse) ScrollBottom();
         // 展开 / 收起后让宿主重算一次比例（展开高度由宿主的比例决定，不再固定 220）
         Requested?.Invoke();
     }
