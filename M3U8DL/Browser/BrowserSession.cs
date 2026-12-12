@@ -1436,6 +1436,69 @@ internal sealed partial class BrowserSession : IDisposable
         var detailHits = LastDetail is null ? 0 : HarvestDetailPlays(LastDetail);
         if (detailHits > 0) Log.Debug("详情", $"详情页播放源新增 {detailHits} 条（其余集靠播放接口 / 预取补齐，缺的再点「补漏」）");
 
+        // ⑤b 单集站：整部剧只有 1 集时，「逐集导航」本来就等价于「打开那一集」，
+        //     而一键分析不导航 → 这类站永远 0 条，只能让用户自己打开播放页再点补漏。
+        //     17RIP 就是这种站（每条「剧」就是一集视频，入口只有一个「正片」）。
+        //     这里只用 HTTP 取那一页的源码（不动浏览器、不点播放），挖到清单就入库：
+        //     代价是 1 次请求，收益是单集站真正能一键出结果。
+        if (detailHits == 0 && LastDetail is { Total: 1 } && !ct.IsCancellationRequested)
+        {
+            var only = LastDetail.Links.FirstOrDefault(l => l.Ep == 1 && l.Url.Length > 0);
+            var onlyUrl = only.Url ?? "";
+            if (onlyUrl.Length > 0 && !string.Equals(onlyUrl.TrimEnd('/'), (beforeReload.Url ?? "").TrimEnd('/'),
+                                                     StringComparison.OrdinalIgnoreCase))
+            {
+                var profile = SiteProfiles.For(onlyUrl) ?? SiteProfiles.Default;
+                var urls = await FetchEpMediaAsync(onlyUrl, _sniffer.DefaultUserAgent,
+                                                   Math.Min(profile.EpisodeTimeoutMs, 12_000), ct);
+                if (urls.Count > 0)
+                {
+                    var series = _sniffer.SeriesName;
+                    var name = series.Length > 0 ? $"{series} 第01集" : "第01集";
+                    var added = 0;
+                    foreach (var u in urls.Take(2))
+                        if (_sniffer.Add("html", u, ["Referer: " + onlyUrl], "单集直取", name: name,
+                                         pageUrl: onlyUrl, episode: 1, episodeTo: 1, epAuthoritative: true) is not null)
+                            added++;
+                    if (added > 0)
+                        Log.Key("详情", $"单集站：已在那一集的播放页源码里取到 {added} 条地址"
+                                        + $"（{AnalysisLog.OneLine(onlyUrl, 80)}）");
+                    else Log.Debug("详情", "单集站：挖到的地址都没入库（可能不是本条剧的清单）");
+                }
+                else Log.Debug("详情", $"单集站：播放页源码里没有 m3u8（{AnalysisLog.OneLine(onlyUrl, 90)}）· 需打开该页点「补漏」");
+            }
+        }
+
+        // ⑤c 凭证型站点整季取址（柚子短剧）：清单要先换凭证，而换凭证要每集页面上的 videoId。
+        //     这里不导航：先用 HTTP 并发把 43 个分集页取回来抠 ID，再在页面里一次问回全部凭证。
+        //     17RIP 那种「源码里就有直链」的站走上面的单集/补漏通路，不需要这一步。
+        if (!_singleEpisode && LastDetail is { } detForGrant && !ct.IsCancellationRequested)
+        {
+            // 三处取址兜底：站点抽风时 beforeReload 可能还是 about:blank（导航没提交），
+            // 而详情识别走的是 CurrentUrl —— 只认一处会让整条凭证通路静默失效（实测踩过）。
+            var grant = EpisodeGrants.For(detForGrant.Url) ?? EpisodeGrants.For(beforeReload.Url)
+                        ?? EpisodeGrants.For(CurrentUrl);
+            if (grant is not null)
+            {
+                var eps = detForGrant.Links
+                    .Where(l => l.Ep > 0 && l.Url.Length > 0)
+                    .GroupBy(l => l.Ep).Select(g => g.First())
+                    .OrderBy(l => l.Ep)
+                    .Select(l => (l.Ep, l.Url))
+                    .ToList();
+                if (eps.Count > 0)
+                {
+                    try
+                    {
+                        var n = await HarvestGrantsAsync(grant, eps, _sniffer.SeriesName, 0, ct);
+                        if (n > 0) Log.Debug("凭证", $"{grant.Site}：整季凭证取址新增 {n} 条");
+                    }
+                    catch (OperationCanceledException) { }
+                    catch (Exception ex) { Log.Warn("凭证", $"{grant.Site}：整季凭证取址异常 · {AnalysisLog.OneLine(ex.Message, 120)}"); }
+                }
+            }
+        }
+
         // ── 一键分析与站点脚本彻底解耦（需求）──
         // 以前这里会「先跑站点脚本、抓到就跳过 CDP」，后果是两条链路互相拖累：
         //   ① 脚本卡住/面板读不到 → 一键分析跟着停住，界面上就是「一直在分析」；

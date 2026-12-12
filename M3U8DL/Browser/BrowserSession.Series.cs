@@ -516,6 +516,15 @@ internal sealed partial class BrowserSession
 
         var before = _sniffer.Count;
 
+        // ── ①a 凭证型站点（柚子）：本集页面 HTML 里有 videoId，换一张凭证就有清单 ──
+        var grant = EpisodeGrants.For(pageUrl);
+        if (grant is not null && ep > 0)
+        {
+            var n = await HarvestGrantsAsync(grant, [(ep, pageUrl)], series, ep, ct);
+            if (n > 0) Log.Debug("补漏", $"{grant.Site}：凭证接口拿到第 {ep} 集 {n} 条");
+            else Log.Debug("补漏", $"{grant.Site}：凭证接口没拿到第 {ep} 集，改用播放器嗅探");
+        }
+
         // ── ① 成功率最高：站点播放接口直读，只问这一集 ──
         var adapter = EpisodeApis.For(pageUrl);
         if (adapter is not null && ep > 0)
@@ -523,6 +532,33 @@ internal sealed partial class BrowserSession
             var n = await HarvestOneEpisodeApiAsync(adapter, pageUrl, ep, series, ct);
             if (n > 0) Log.Debug("补漏", $"{adapter.Site}：接口直读第 {ep} 集拿到 {n} 条");
             else Log.Debug("补漏", $"{adapter.Site}：接口直读没拿到第 {ep} 集，改用播放器嗅探");
+        }
+
+        // ── ①b 本页 HTML 直取：苹果 CMS 一类的站把清单写在页面源码里 ──
+        // 17RIP 实测：播放页的 `var player_aaaa={…"url":"https://cdn/…/index.m3u8"}` 就是真清单，
+        // 但播放器本身跑在 jx.bfhsck.com 的解析器 iframe 里 —— 点「播放」按钮只会让那个 iframe
+        // 自己去跑，本页一条请求都不发，CDP 永远等不到流（「本页没有发出新的播放地址」就是这么来的）。
+        // 直接 HTTP 取一次本页源码 + 正则挖地址，既不必点、也不必等，而且不动用户的页面。
+        if (_sniffer.Count == before && !ct.IsCancellationRequested)
+        {
+            var profile = SiteProfiles.For(pageUrl) ?? SiteProfiles.Default;
+            var ua = _sniffer.DefaultUserAgent;
+            var list = await FetchEpMediaAsync(pageUrl, ua, Math.Min(profile.EpisodeTimeoutMs, 12_000), ct);
+            if (list.Count > 0)
+            {
+                var name = ep > 0 ? (series.Length > 0 ? $"{series} 第{ep:00}集" : $"第{ep:00}集") : null;
+                var headers = new List<string> { "Referer: " + pageUrl };
+                var got = 0;
+                foreach (var u in list.Take(2))
+                {
+                    if (_sniffer.Add("html", u, headers, "本页直取", name: name, pageUrl: pageUrl,
+                                     episode: ep > 0 ? ep : 0, episodeTo: ep > 0 ? ep : 0,
+                                     epAuthoritative: ep > 0) is not null) got++;
+                }
+                Log.Debug("补漏", $"本页源码直取：挖到 {list.Count} 条地址，入库 {got} 条"
+                                  + $"（{AnalysisLog.OneLine(list[0], 100)}）");
+            }
+            else Log.Debug("补漏", "本页源码里没有 m3u8（地址由播放器运行时下发），改用点击起播");
         }
 
         // ── ② 退路：点一次播放，让播放器自己发流（CDP 嗅探一直在后台跑）──
@@ -553,9 +589,133 @@ internal sealed partial class BrowserSession
     }
 
     /// <summary>
-    /// 只问「一集」的播放接口直读（补漏专用）。能走 HTTP 直取的站优先走 HTTP
-    /// （站点把渲染进程卡死时页内求值回不来）。返回新增条数。
+    /// 抓一集页面 HTML（带 Cookie / UA / Referer）。凭证型站点取 videoId 用，不占用浏览器。
+    /// 失败返回空串，不抛。
     /// </summary>
+    async Task<string> FetchHtmlAsync(string url, string ua, int timeoutMs, CancellationToken ct)
+    {
+        try
+        {
+            var cookie = await CookiesForAsync(_view.CoreWebView2!, url);
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
+            req.Headers.TryAddWithoutValidation("User-Agent", string.IsNullOrWhiteSpace(ua) ? "Mozilla/5.0" : ua);
+            req.Headers.TryAddWithoutValidation("Accept", "text/html,application/xhtml+xml,*/*;q=0.8");
+            if (cookie.Length > 0) req.Headers.TryAddWithoutValidation("Cookie", cookie);
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(Math.Max(4000, timeoutMs));
+            using var res = await TopUpHttp.SendAsync(req, cts.Token);
+            if (!res.IsSuccessStatusCode)
+            {
+                Log.Debug("凭证", $"取分集页 HTTP {(int)res.StatusCode} · {AnalysisLog.OneLine(url, 90)}");
+                return "";
+            }
+            return await res.Content.ReadAsStringAsync(cts.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            Log.Debug("凭证", $"取分集页超时（{timeoutMs}ms）· {AnalysisLog.OneLine(url, 90)}");
+            return "";
+        }
+        catch (Exception ex)
+        {
+            Log.Debug("凭证", "取分集页失败：" + AnalysisLog.OneLine(ex.Message, 100));
+            return "";
+        }
+    }
+
+    /// <summary>
+    /// 凭证型站点逐集取址（柚子短剧）。
+    /// <para>
+    /// 每集的 <c>videoId</c> 只写在那一集自己的页面上，所以先并发取分集页抠 ID，
+    /// 再在页面上下文里一次换回全部凭证 —— 全程不导航、不点播放。
+    /// </para>
+    /// <para>
+    /// <paramref name="onlyEp"/> &gt; 0 时只处理这一集（补漏用）。
+    /// </para>
+    /// </summary>
+    async Task<int> HarvestGrantsAsync(GrantAdapter adapter, IReadOnlyList<(int Ep, string Url)> eps,
+                                       string series, int onlyEp, CancellationToken ct)
+    {
+        if (eps.Count == 0) return 0;
+        var profile = SiteProfiles.For(eps[0].Url) ?? SiteProfiles.Default;
+        var ua = _sniffer.DefaultUserAgent;
+        var timeout = Math.Min(profile.EpisodeTimeoutMs, 12_000);
+
+        var vids = new Dictionary<int, string>();
+        var pageOf = new Dictionary<int, string>();
+        var gate = new SemaphoreSlim(Math.Max(2, profile.Concurrency));
+
+        async Task FillAsync(IReadOnlyList<(int Ep, string Url)> batch)
+        {
+            var tasks = batch.Select(async e =>
+            {
+                await gate.WaitAsync(ct);
+                try
+                {
+                    if (ct.IsCancellationRequested) return;
+                    var html = await FetchHtmlAsync(e.Url, ua, timeout, ct);
+                    if (html.Length == 0) return;
+                    var (vid, _) = EpisodeGrants.ParseIds(html, adapter);
+                    if (vid.Length == 0)
+                    {
+                        Log.Debug("凭证", $"{adapter.Site}：第 {e.Ep} 集页面里没有 {adapter.IdAttr}");
+                        return;
+                    }
+                    lock (vids) { vids[e.Ep] = vid; pageOf[e.Ep] = e.Url; }
+                }
+                catch (OperationCanceledException) { }
+                catch (Exception ex) { Log.Debug("凭证", $"第 {e.Ep} 集取 ID 失败：{AnalysisLog.OneLine(ex.Message, 90)}"); }
+                finally { gate.Release(); }
+            }).ToList();
+            await Task.WhenAll(tasks);
+        }
+
+        await FillAsync(eps);
+
+        // 第二轮只补没拿到 ID 的集：站点侧偶发超时/空页很常见（实测同一页第一次空、第二次正常），
+        // 少一轮重试就会出现「43 集只入库 40 条、缺的还正好是最前面几集」这种看着像 bug 的结果。
+        var missing = eps.Where(e => !vids.ContainsKey(e.Ep)).ToList();
+        if (missing.Count > 0 && !ct.IsCancellationRequested)
+        {
+            Log.Debug("凭证", $"{adapter.Site}：{missing.Count} 集首轮没取到 ID，补一次"
+                              + $"（{string.Join(",", missing.Take(8).Select(m => m.Ep))}）");
+            foreach (var m in missing) await FillAsync([m]);
+        }
+        gate.Dispose();
+
+        if (vids.Count == 0)
+        {
+            Log.Debug("凭证", $"{adapter.Site}：一集的 {adapter.IdAttr} 都没取到 · 跳过凭证取址");
+            return 0;
+        }
+        Log.Debug("凭证", $"{adapter.Site}：{vids.Count} 集的 videoId 已就绪 · 开始换凭证"
+                          + (onlyEp > 0 ? $"（只问第 {onlyEp} 集）" : ""));
+
+        var got = await EpisodeGrants.AskAsync(this, adapter, vids);
+
+        // 凭证接口也是逐个 fetch：站点抽风时会有几集空手而归（实测同一集重问就好），
+        // 对没拿到的集再问一轮 —— 43 集的站一轮缺 10 集、补一轮基本能齐。
+        var noGrant = vids.Where(kv => !got.ContainsKey(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
+        if (noGrant.Count > 0 && !ct.IsCancellationRequested)
+        {
+            Log.Debug("凭证", $"{adapter.Site}：{noGrant.Count} 集首轮没换到凭证，补问一次"
+                              + $"（{string.Join(",", noGrant.Keys.OrderBy(x => x).Take(8))}）");
+            var again = await EpisodeGrants.AskAsync(this, adapter, noGrant);
+            foreach (var kv in again) got[kv.Key] = kv.Value;
+        }
+
+        if (got.Count == 0)
+        {
+            Log.Warn("凭证", $"{adapter.Site}：凭证接口没返回可用地址（{vids.Count} 集）");
+            return 0;
+        }
+        var added = EpisodeGrants.AddAll(_sniffer, adapter, got, pageOf, series);
+        Log.Key("凭证", $"{adapter.Site}：{added}/{vids.Count} 集的清单已入库"
+                        + $"（凭证接口逐集换址，取清单带 {adapter.ReceiptHeader}）");
+        return added;
+    }
+
+
     async Task<int> HarvestOneEpisodeApiAsync(EpisodeApiAdapter adapter, string pageUrl, int ep,
                                               string series, CancellationToken ct)
     {

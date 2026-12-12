@@ -248,7 +248,7 @@
         "episodeTimeoutMs": 10000,
         "settleMs": 600
       },
-      "note": "苹果CMS 模板。实测本线路是解析器模式：真流不在 player_aaaa 里，而在播放器 iframe 的 src 参数中（jx.bfhsck.com/m3u8/?url=<清单>），已由「页面源码扫描 + 解析器解嵌」覆盖，无需重载。广告为 APP 下载浮层/弹窗，另有 #buffer / #install 两个 0×0 自加载 iframe（点击劫持容器，弹窗靠 NewWindowRequested 拦截）。"
+      "note": "苹果CMS 模板，每条「剧」就是一集视频（分集清单里只有一条「正片」）→ 单集站。实测 2026-12-12：播放页源码里的 var player_aaaa 直接给清单地址（hsm3.*/…/index.m3u8），而播放器 iframe 是 jx.bfhsck.com 的解析器（/m3u8/?url=<真清单>）——点播放只会让那个 iframe 自己跑，本页一条流都不发。所以取址走「本页源码直取 / 单集直取」，不点播放、也不等 CDP 嗅探。广告为 APP 下载浮层/弹窗，另有 #buffer / #install 两个 0×0 自加载 iframe（点击劫持容器，弹窗靠 NewWindowRequested 拦截）。"
     },
     {
       "id": "huangtao",
@@ -319,7 +319,7 @@
         "episodeTimeoutMs": 18000,
         "settleMs": 800
       },
-      "note": "静态 SSR；剧 ID 是 slug（/dramas/ipartment/），分集是 /dramas/{slug}/season-1/episode-N/。年龄门必须点「继续」，否则播放器不初始化。"
+      "note": "静态 SSR；剧 ID 是 slug（/dramas/ipartment/），分集是 /dramas/{slug}/season-1/episode-N/。年龄门必须点「继续」，否则播放器不初始化。取址走「播放凭证」适配器（见 config/playback-grants.json）：页面 JSON-LD 里的 /media/{vid}/{ver}/master.m3u8 是过期凭证，直取 403；必须用每集的 data-video 去 POST /api/playback/{vid} 换 grant，再带 X-Playback-Binding 取清单。实测 43 集一键分析可拿 42 集。"
     },
     {
       "id": "aibyq",

@@ -90,6 +90,8 @@
     <Compile Include="..\M3U8DL\Browser\SeriesName.cs" />
     <Compile Include="..\M3U8DL\Browser\SeriesDetail.cs" />
     <Compile Include="..\M3U8DL\Browser\EpisodeJson.cs" />
+    <Compile Include="..\M3U8DL\Browser\PlayerUrl.cs" />
+    <Compile Include="..\M3U8DL\Browser\EpisodeGrant.cs" />
     <Compile Include="..\M3U8DL\Browser\SiteGates.cs" />
     <Compile Include="..\M3U8DL\Browser\SiteDomains.cs" />
     <Compile Include="..\M3U8DL\Browser\BrowserSession.Series.cs" />
@@ -101,6 +103,8 @@
     <Compile Include="..\M3U8DL\Browser\EpisodeApiHttp.cs" />
     <Compile Include="AnalyzeTests.cs" />
     <Compile Include="SettingsPerf.cs" />
+    <!-- 真站探针（启动参数 probe=地址）：把详情识别 / 嗅探 / 补漏的中间值全部摊开来 -->
+    <Compile Include="SiteProbe.cs" />
   </ItemGroup>
 
 </Project>

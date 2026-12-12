@@ -1,0 +1,24 @@
+{
+  "//": "「播放凭证」型站点：清单地址要先向播放接口换一张凭证（grant）才能取。",
+  "//why": "这类站的页面 JSON-LD 里那条 /media/{vid}/{ver}/master.m3u8 是过期凭证，直取一律 403「播放凭证已过期」；凭证接口又绑在访客会话上，只能在页面上下文里问（HttpClient 直接 POST 回「请求来源无效」）。",
+  "//how": "每集的 videoId 只写在那一集自己的页面上：先用 HTTP 并发把分集页取回来抠 data-video / data-version，再在页面里一次并发换回全部凭证，取清单时带上 receiptHeader。",
+  "//fields": "epPath 分集页模板（{id} 剧 slug、{ep} 集号）；idAttr/verAttr 分集页上的属性名；apiPath 凭证接口（{vid} 会被替换）；urlField/receiptField 接口返回里的清单与凭证字段；receiptHeader 取清单要带的头（空 = 不带）。",
+  "grants": [
+    {
+      "id": "youzi",
+      "site": "柚子短剧",
+      "hosts": [
+        "yzdju.cc",
+        "youzidj.com"
+      ],
+      "epPath": "/dramas/{id}/season-1/episode-{ep}/",
+      "idAttr": "data-video",
+      "verAttr": "data-version",
+      "apiPath": "/api/playback/{vid}?mode=mse&startup=1",
+      "urlField": "url",
+      "receiptField": "playback_receipt",
+      "receiptHeader": "X-Playback-Binding",
+      "note": "实测 2026-12-12：POST /api/playback/{vid}?mode=mse&startup=1 → {url:'/media/{vid}/{ver}/adaptive-cmaf-….m3u8', playback_receipt:'eyJ…'}；带 X-Playback-Binding 取清单 200 application/vnd.apple.mpegurl。43 集全季一次问完。"
+    }
+  ]
+}

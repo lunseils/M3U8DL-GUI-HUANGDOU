@@ -281,6 +281,9 @@ internal static class Tests
         // 自动化环境里 WebView2 子进程起不来：浏览器页不自动初始化，失败也不弹窗，
         // 否则无人值守的测试会被一个模态框卡住。真实运行不受影响。
         M3U8DL.Browser.BrowserPage.AutoInitDefault = false;
+        // 真站探针：给一个地址，按生产链路跑一遍并把中间值摊开（排障用，不影响任何回归）
+        if (Environment.GetCommandLineArgs().Any(a => a.StartsWith("--probe=", StringComparison.OrdinalIgnoreCase)))
+            return SiteProbe.Run();
         // 端到端全量测试（默认入口，见 E2E.cs）：真浏览器开站点 → 爬取 → 推送 → 下载 → 结果校验
         if (Environment.GetCommandLineArgs().Contains("--e2e"))
             return E2E.Run();

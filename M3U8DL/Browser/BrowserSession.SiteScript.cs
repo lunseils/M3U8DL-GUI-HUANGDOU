@@ -1061,6 +1061,10 @@ internal sealed partial class BrowserSession
         foreach (Match m in M3u8InHtml.Matches(text))
         {
             var u = m.Value.StartsWith("//", StringComparison.Ordinal) ? "https:" + m.Value : m.Value;
+            // 外壳（jx.xxx/m3u8/?url=<真清单>）在这里解成真清单：它自己也是「含 .m3u8」的地址，
+            // 原样入库等于留一条下载必败的死链（17RIP 实测：播放器 iframe 就是这种壳）。
+            u = PlayerUrl.Normalize(u);
+            if (u.Length == 0) continue;
             if (!found.Contains(u, StringComparer.Ordinal)) found.Add(u);
         }
         // 有的页面把地址拆成 data-video / data-version 两个属性，靠 JS 现拼，HTML 里没有字面 m3u8

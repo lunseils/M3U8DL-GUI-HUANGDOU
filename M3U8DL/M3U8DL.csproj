@@ -34,6 +34,11 @@
     <None Include="..\browser-extension\config\episode-apis.json"
           Link="browser-extension\config\episode-apis.json"
           CopyToOutputDirectory="PreserveNewest" />
+    <!-- 「播放凭证」型站点的逐集取址（柚子短剧）。漏了这行不会崩，但这类站会退回
+         「逐集点播放器等发流」，而凭证过期的直链一律 403，等于一键分析一条都拿不到。 -->
+    <None Include="..\browser-extension\config\playback-grants.json"
+          Link="browser-extension\config\playback-grants.json"
+          CopyToOutputDirectory="PreserveNewest" />
     <!-- 站点图标（收藏夹顶部「脚本网站」每站一个，48×48 PNG）。漏了这行不会崩，
          但收藏夹里就只剩按域名定色的字母块 —— 「每站自己的图标」这项功能静默失效。 -->
     <None Include="..\browser-extension\config\site-icons\*.png"
