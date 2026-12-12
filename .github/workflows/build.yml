@@ -249,6 +249,33 @@ jobs:
           $subject = (git log -1 --pretty=format:'%s')
           $when = (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm')
 
+          # 更新日志优先取 CHANGELOG.md 里本版本的段落 —— 那是整理过的人话，
+          # 读者能看出「这一版到底变了什么」。找不到才退回提交标题：
+          # 自动生成只写最后一条提交，一批十几个改动会被一句「feat(ui): …」吃掉。
+          $changes = $null
+          if (Test-Path 'CHANGELOG.md') {
+            $lines = Get-Content -LiteralPath 'CHANGELOG.md' -Encoding UTF8
+            $head = [regex]::Escape($ver)
+            $start = -1
+            for ($i = 0; $i -lt $lines.Count; $i++) {
+              if ($lines[$i] -match "^##\s+\[?v?$head\]?(\s|$)") { $start = $i; break }
+            }
+            if ($start -ge 0) {
+              $buf = @()
+              for ($i = $start + 1; $i -lt $lines.Count; $i++) {
+                if ($lines[$i] -match '^##\s') { break }
+                $buf += $lines[$i]
+              }
+              $changes = ($buf -join "`n").Trim()
+            }
+          }
+          if ([string]::IsNullOrWhiteSpace($changes)) {
+            $changes = "**本次提交**：$subject"
+            Write-Host 'CHANGELOG.md 里没有本版段落，退回提交标题'
+          } else {
+            Write-Host ("更新日志取自 CHANGELOG.md，本版 {0} 行" -f ($changes -split "`n").Count)
+          }
+
           # 随包工具清单直接从 tools.lock.json 读，版本/哈希都跟本次产物一致
           $lock = Get-Content -LiteralPath dist/tools/tools.lock.json -Raw -Encoding UTF8 | ConvertFrom-Json
           $toolRows = ($lock.tools | ForEach-Object {
@@ -260,7 +287,9 @@ jobs:
 
           自动构建于 $when UTC，提交 ``$short``（$env:ACTOR）。
 
-          **本次提交**：$subject
+          ### 本次更新
+
+          {{CHANGES}}
 
           ### 下载
 
@@ -289,10 +318,17 @@ jobs:
           ### 系统要求
 
           Windows 10 1809 及以上 / Windows 11，x64。
+
+          ### 更新日志
+
+          本版改动与历史版本见 [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/main/CHANGELOG.md)。
           "@
 
           # 去掉 here-string 的公共缩进，否则 Markdown 会渲染成代码块
           $body = ($body -split "`r?`n" | ForEach-Object { $_.TrimStart() }) -join "`n"
+          # 更新日志用 String.Replace 注入，不走 here-string 插值：
+          # CHANGELOG 里的反引号是 Markdown 代码标记，插值会被 PowerShell 当成转义字符吃掉
+          $body = $body.Replace('{{CHANGES}}', $changes)
           Set-Content -Path notes.md -Value $body -Encoding utf8
 
       - name: 创建 Release

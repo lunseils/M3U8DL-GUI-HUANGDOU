@@ -1,8 +1,12 @@
 # M3U8DL-GUI-HUANGDOU
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![最新版本](https://img.shields.io/github/v/release/lunseils/M3U8DL-GUI-HUANGDOU?label=最新版本)](https://github.com/lunseils/M3U8DL-GUI-HUANGDOU/releases/latest)
+[![更新日志](https://img.shields.io/badge/更新日志-CHANGELOG.md-informational)](CHANGELOG.md)
 
 本人完全不懂编程，本程序由AI基于 **.NET 10 + WinForms** 的 HLS 批量下载器图形界面，封装 [`N_m3u8DL-RE`](https://github.com/nilaoda/N_m3u8DL-RE) 与 [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) 两个下载引擎，把命令行工具的常用能力收进一个卡片式桌面程序里。
+
+从 v1.0.6 起还带一个**内置浏览器**：打开程序就是浏览器 → 打开站点点一下「一键分析」→ 整季 m3u8 地址连请求头一起进队列，不用装插件、不用抓包。站点侧差异全部收在几份 JSON 里（见下方「站点适配」）。
 
 ## 特性
 
@@ -44,12 +48,20 @@
 - 队列逐任务显示下载速度，底部状态栏汇总总吞吐
 - 左栏只有一张 **剧集队列** 卡片，吃满整列高度；设置浮层按作用域分五组 —— **通用设置** / **下载选项** / **性能设置** / **RE 引擎设置（关闭 yt-dlp 引擎时生效）** / **yt-dlp 引擎设置**，引擎专属项不会混进通用项。下载选项与性能设置从主界面移进设置后，左栏空间全部让给剧集队列
 - 工具栏「清空全部任务」「清除缓存」并排；最右侧「yt-dlp 引擎」开关紧贴「开始下载」左边，一眼能看出当前用哪个引擎。最小窗口 1200×720（再窄会压住工具栏最右侧按钮）
+- 顶栏「浏览器 / 下载队列」两个页签**水平居中**（窗口缩放跟随）；下载页「剧集队列」与「下载队列」两张卡片等高、上下边界对齐，运行日志改成两栏下方通栏
 - **剧集队列**（左栏唯一卡片，占满整列）：把右侧下载队列按剧名归组，**同一部剧的多集只占一行**（「剧名 第01集 … 第20集」→ 一行「剧名 · 20 集」）。行首颜色是这部剧的汇总状态（蓝=下载中 / 红=有失败 / 灰=待下载 / 绿=已完成），鼠标悬停看各状态明细；双击一行会在右侧队列里把这部剧的每一集都选中。选中后点「删除选中剧集」（或按 `Delete`）即把这部剧在队列里的**全部任务**一次删掉 —— **包括正在下载 / 排队中的**（先杀进程再移除），已完成的成品文件不动
 - 最小化或关闭到系统托盘，下载继续在后台跑
 - 日志只写人能看懂的结论（`▶ 开始` / `⏳ 已下载 50%` / `✅ 完成 · 大小 · 用时` / `❌ 失败`），命令行、引擎原始输出、参数探测结果一律不进界面；需要排查时点日志卡右上角「详细日志」直接打开当次完整日志
 - 底部状态栏显示引擎路径，点击可直达
 - 本机回环接收浏览器插件推送（`127.0.0.1:18923`，端口被占自动顺延），推来的任务直接入队；一批推送聚合成一条通知（「《剧名》· 共 N 集 · 已加入 X 个任务」），不按单条刷日志
-- **内置浏览器（无需扩展 / 油猴脚本）**：顶栏页签「浏览器」是默认首页 → 打开网站 → 点「一键分析」→ 程序通过 WebView2 的 CDP 直接从网络请求、JSON 接口响应和页面 DOM 里读取真实 m3u8/mpd 地址（连同 Cookie / Referer / UA 等请求头），然后优先按语义属性（`data-episode-nav` / `aria-label` / `id` 含 `next-episode`）识别「下一集」控件（很多站点按钮只有图标、没有文字），其次才按文本包含匹配；上滑提示、手势引导、轮播箭头这类伪控件会被排除；点一集抓一集，一直推进到本剧完结；每点一次都会校验「地址 + 标题 + 播放器源」是否真的变化，停滞判定按**本页新增**而不是全局累计，连续 2 次点了没换页或连续 3 集没新增就停，另有 500 集上限；判重保留 `playid` 等集号参数，避免同一路径不同集被误删；响应头 `Content-Type` 可兜底识别无扩展名播放列表接口，同源 iframe 内的播放器也会扫描；页面没有「下一集」按钮、或点下去页面身份没变化时都会立刻回退到分集链接逐集走完（每集重新扫 DOM —— 很多站点把 m3u8 藏在 JSON-LD 的 `contentUrl` 里），全程可随时点「停止分析」，地址栏左侧是 ← → ↻（与 Edge 一致的导航手势），地址栏右侧 ★ 一键收藏，右侧「收藏夹」是**抽屉式面板**（顶部「脚本网站」快捷区：每站一格、带各自的站点图标，点一下直接落到该站**当前发布域名**；下面是收藏条目，可逐条删除 / 修改），右侧列表勾选后点「提交下载」即按三段式（名称#地址#请求头）进现有队列，并自动切到「下载队列」页把窗口置顶（点顶栏页签可随时切回浏览器），复用判重、DPAPI 加密与双引擎下载；旧的浏览器插件 / 油猴脚本通道继续保留，两条路互不依赖；窗口底部的「分析日志」实时记录导航、DOM 探测、CDP 请求 / 响应体扫描、流命中与判重、逐集推进和停止原因，可按级别筛选、复制、导出为 `.log`（抓不到流时先看这里）
+- **内置浏览器（无需扩展 / 油猴脚本）**：顶栏页签「浏览器」是默认首页 → 打开网站 → 点「一键分析」→ 程序通过 WebView2 的 CDP 直接从网络请求、JSON 接口响应和页面 DOM 里读取真实 m3u8/mpd 地址（连同 Cookie / Referer / UA 等请求头），然后优先按语义属性（`data-episode-nav` / `aria-label` / `id` 含 `next-episode`）识别「下一集」控件（很多站点按钮只有图标、没有文字），其次才按文本包含匹配；上滑提示、手势引导、轮播箭头这类伪控件会被排除；点一集抓一集，一直推进到本剧完结；每点一次都会校验「地址 + 标题 + 播放器源」是否真的变化，停滞判定按**本页新增**而不是全局累计，连续 2 次点了没换页或连续 3 集没新增就停，另有 500 集上限；判重保留 `playid` 等集号参数，避免同一路径不同集被误删；响应头 `Content-Type` 可兜底识别无扩展名播放列表接口，同源 iframe 内的播放器也会扫描；页面没有「下一集」按钮、或点下去页面身份没变化时都会立刻回退到分集链接逐集走完（每集重新扫 DOM —— 很多站点把 m3u8 藏在 JSON-LD 的 `contentUrl` 里），全程可随时点「停止分析」，地址栏左侧是 ← → ↻（与 Edge 一致的导航手势），地址栏右侧 ★ 一键收藏，右侧「收藏夹」是**抽屉式面板**（顶部「脚本网站」快捷区：每站一格、带各自的站点图标，点一下直接落到该站**当前发布域名**；下面是收藏条目，条目右键可「打开 / 修改… / 复制网址 / 添加… / 删除」，列表空白处与站点格子右键也能「添加」，允许存当前没打开的地址），右侧列表勾选后点「提交下载」即按三段式（名称#地址#请求头）进现有队列，并自动切到「下载队列」页把窗口置顶（点顶栏页签可随时切回浏览器），复用判重、DPAPI 加密与双引擎下载；旧的浏览器插件 / 油猴脚本通道继续保留，两条路互不依赖；窗口底部的「分析日志」实时记录导航、DOM 探测、CDP 请求 / 响应体扫描、流命中与判重、逐集推进和停止原因，可按级别筛选、复制、导出为 `.log`（抓不到流时先看这里）
+  - **一键分析 ▾**：主区点一下直接分析（最高频的动作不多一次点击）；右侧 ▾ 展开三行抽屉 ——
+    **一键分析 / 脚本爬取 / 补漏**，每行带副标题说清当前状态（站点脚本名、正在抓取（可点停）、
+    分析中补漏为何变灰）。原来并排在工具条上的「脚本爬取」「补漏」两个按钮已收进来，
+    收藏夹因此紧贴地址框。
+  - **站点适配**：内置 15 个站点的抓取画像（分集形态 / 门禁类型 / 是否预取 / 是否进目录），
+    其中有分集接口的 6 站（黄桃 / 黄瓜 / 香蕉 / 妈妈 / 2048 / 野果）直接问接口一次拿整季。
+    站点改版多数只改 `browser-extension/config/` 里的 JSON，不改代码 —— 详见下方「站点适配」。
   - 需要 WebView2 Runtime（Win10 1809+ / Win11 多数已预装，缺失时按提示安装即可）
   - 若页面没有直接请求 m3u8，可手动点播放，抓到的结果会自动追加到右侧列表
   - 对 DRM 加密流、只通过 MSE / blob 喂播放器的站点无能为力：CDP 看不到可直接下载的清单地址
@@ -143,20 +155,24 @@ pwsh -File tools\create-shortcut.ps1 -Scope Both
 
 ## 测试
 
-测试用自建的轻量断言框架（不依赖 xUnit），编译成控制台程序直接跑，覆盖引擎命令构造、任务解析、队列状态机、持久化与 UI 交互，共 **900+ 条断言**。
+测试用自建的轻量断言框架（不依赖 xUnit），编译成控制台程序直接跑，覆盖引擎命令构造、任务解析、队列状态机、持久化、内置浏览器取址与 UI 交互，共 **962 条断言**。
 
 分两种跑法：
 
 ```bash
 # ① 端到端（默认入口）：真 WebView2 开本地站点 → 一键分析 → 逐页「补漏」→ 推送
-#    → 假下载器真取分片 → 校验落盘文件。37 条断言，含真实 CDP 嗅探。
+#    → 假下载器真取分片 → 校验落盘文件。35 条断言，含真实 CDP 嗅探。
 dotnet run --project M3U8DL.Tests -- --e2e
 
-# ② 单元全量：把纯函数与装配关系一次跑完（938 条）。分组跑更快：
+# ② 单元全量：把纯函数与装配关系一次跑完（962 条）。分组跑更快：
 dotnet run --project M3U8DL.Tests -- --units
-dotnet run --project M3U8DL.Tests -- --only=browser   # 嗅探 / 站点档案 / 播放接口
-dotnet run --project M3U8DL.Tests -- --only=ui        # 双页切换 / 提交闭环 / 日志面板
-dotnet run --project M3U8DL.Tests -- --only=layout    # 各窗口尺寸下的比例与最大化约束
+dotnet run --project M3U8DL.Tests -- --only=browser   # 嗅探 / 站点档案 / 分集接口（274 条）
+dotnet run --project M3U8DL.Tests -- --only=ui        # 双页切换 / 提交闭环 / 工具条与抽屉（74 条）
+dotnet run --project M3U8DL.Tests -- --only=layout    # 各窗口尺寸下的比例与最大化约束（146 条）
+dotnet run --project M3U8DL.Tests -- --only=perf      # 设置页交互耗时探针（带阈值断言）
+
+# 单个站点排障：真浏览器开页面，把识别中间值 / 源码 m3u8 / CDP 命中 / 补漏结果一次摊开
+dotnet run --project M3U8DL.Tests -- --probe=https://example.com/drama/123 --dump-log=200
 ```
 
 ```bash
@@ -190,13 +206,18 @@ FAKE_EXE="../Fake/publish/FakeDownloader.exe" ./bin/Debug/net10.0-windows/M3U8DL
 
 版本号取自历史 Release 中最大的语义化版本，补丁位 +1（首次为 `1.0.0`）。回归测试不通过时流水线直接失败，不会产出 Release。
 
+**发版说明取哪里**：优先读 `CHANGELOG.md` 里与本次版本号对应的段落（`## v1.0.6`）原样放进 Release；
+找不到该段落才退回「最后一条提交标题」。所以发版前要在本地把本版段落补齐 ——
+一批十几个改动用一句 `feat(ui): …` 是讲不清的。写法约定见 `CHANGELOG.md` 开头。
+
 > 只想在打标签时发版、不想每次 push 都出包？把工作流里 `on.push.branches` 那两行删掉即可，其余逻辑不变。
 
 ## 目录结构
 
 | 路径 | 说明 |
 |---|---|
-| `M3U8DL/` | 主程序。`MainForm.*` 为按职责拆分的分部类（UI 布局 / 队列 / 下载 / 持久化 / 设置） |
+| `M3U8DL/` | 主程序。`MainForm.*` 为按职责拆分的分部类（UI 布局 / 队列 / 下载 / 持久化 / 设置 / 浏览器页 / 关闭） |
+| `M3U8DL/Browser/` | 内置浏览器子系统：WebView2 会话与分页、站点档案与目录、分集接口（JSON / HTTP 双路）、播放凭证、媒体嗅探与门禁、收藏抽屉、分析日志面板、自绘页签与胶囊按钮、MCP 调试端点 |
 | `M3U8DL/Core.cs` | 任务模型、行格式解析（`TaskLines`）、PATH 探测（`PathProbe`）、输出文件识别 |
 | `M3U8DL/Tools.cs` | 随包工具定位（PATH → 程序目录 → `tools\` → `bin\`）与配置/缓存目录约定 |
 | `M3U8DL/SecretStore.cs` | tasks.json 敏感头的 DPAPI 加密 + 配置目录 ACL 收紧 |
@@ -206,13 +227,43 @@ FAKE_EXE="../Fake/publish/FakeDownloader.exe" ./bin/Debug/net10.0-windows/M3U8DL
 | `M3U8DL/Engine.cs` | 两个引擎的命令构造与进程管理、输出解析、失败分类与降级判断 |
 | `M3U8DL/BridgeServer.cs` | 浏览器插件接收端：127.0.0.1 回环上的最简 HTTP（TcpListener 自解析，绕开 http.sys 的 urlacl 限制） |
 | `browser-extension/` | Edge / Chrome 插件（MV3，不依赖油猴）：页面内 Hook + 网络嗅探 + 静态 payload 三路并取 → 抓请求头 → 推送任务到本程序 |
+| `browser-extension/config/` | 站点侧的**全部**差异：`site-profiles.json` / `episode-apis.json` / `playback-grants.json` / `site-domains.json`、12 份站点脚本、站点图标 |
 | `tools/fetch-tools.ps1` | 下载并校验随包工具（RE / yt-dlp / ffmpeg），生成 `tools.lock.json` |
+| `tools/analyze_orchestrator.py` | 逐站回归编排：`--site` / `--all` / `--seed`（钉死剧集页，跳过首页挑剧，可无人值守跑完 JS 门站点） |
+| `tools/{probe_controls,shot_window,click_at}.py` | 原生窗口调试三件套：量控件矩形 / 整窗截图 / 坐标点击（ctypes + Pillow，不依赖 UI 自动化框架） |
 | `M3U8DL/Controls/` | 自绘控件：圆角卡片、阴影宿主、开关、徽标、带进度条的表格 |
-| `M3U8DL.Tests/` | 回归测试（含反射式访问私有成员的契约测试） |
+| `M3U8DL.Tests/` | 回归测试（含反射式访问私有成员的契约测试、`--probe` 站点排障、`--only=perf` 卡顿探针） |
 | `Fake/` | 假下载引擎，供测试注入各种失败场景 |
 | `_screenshot/` | 无人值守截图工具，`--shot` 模式下渲染各界面并落盘 |
-| `docs/` | 架构审查与重构设计记录 |
+| `docs/` | 架构审查、全量审计、各站抓取形态与回归记录（`site-crawl-pages.md` 是站点适配的底账） |
+| `CHANGELOG.md` | 更新日志，Release 说明的来源 |
 | `.github/workflows/build.yml` | GitHub Actions：编译、回归测试、自动发版 |
+
+## 站点适配
+
+内置浏览器的取址不是「一套规则硬套所有站」，分三条通道，谁先拿到算谁：
+
+| 通道 | 入口 | 适用 |
+|---|---|---|
+| **一键分析** | 工具条主按钮 / 抽屉第一行 | 通用：CDP 嗅探网络请求与响应体 + DOM / JSON-LD 扫描；有分集接口的站直接问接口一次拿整季 |
+| **脚本爬取** | 抽屉第二行 | `browser-extension/config/*.js`（原油猴脚本，12 份）——站点自己的取址逻辑，改版只改脚本 |
+| **补漏** | 抽屉第三行 | 只补「当前这一集」：源码直取 → 点播放 → 监听新增请求，三档依次试 |
+
+站点侧的差异全部收在 `browser-extension/config/` 的四份 JSON 里，`browser-extension/config` 目录随发布包一起走：
+
+| 文件 | 管什么 | 现有条目 |
+|---|---|---|
+| `site-profiles.json` | 抓取画像：路由模板、分集形态、门禁类型（`prefetch` 预取详情页 HTML / `sourceHarvest` 取播放页源码 / `catalogHidden` 不进「脚本网站」目录） | 15 站 |
+| `episode-apis.json` | 分集接口：`kind` = `edge`（站点边缘函数）/ `post`（逐集 POST）/ `season`（一次回整季，可带 AES 解密）；主机、路径、请求体、结果路径全在这 | 6 站：黄桃 / 黄瓜 / 香蕉 / 妈妈 / 2048 / 野果 |
+| `playback-grants.json` | 「播放凭证」型站点：先 POST 换 grant 再带 `X-Playback-Binding` 取清单 | 柚子短剧 |
+| `site-domains.json` | 域名池：钉住主域，避免被同名镜像站顶替 | 15 站 |
+
+**新增一个站点**的顺序：先在 `site-domains.json` 登记域名 → `site-profiles.json` 写画像（多数站到这就够了）
+→ 若站内有下发地址的接口，补 `episode-apis.json` → 最后才考虑写脚本。JSON 里带 BOM 也无所谓（读取时按 `utf-8-sig`）。
+
+站点改版排障：`dotnet run --project M3U8DL.Tests -- --probe=<剧集页地址> --dump-log=200`
+会用真浏览器开页面，把「详情识别中间值 / 页面源码里的 m3u8 / CDP 命中的请求 / 补漏结果 / 分析日志」
+一次性摊开；程序运行时也可以用 MCP 服务的 `site_profile`、`get_log`、`eval_dom` 直接查。
 
 ## 浏览器插件推送
 
@@ -367,7 +418,11 @@ M3U8DL.exe "--selfcheck-grid:D:\log\selfcheck.txt"
 | `tasks.json` | `%APPDATA%\NM3U8DL_GUI\` | 任务队列（不含运行期 ID） |
 | `cache\yt-dlp\` | `%APPDATA%\NM3U8DL_GUI\` | yt-dlp 私有缓存（默认保留，可在设置页勾选每次清空） |
 | `cookies\` | `%APPDATA%\NM3U8DL_GUI\` | 由任务行 Cookie 临时生成的 cookiejar，启动时与任务结束即清理 |
+| `favorites.json` | `%APPDATA%\NM3U8DL_GUI\` | 内置浏览器的收藏条目（标题 / 网址 / 分组），与「脚本网站」那栏互不影响 |
+| `webview2\` | `%APPDATA%\NM3U8DL_GUI\` | WebView2 用户数据目录（Cookie、登录态、缓存都在这）；删掉等于退出所有网站登录 |
 | `Logs\` | `%APPDATA%\NM3U8DL_GUI\` | 详细日志（命令行 / 引擎原始输出），保留最近 20 份 |
+
+- 站点侧配置不在这里：它们在程序目录的 `browser-extension/config\`（随发布包一起走），改完重启程序生效。
 
 - `tasks.json` 里 `Cookie` / `Authorization` / `x-cdn-auth` / `x-auth-token` 的值以 `dpapi1:` 前缀的 DPAPI 密文保存，只能被同一个 Windows 账号解密；旧版本留下的明文仍可正常读取，下次保存时自动加密。
 - 配置目录会尝试断开继承 ACL，只授予当前用户完全控制；网络盘 / 只读卷上不生效也不会阻断保存。
