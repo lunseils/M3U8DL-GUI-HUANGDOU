@@ -105,15 +105,21 @@ internal static class PageScripts
             {h:['57duanju.net','57cg9.com','57chigua.co'],
              x:'#ad-banner-slot,#age-gate,#rating-modal',c:'#age-gate-enter,#rating-close'},
             {h:['2048ai.vip'],
-             x:'.v32-banner,.v32-feed-slot,.v32-placement,.v32-list-footer,.sandboxed-ad-html,[class*="countdown-ad"],[class*="floating-icon-ad"],[class*="promo-banner"],[class*="download-float"],.v32-announcement__veil,[class*="v32-announcement"]',
-             c:''},
+             x:'.v32-banner,.v32-feed-slot,.v32-placement,.v32-list-footer,.sandboxed-ad-html,[class*="countdown-ad"],[class*="floating-icon-ad"],[class*="promo-banner"],[class*="download-float"],.v32-announcement__veil,[class*="v32-announcement"],.v32-preroll__image,.v32-preroll__link',
+             c:'.v32-preroll__skip'},
             {h:['yeguodj.com','agvibdto.cc','jtzatly.cn'],x:'',c:'#age-gate-boot .age-continue,#age-gate-boot button,.age-gate .age-continue'},
             {h:['youzidj.com','yzdju.cc'],x:'.home-hero-shade',c:'#youzi-browser-age-confirmation .age-continue,dialog.age-gate .age-continue,.age-gate .age-continue'},
             {h:['17rip.com'],x:'#appDownloadFloat,#appDownloadModal,.appdl-float,.appdl-modal,.appdl-panel,.tutu-banner',c:'#appDownloadDismiss,.appdl-dialog-close,[data-appdl-close]'},
             {h:['lyfxoxpf.cc'],x:'#bPcDownload,#androidModal,.b-pc-download,.b-pc-dialog,.b-pc-hero-download,.android-modal',c:'#androidModalBack,.b-pc-dialog-close'}
           ];
-          var GENERIC='[data-ssp-slot-key],[aria-label*="广告"],[aria-label*="推广"],[id^="appDownload"],.appdl-float,.appdl-modal,[class*="ssp-slot"],[class*="ssp-feed"],[class*="ssp-card"],[class*="download-float"],[class*="download-modal"],[class*="app-download"],[class*="site-promotion"],[id*="age-gate"],[class*="age-gate"],[id*="age-modal"],[class*="age-modal"],[class*="age-verify"],iframe[src*="doubleclick"],iframe[src*="googlesyndication"],ins.adsbygoogle,.adsbygoogle';
+          var GENERIC='[data-ssp-slot-key],[aria-label*="广告"]'+GEN_NOT_PREROLL+',[aria-label*="推广"]'+GEN_NOT_PREROLL+',[id^="appDownload"],.appdl-float,.appdl-modal,[class*="ssp-slot"],[class*="ssp-feed"],[class*="ssp-card"],[class*="download-float"],[class*="download-modal"],[class*="app-download"],[class*="site-promotion"],[id*="age-gate"],[class*="age-gate"],[id*="age-modal"],[class*="age-modal"],[class*="age-verify"],iframe[src*="doubleclick"],iframe[src*="googlesyndication"],ins.adsbygoogle,.adsbygoogle';
           var PROT='video,source,[data-video],[data-version],#player,.player-wrap,.video-js,.portrait-video-player,#nineEpisodeGrid,.episode-list,.episode-grid,.episodes,.ep,[class*="episode"],.ad-h5-recommend,#duanju-panel,[id^="duanju-"],header#app-header,#site-content,main,script,style';
+
+          // 预卷广告（.v32-preroll）必须活着：2048 播放页的正片被 mediaHidden 门控，
+          // 只有预卷走完（跳过或倒计时结束）站点才会把正片放出来。把容器一起隐藏，
+          // 预卷组件停摆、正片永远不加载，用户看到的就是"播放器上盖了一块暗色遮罩"。
+          // 所以通用层按 aria-label 命中广告时，必须放过带 preroll 的节点。
+          var GEN_NOT_PREROLL=':not([class*="preroll"]):not([data-testid*="preroll"])';
 
           var site=null;
           for(var i=0;i<SITES.length;i++){var s=SITES[i];
@@ -174,13 +180,36 @@ internal static class PageScripts
             for(var i=0;i<cs.length;i++){ var n=null;
               try{n=document.querySelectorAll(cs[i]);}catch(e){continue;}
               for(var k=0;k<n.length&&k<4;k++){ if(prot(n[k]))continue;
-                try{n[k].click();clicked++;}catch(e){} } }
+                // 「跳过广告」这类按钮带 disabled（倒计时未走完），直接 click 是空点，
+                // 先摘掉 disabled 再点；Vue 下次渲染会补回来，所以每轮都摘一次。
+                try{ if(n[k].disabled){ n[k].disabled=false; n[k].removeAttribute('disabled'); }
+                     n[k].click();clicked++;}catch(e){} } }
           }
 
-          put();tick();veil();
-          if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){put();tick();veil();},{once:true});
-          window.addEventListener('load',function(){put();tick();veil();},{once:true});
-          setInterval(function(){put();tick();veil();},1500);
+          // 预卷所在的播放页正片是 mediaHidden 门控的：预卷不结束，正片永远不加载，
+          // 播放器里只剩 backdrop + scrim（一块暗色遮罩）。这里主动把预卷点掉，
+          // 一旦 .v32-preroll 消失或播放器放开 is-media-hidden 就停手。
+          var skipTries=0;
+          function skipPreroll(){
+            if(skipTries>24)return;                       // 24×1.5s ≈ 36s，足够覆盖 20s 倒计时
+            var p=null; try{p=document.querySelector('.v32-preroll');}catch(e){return;}
+            if(!p)return;                                 // 预卷已结束
+            var pcs=getComputedStyle(p);
+            if(pcs.display==='none'||pcs.visibility==='hidden')return;
+            // 只认「__stage 真的渲染出来了」：is-media-hidden 是 Vue 的渲染结果，
+            // 别处把 class 摘掉时它就不准了，拿它当判据会提前退出、永远不点跳过。
+            var pl=null; try{pl=document.querySelector('.portrait-video-player');}catch(e){}
+            if(pl&&pl.querySelector('.portrait-video-player__stage'))return;   // 正片已放行
+            var b=null; try{b=p.querySelector('.v32-preroll__skip');}catch(e){return;}
+            if(!b)return;
+            skipTries++;
+            try{ if(b.disabled){ b.disabled=false; b.removeAttribute('disabled'); } b.click(); }catch(e){}
+          }
+
+          put();tick();veil();skipPreroll();
+          if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){put();tick();veil();skipPreroll();},{once:true});
+          window.addEventListener('load',function(){put();tick();veil();skipPreroll();},{once:true});
+          setInterval(function(){put();tick();veil();skipPreroll();},1500);
         })();
         """;
 

@@ -19,6 +19,7 @@
 !/docs/
 !/tools/
 !/browser-extension/
+!/userscripts/
 !/.ext_test/
 
 # ── 随包工具：脚本入库，二进制不入库（由 tools/fetch-tools.ps1 下载）──────
