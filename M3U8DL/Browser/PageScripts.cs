@@ -105,7 +105,8 @@ internal static class PageScripts
             {h:['57duanju.net','57cg9.com','57chigua.co'],
              x:'#ad-banner-slot,#age-gate,#rating-modal',c:'#age-gate-enter,#rating-close'},
             {h:['2048ai.vip'],
-             x:'.v32-banner,.v32-feed-slot,.v32-placement,.v32-list-footer,.sandboxed-ad-html,[class*="countdown-ad"],[class*="floating-icon-ad"],[class*="promo-banner"],[class*="download-float"],.v32-announcement__veil,[class*="v32-announcement"],.v32-preroll__image,.v32-preroll__link',
+             x:'.v32-banner,.v32-feed-slot,.v32-placement,.v32-list-footer,.sandboxed-ad-html,[class*="countdown-ad"],[class*="floating-icon-ad"],[class*="promo-banner"],[class*="download-float"],.v32-announcement__veil,[class*="v32-announcement"],.v32-preroll__image,.v32-preroll__link,.v32-preroll__label,.v32-preroll__skip',
+             f:'.v32-preroll',
              c:'.v32-preroll__skip'},
             {h:['yeguodj.com','agvibdto.cc','jtzatly.cn'],x:'',c:'#age-gate-boot .age-continue,#age-gate-boot button,.age-gate .age-continue'},
             {h:['youzidj.com','yzdju.cc'],x:'.home-hero-shade',c:'#youzi-browser-age-confirmation .age-continue,dialog.age-gate .age-continue,.age-gate .age-continue'},
@@ -128,7 +129,11 @@ internal static class PageScripts
             if(site)break;}
 
           var sels=(site?site.x.split(',').filter(Boolean):[]).concat(GENERIC.split(','));
+          // 不能 display:none 的流程节点（2048 的 .v32-preroll 是正片解禁开关）只压 opacity：
+          // 布局、计时器、rAF 全照常跑，用户看到的却是封面而不是「广告 3s 后可跳过」。
+          var fades=(site&&site.f?site.f.split(',').filter(Boolean):[]);
           var css=sels.length?sels.join(',')+'{display:none!important;visibility:hidden!important;pointer-events:none!important}':'';
+          if(fades.length)css+='\n'+fades.join(',')+'{opacity:0!important;pointer-events:none!important}';
 
           function put(){ if(!document.documentElement||!css)return;
             if(document.getElementById('nm-noad-style'))return;
@@ -189,11 +194,13 @@ internal static class PageScripts
           // 预卷所在的播放页正片是 mediaHidden 门控的：预卷不结束，正片永远不加载，
           // 播放器里只剩 backdrop + scrim（一块暗色遮罩）。这里主动把预卷点掉，
           // 一旦 .v32-preroll 消失或播放器放开 is-media-hidden 就停手。
-          var skipTries=0;
+          var skipTries=0, skipSince=0;
           function skipPreroll(){
-            if(skipTries>24)return;                       // 24×1.5s ≈ 36s，足够覆盖 20s 倒计时
             var p=null; try{p=document.querySelector('.v32-preroll');}catch(e){return;}
-            if(!p)return;                                 // 预卷已结束
+            if(!p){ skipSince=0; return; }                 // 预卷已结束，下一集重新计时
+            var now=Date.now();
+            if(!skipSince)skipSince=now;
+            if(now-skipSince>40000)return;                 // 按时间限流：倒计时长短随广告配置变
             var pcs=getComputedStyle(p);
             if(pcs.display==='none'||pcs.visibility==='hidden')return;
             // 只认「__stage 真的渲染出来了」：is-media-hidden 是 Vue 的渲染结果，
@@ -210,6 +217,8 @@ internal static class PageScripts
           if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){put();tick();veil();skipPreroll();},{once:true});
           window.addEventListener('load',function(){put();tick();veil();skipPreroll();},{once:true});
           setInterval(function(){put();tick();veil();skipPreroll();},1500);
+          // 预卷单独走 400ms 快循环：倒计时一归零立刻点掉，不必等整轮 1.5s 扫描
+          setInterval(function(){try{skipPreroll();}catch(e){}},400);
         })();
         """;
 

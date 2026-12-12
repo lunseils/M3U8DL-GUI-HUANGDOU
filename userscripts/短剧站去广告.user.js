@@ -215,7 +215,14 @@
                    '.v32-announcement__veil', '[class*="v32-announcement"]',
                    // 播前广告只藏素材（图 + 落地页链接），容器 .v32-preroll 必须留着：
                    // 它是正片解禁的开关，藏掉就永远卡在遮罩态（2026-12-12 实测）。
-                   '.v32-preroll__image', '.v32-preroll__link'],
+                   // 「广告」角标与「3s 后可跳过」也要藏 —— 用户看到的就是这两行字，
+                   // 判定为「播放器上有广告倒计时」。skip 只是 display 没了，编程 click 照样生效。
+                   '.v32-preroll__image', '.v32-preroll__link',
+                   '.v32-preroll__label', '.v32-preroll__skip'],
+            // 预卷容器整体调成透明：display/visibility 一概不动（那会让组件停摆、正片永不加载），
+            // 只压 opacity —— 布局、计时器、requestAnimationFrame 全都照常跑，
+            // 用户看到的是封面图，不再有广告图和倒计时字样。
+            fade: ['.v32-preroll'],
             // 「跳过广告」：去掉 disabled 后点击，预卷一结束正片立刻加载。
             click: ['.v32-preroll__skip'],
             // 这里刻意不做 unmask：.is-media-hidden 只是 Vue 的渲染结果，
@@ -444,9 +451,14 @@
         if (cur) sels = sels.concat(cur.hide);
         sels = sels.concat(GENERIC_HIDE);
         if (!sels.length) return;
-        var key = sels.join(',');
+        // 「压透明但不移出布局」的一组：给那些「不能 display:none」的流程节点用。
+        // 2048 的 .v32-preroll 就是典型 —— 它是正片解禁的开关，藏掉组件就停摆。
+        var fades = cur && cur.fade ? cur.fade : [];
+        var key = sels.join(',') + '|' + fades.join(',');
         var old = document.getElementById('nm-noad-style');
-        var css = key + '{display:none!important;visibility:hidden!important;pointer-events:none!important}';
+        var css = sels.join(',') + '{display:none!important;visibility:hidden!important;pointer-events:none!important}';
+        if (fades.length)
+            css += '\n' + fades.join(',') + '{opacity:0!important;pointer-events:none!important}';
         // 规则没变不重写；站点规则是「标题就绪后」才解析出来的（中转域名要靠品牌词认），
         // 所以原地改自己那张样式表的内容即可 —— 绝不删节点（项目既有约束）。
         if (old) {
@@ -548,12 +560,17 @@
     // 点掉之后 .v32-preroll 消失、is-media-hidden 摘掉、__stage 里 video 才开始加载。
     // 单独一条通道，不占 runClicks 的「3 次/元素、12 次/页」预算（倒计时可能耗十几轮）。
     var prerollTries = 0;
+    var prerollSince = 0;          // 本轮预卷首次出现的时刻（预卷消失即归零）
 
     function runPrerollSkip() {
-        if (prerollTries > 24) return;          // 24 × 1.5s ≈ 36s，覆盖 20s 倒计时
         var p;
         try { p = document.querySelector('.v32-preroll'); } catch (e) { return; }
-        if (!p) return;                          // 预卷已结束
+        if (!p) { prerollSince = 0; return; }     // 预卷已结束，下一集重新计时
+        // 按时间而不是次数限流：倒计时长短随广告配置变（实测 3s，旧版见过 20s），
+        // 次数上限会随调用频率一起变，时间上限不会。
+        var now = Date.now();
+        if (!prerollSince) prerollSince = now;
+        if (now - prerollSince > 40000) return;
         var pcs = getComputedStyle(p);
         if (pcs.display === 'none' || pcs.visibility === 'hidden') return;
         // 只认「__stage 真的渲染出来了」这一条：is-media-hidden 这个 class 会被别处摘掉，
@@ -718,6 +735,10 @@
     // SPA 切集不刷新文档、也不会触发 childList（只换 data），定时兜底一次。
     // 1500ms 只做 querySelector 计数，开销可忽略；v1 就是这么做的，实测无感。
     setInterval(runOnce, 1500);
+
+    // 预卷单独走一条 400ms 的快循环：倒计时一归零就点「跳过」，
+    // 不必等 1.5s 的整轮扫描（实测能省掉 1~1.5 秒白等，用户少看一帧「可跳过」）。
+    setInterval(function () { try { runPrerollSkip(); } catch (e) { } }, 400);
 
     // 调试入口：MCP 里可主动触发一次并读统计
     window.__noadScan = runOnce;
