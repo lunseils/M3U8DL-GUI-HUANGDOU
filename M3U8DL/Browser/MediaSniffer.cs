@@ -842,6 +842,22 @@ internal sealed class MediaSniffer
     /// </summary>
     public Func<bool>? CollectGuard { get; set; }
 
+    /// <summary>
+    /// 入库前的地址改写（站点适配器注入）：<c>(url, pageUrl) → 可下载地址</c>。
+    /// <para>
+    /// 存在意义：接口通道自己会把裸 CDN 换成解码代理（<c>EpisodeApiHttp.ToPlayable</c>），
+    /// 但 CDP 嗅探、响应体扫描、补漏、站点脚本这些通道拿到的是页面里的<b>原始</b>地址。
+    /// 2048 的 <c>…/jpd|jpe|jpf/…m3u8</c> 不带鉴权参数，直连必 403 —— 只要有一条这种地址
+    /// 混进结果表，用户点下载看到的就是「CDN 403」。
+    /// </para>
+    /// <para>
+    /// 在 <see cref="Add"/> 里改写在算指纹之前执行，因此同一集的「裸链」与「解码链」会
+    /// 合并成同一行，也就不会再出现「同集两行、一行能下一行 403」。
+    /// 名字推导仍用原始地址（改写后 path 变成 <c>/decode/by/path</c>，壳名会失真）。
+    /// </para>
+    /// </summary>
+    public Func<string, string, string>? UrlRewriter { get; set; }
+
     public SniffedMedia? Add(string requestId, string url, IEnumerable<string> headers,
                              string source, bool isMaster = false, string? name = null, string mime = "",
                              string? pageUrl = null, int episode = 0, int episodeTo = 0,
@@ -855,6 +871,13 @@ internal sealed class MediaSniffer
         if (IsDemoStream(url)) return null;
         var page = (pageUrl ?? _pageUrl ?? "").Trim();
         var nm = string.IsNullOrWhiteSpace(name) ? DeriveName(url, page.Length > 0 ? page : null, episode) : name.Trim();
+        // 站点适配器兜底：裸 CDN（直连必 403）在这里换成解码代理，赶在算指纹之前，
+        // 这样「裸链」与「解码链」会合成同一行，结果表里不会留下载必败的死链。
+        if (UrlRewriter is { } rewriter)
+        {
+            var rewritten = rewriter(url, page);
+            if (!string.IsNullOrWhiteSpace(rewritten) && rewritten != url) url = rewritten;
+        }
         var hs = NormalizeHeaders(headers);
         FillBasics(hs);
         // 绝不能把推断出来的名字拼进指纹：SPA 页面标题不刷新时，不同集会得到同一个名字并被误删。

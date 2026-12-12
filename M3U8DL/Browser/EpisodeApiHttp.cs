@@ -271,7 +271,7 @@ internal static class EpisodeApiHttp
     /// 直连必 403 —— 站点播放器会先过 <c>/api/resource-pool/m3u8/decode/by/path</c> 换一张
     /// 分片带 auth_key 的清单，这里照抄同一规则。
     /// </summary>
-    static string ToPlayable(EpisodeApiAdapter a, string raw, string mediaBase)
+    internal static string ToPlayable(EpisodeApiAdapter a, string raw, string mediaBase)
     {
         if (raw.Length == 0) return "";
         var bare = raw.TrimStart('/');
@@ -295,6 +295,34 @@ internal static class EpisodeApiHttp
         if (Matches(a.PreviewMatch, path) && a.PreviewProxyPath.Length > 0) return ProxyOf(a.PreviewProxyPath, path);
         if (Matches(a.ProxyMatch, path) && a.ProxyPath.Length > 0 && uri.Query.Length == 0) return ProxyOf(a.ProxyPath, path);
         return raw;
+    }
+
+    /// <summary>
+    /// 入库前的地址兜底：按站点适配器把「直连必 403 的裸 CDN」换成解码代理。
+    /// <para>
+    /// 接口通道（<see cref="RunAsync"/>）自己会调用 <see cref="ToPlayable"/>，但写结果表的通道
+    /// 还有 CDP 嗅探、响应体扫描、补漏、站点脚本 这些 —— 它们拿到的是页面里<b>原始</b>地址。
+    /// 2048 的第 1 集播放器请求的是解码代理，所以嗅探一般也能拿到好地址；可一旦接口通道失败、
+    /// 只能靠嗅探（或站点把裸地址直接写进 <c>video.src</c>），进结果表的就会是那条
+    /// <c>…/jpd/…m3u8</c> 裸链 —— 下载必 403。
+    /// </para>
+    /// <para>
+    /// 放在 <see cref="MediaSniffer.Add"/> 唯一收口处改写，好处是任何通道（含以后新增的）
+    /// 都自动免疫；而且改写发生在算指纹之前，同一集的「裸链」与「解码链」会合并成一条，
+    /// 顺带消掉了「同集两行、一行能下一行 403」的老问题。
+    /// </para>
+    /// </summary>
+    /// <param name="url">待入库地址。</param>
+    /// <param name="pageUrl">当前页地址（用来命中站点适配器；裸 CDN 域名本身不在适配器里）。</param>
+    public static string RewriteForSite(string? url, string? pageUrl)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return url ?? "";
+        var page = (pageUrl ?? "").Trim();
+        var a = EpisodeApis.For(page.Length > 0 ? page : url!);
+        if (a is null) return url!;
+        if (a.ProxyPath.Length == 0 && a.PreviewProxyPath.Length == 0) return url!;
+        // 绝对地址用不到 mediaBase；相对地址（极少）保持原样，交给上层按当前页拼
+        return ToPlayable(a, url!, "");
     }
 
     static bool Matches(string pattern, string value)

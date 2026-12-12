@@ -956,8 +956,14 @@ internal static class Tests
                 !js.Contains("\"[class*='ad'", StringComparison.Ordinal));
             Check("去广告脚本显式保护选集抽屉 .ad-h5-recommend",
                 js.Contains(".ad-h5-recommend", StringComparison.Ordinal));
-            Check("去广告脚本没把 .v32-preroll 写成隐藏规则（2048 爬取脚本靠它判广告）",
-                !js.Contains("'.v32-preroll'", StringComparison.Ordinal));
+            // 预卷容器不能进隐藏规则：2048 只有等预卷走完（点跳过 / 倒计时）才把
+            // mediaHidden 置 false 渲染 __stage，容器被 display:none 就等于正片永不加载。
+            // 只允许藏素材（__image / __link），容器与 __skip 必须留着给 runPrerollSkip 点。
+            Check("去广告脚本只藏预卷素材、不藏容器（2048 靠容器放行正片）",
+                js.Contains("'.v32-preroll__image'", StringComparison.Ordinal) &&
+                js.Contains("'.v32-preroll__skip'", StringComparison.Ordinal) &&
+                !js.Contains("'.v32-preroll',", StringComparison.Ordinal) &&
+                !js.Contains("['.v32-preroll']", StringComparison.Ordinal));
             Check("去广告脚本不删除节点（无 el.remove / innerHTML 清空）",
                 !js.Contains(".remove()", StringComparison.Ordinal) &&
                 !js.Contains("innerHTML=''", StringComparison.Ordinal) &&

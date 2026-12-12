@@ -228,6 +228,22 @@ internal static class AnalyzeScope
                   == "https://cdn/x/seg-1.ts",
               "重复套代理或误改分片");
 
+        // ── 入库兜底：嗅探 / 补漏拿到的裸 CDN 也不能漏 ──
+        // 接口通道自己会改写（上一条测的就是它），但 CDP 嗅探、响应体扫描、补漏拿到的是
+        // 页面里的原始地址。2048 的裸链直连必 403 —— 一旦进表，用户点下载看到的就是「CDN 403」。
+        var rwSn = new MediaSniffer { UrlRewriter = (u, p) => EpisodeApiHttp.RewriteForSite(u, p) };
+        const string page2048 = "https://2048ai.vip/media/short-dramas/36/episodes/1";
+        var rwItem = rwSn.Add("cdp", baseRaw, ["Referer: " + page2048], "CDP",
+                              pageUrl: page2048, episode: 1);
+        Check("入库兜底：裸 CDN 进 Add 后被改写成解码代理",
+              rwItem is not null &&
+              rwItem.Url.StartsWith("https://gwbe.jw5cqzrc.work/api/resource-pool/m3u8/decode/by/path?path=jpd%2F"),
+              rwItem?.Url ?? "未入库");
+
+        // 同一集：页面裸链 + 接口解码链 → 必须合并成一行（改写发生在算指纹之前）
+        rwSn.Add("api", rwItem!.Url, ["Referer: " + page2048], "播放接口", pageUrl: page2048, episode: 1);
+        Check("入库兜底：同集裸链与解码链合并为一行", rwSn.Count == 1, rwSn.Count.ToString());
+
         // ── 指纹：整季同路径、只有 ?t= 不同的清单 ──
         // 妈妈的接口每集返回 /api/hls/vod.m3u8?t=<token>，t 是易变参数、会被指纹丢掉。
         // 按 URL 判重的话 10 集会被压成 1 条（实测就是这样：接口拿到 10 集，表里只剩 1 条）。

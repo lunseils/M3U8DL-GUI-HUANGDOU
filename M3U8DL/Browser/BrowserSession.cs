@@ -708,6 +708,10 @@ internal sealed partial class BrowserSession : IDisposable
         // 结果表收口：入库统一经过 MediaSniffer.Add，这里把「是否收录」绑到主动抓取态。
         // 手动点播放只放行网络请求、不进列表（见 MediaCollectOpen）。
         _sniffer.CollectGuard = () => MediaCollectOpen;
+        // 入库地址兜底：2048 这类站的裸 CDN（…/jpd|jpe|jpf/…m3u8）不带鉴权参数，直连必 403。
+        // 嗅探 / 响应体扫描 / 补漏 / 站点脚本 拿到的都是页面原始地址，统一按站点适配器
+        // 换成解码代理，避免结果表里出现「一条能下、一条 403」。
+        _sniffer.UrlRewriter = static (url, page) => EpisodeApiHttp.RewriteForSite(url, page);
 
         // 内核自检（放在最前面）：内置浏览器用的是 Evergreen WebView2 —— 也就是本机 Edge 的
         // Chromium 内核，跟着 Edge 一起打安全补丁，体积只有 CEF/Electron 的几十分之一。
