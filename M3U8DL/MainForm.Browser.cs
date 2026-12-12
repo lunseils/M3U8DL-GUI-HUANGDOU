@@ -47,6 +47,8 @@ internal sealed partial class MainForm
         PageScripts.AdBlockEnabled = C("webAdBlock");
         // 主页给的是「取值委托」而不是拷贝：设置里改完，浏览器页那边下一次点房子按钮就生效
         browserPage.HomeUrlProvider = () => txtHome.Text.Trim();
+        // 启动页取创建那一刻的值：程序打开就落到这个网站（之后改设置影响下一次启动与房子按钮）。
+        browserPage.StartupUrl = txtHome.Text.Trim();
         if (!PageScripts.AdBlockEnabled) _ = browserPage.Session.SetAdBlockAsync(false);
         return browserPage;
     }

@@ -2192,8 +2192,8 @@ internal static class Tests
                 fresh.Show();
                 Application.DoEvents();
                 var homeDefault = ((TextBox)GetField(fresh, "txtHome")).Text;
-                Check("主页留空时回落到默认 Google 主页",
-                      homeDefault == "https://www.google.com/", homeDefault);
+                Check("主页留空时回落到默认 Google 主页（.com.hk）",
+                      homeDefault == "https://www.google.com.hk/", homeDefault);
             }
 
             // 前五组是核心配置，索引写死在前面的断言里；后面两组只校验存在与顺序

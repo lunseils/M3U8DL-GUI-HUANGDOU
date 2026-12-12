@@ -980,7 +980,7 @@ internal sealed partial class MainForm : Form
             "关掉后新页面立即恢复原样（已注入的规则会一并撤销）。");
         webLayout.Controls.Add(adBlock, 0, 0);
 
-        // 主页地址：浏览器页左上角的房子按钮跳这里。放在本组而不是「通用设置」——
+        // 主页地址：程序打开时自动打开它，左上角房子按钮也跳这里。放在本组而不是「通用设置」——
         // 它只影响内置浏览器，跟下载行为无关。
         var homeRow = new Panel { Dock = DockStyle.Fill, Margin = new Padding(4, 4, 4, 0) };
         var homeLabel = new Label
@@ -992,11 +992,11 @@ internal sealed partial class MainForm : Form
         txtHome.Font = Theme.Fonts.Body;
         // 默认就是 Google（见 MainForm.DefaultHomeUrl）：留空 = 回落到默认值，
         // 不再是「留空则不启用」，所以提示语要跟着改，否则用户以为清空就能禁用。
-        txtHome.PlaceholderText = "留空 = 默认 Google 主页（https://www.google.com/）";
+        txtHome.PlaceholderText = "留空 = 默认 Google 主页（https://www.google.com.hk/）";
         txtHome.ContextMenuStrip = TextMenu(txtHome);
         homeRow.Controls.Add(txtHome);    // Fill 先挂
         homeRow.Controls.Add(homeLabel);  // Left 后挂 → 先占左侧，剩下的归输入框
-        tips.SetToolTip(txtHome, "浏览器页左上角「主页」按钮跳转到这个地址");
+        tips.SetToolTip(txtHome, "程序打开时自动打开这个网站；浏览器页左上角「主页」按钮也跳这里");
         webLayout.Controls.Add(homeRow, 0, 1);
         webLayout.SetColumnSpan(homeRow, 2);
 

@@ -197,6 +197,15 @@ internal sealed class BrowserPage : Panel
 
     public BrowserSession Session => _session;
 
+    /// <summary>
+    /// 程序打开时自动打开的网站（需求：打开程序就落到默认站点，而不是一块空白页）。
+    /// 由宿主在创建后填成设置里的「主页」；留空则回落到 <see cref="HomeUrlProvider"/>，
+    /// 两者都没有就保持空白页（测试 / 无配置环境的既有行为）。
+    /// </summary>
+    // 运行期注入的配置，不进 Designer 序列化（否则 WFO1000：字符串属性没配序列化）。
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public string StartupUrl { get; set; } = "";
+
     // ---- 自动化验证用（不参与界面逻辑）----
     internal FavoritesDrawer Drawer => _drawer;
 
@@ -834,10 +843,29 @@ internal sealed class BrowserPage : Panel
             OnStatus("还没设置主页：打开右上角齿轮 → 内置浏览器 → 主页");
             return;
         }
-        // 手输「aihuangdou.com」这种没写协议头的也能用，否则 Navigate 会当相对路径处理
-        if (!home.Contains("://", StringComparison.Ordinal)) home = "https://" + home;
-        NavigateTo(home);
+        NavigateTo(WithScheme(home));
     }
+
+    /// <summary>
+    /// 启动时打开默认网站。已经落在某个页面上（重开窗口、外部导航）就不动，
+    /// 免得把用户正在看的页顶掉。返回真正打开的地址；没打开返回 null。
+    /// </summary>
+    string? OpenStartupPage()
+    {
+        if (IsDisposed) return null;
+        var cur = (_session.CurrentUrl ?? "").Trim();
+        if (cur.Length > 0 && !string.Equals(cur, "about:blank", StringComparison.OrdinalIgnoreCase)) return null;
+        var url = (StartupUrl ?? "").Trim();
+        if (url.Length == 0) url = (HomeUrlProvider?.Invoke() ?? "").Trim();
+        if (url.Length == 0) return null;
+        url = WithScheme(url);
+        NavigateTo(url);
+        return url;
+    }
+
+    /// <summary>手输「aihuangdou.com」这种没写协议头的也能用，否则 Navigate 会当相对路径处理。</summary>
+    static string WithScheme(string url) =>
+        url.Contains("://", StringComparison.Ordinal) ? url : "https://" + url;
 
     /// <summary>同步地址栏文本与前进/后退箭头的可用态（未初始化时两个箭头都是灰的）。</summary>
     void SyncNavState()
@@ -869,7 +897,12 @@ internal sealed class BrowserPage : Panel
             await _session.InitAsync();
             if (_address.Text.Trim().Length == 0) _address.Text = _session.CurrentUrl;
             SyncNavState();
-            OnStatus("内置浏览器就绪 · 粘贴网址后点「一键分析」");
+            // 打开程序就落到默认网站（设置 → 内置浏览器 → 主页）。以前这里停在 about:blank，
+            // 用户得自己点房子按钮或粘地址，看起来像「浏览器没起作用」。
+            var startup = OpenStartupPage();
+            OnStatus(string.IsNullOrEmpty(startup)
+                ? "内置浏览器就绪 · 粘贴网址后点「一键分析」"
+                : "内置浏览器就绪 · 已打开主页 " + startup);
         }
         catch (Exception ex)
         {

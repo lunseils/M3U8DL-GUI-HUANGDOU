@@ -30,10 +30,12 @@ internal sealed partial class MainForm : Form
     static string SettingsFile => Path.Combine(AppDir, "settings.json");
 
     /// <summary>
-    /// 默认主页 = Google。不填 <c>edge://newtab</c>：WebView2 不带 Edge 新标签页那套资源，
+    /// 默认网站（程序打开即打开它，房子按钮也跳这里）。用 google.com.hk 而不是 google.com：
+    /// 用户所在的网络环境下 .com 常被顶到别的区域站点，.com.hk 落地更快也更稳定。
+    /// 不填 <c>edge://newtab</c>：WebView2 不带 Edge 新标签页那套资源，
     /// 实测会直接落到 ERR_INVALID_URL（页面显示「无法访问此页面」），填了等于没主页。
     /// </summary>
-    const string DefaultHomeUrl = "https://www.google.com/";
+    const string DefaultHomeUrl = "https://www.google.com.hk/";
 
     /// <summary>可持久化的设置子集。字段集合受 PRD 5.3 硬边界约束，不得新增 Cookie 值字段。</summary>
     sealed class AppSettings
