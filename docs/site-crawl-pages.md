@@ -720,3 +720,50 @@ browser **272/0**、ui **45/0**、layout **144/0**。已 `refresh.ps1` 发布（
 - 站点改版把接口地址/字段/密钥换掉时，只需要改 `episode-apis.json` 的 `crypto` 与 `seasonBody`，
   不用动 C#。判断「改对了没有」就看 `get_log` 里有没有 `HTTP 直取拿到 N 集`；
   出现 `crypto-fail` 就是密钥/模式不对，出现 `season-shape` 就是解密成功但字段路径变了。
+
+## 二十五、香蕉：「全 1 集」的剧详情页没有选集列表 → 静默 no-chapters（2026-12-12 深夜）
+
+**现象**：首页点进《黄仁勋的爱情故事》（`/detail/0r830unec3on/`，卡片写「全 1 集」）点一键分析，
+跑完是 `0/1 集 · 缺 1`，日志只有一句 `HTTP 直取也没拿到地址 · no-chapters`。
+同一站的多集剧（`/detail/1808/`，8 集）却是好的 —— 所以这**不是**接口挂了、也不是 ID 取错。
+
+**根因**：单集剧的详情页不渲染选集网格。`page-data` 里 `player_episodes` 直接是**空数组**
+（多集剧才有值），而适配器的 body 是 `{"chapter_id":"{chapterId}"}` —— `needsChapter` 为真、
+`chapters.Count == 0`，`EpisodeApiHttp.RunAsync` 第 53 行一句话判死：`return (items, "no-chapters")`。
+
+**关键事实**：这个接口对**空 chapter_id** 并不报错，回的是「第一个可播放集」——
+`{"chapter_id":""}` / `{}` / `{"chapter_id":null}` 三种写法结果一样，直接给出 `chapter_id`
+（=该集真实 id）+ `sources[].url`。所以单集剧完全能拿，只是被前置检查拦掉了。
+
+**改法**（`EpisodeApiHttp`）：
+
+- 新增 `AskChapterlessFirst(needsChapter, chapterCount, from)`：`needsChapter && chapters==0 && from<=1`；
+- 命中时不再返回 `no-chapters`，而是照常问一次接口；
+- **必须同时把 post 循环的 `to` 收到 `from`**：空 chapter_id 每问一次都回第 1 集，
+  循环跑 8 次会把第 1 集的地址标到第 2…8 集上，下出来 8 个文件全是同一集。
+  这条不做，症状会从「0 条」变成「集集一样」，更难发现；
+- `from > 1`（用户在第 5 集点「补漏」）仍走 `no-chapters` —— 空 id 只会给第 1 集，标错集号。
+
+**顺带修的**：`post` 一集一问在并发 3 跑几十集时，站点会偶发直接断连（curl 同样 000），
+原来 `if (text.Length == 0) continue;` 是裸跳过 —— 8 集的剧实测丢过 1 集（7/8），
+80 集只会更糟，而丢一集就要用户手动「补漏」。现在失败后隔 320ms 再问一次。
+
+**实测**（发布版，MCP 远程驱动）：
+
+| 页面 | 形态 | 结果 |
+|---|---|---|
+| `/detail/0r830unec3on/` | slug · 全 1 集 | **1/1 完整**（修复前 0/1） |
+| `/detail/1808/` | 数字 ID · 8 集 | **8/8 完整** |
+| `/detail/1ldvtxovpyp5/` | slug · 32 集 | **32/32 完整**，32 条地址两两不同 |
+
+地址抽验：首集清单 10719 字节 / 第 32 集 9340 字节（大小不同 = 真是不同集），
+`Referer` 逐集指向自己的播放页（`/video/{slug}/ep-{n}/`）。
+
+**注意**：`chaptersDom: "[data-ep-list] li[data-chapter-id]"` 这条 DOM 兜底**当前页面里已不存在**
+（`data-ep-list` / `data-chapter-id` 出现 0 次），现在全靠 `page-data.player_episodes`。
+哪天站点把 `player_episodes` 也改成懒加载，多集剧会一起失效 —— 那时**不能**靠
+`AskChapterlessFirst` 救（空 id 只会给第 1 集），要去分集页抓 `chapter-id="…"` 属性
+（播放页有，形如 `<div chapter-id="2131585815317401600">`）。
+
+**回归**：units **961/0**（+2：香蕉 post 形态、空选集判定矩阵）、browser **274/0**、
+ui **45/0**、layout **144/0**。已 `refresh.ps1` 发布（47.6MB / 17 份站点脚本）。

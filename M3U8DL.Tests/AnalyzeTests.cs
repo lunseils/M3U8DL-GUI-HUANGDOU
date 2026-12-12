@@ -88,6 +88,23 @@ internal static class AnalyzeScope
               yg?.Crypto is { } cr && RoundTrip(cr, probeText),
               "解密结果与原文不一致");
 
+        // 香蕉的「全 1 集」详情页不渲染选集列表：page-data 里 player_episodes 是空数组，
+        // 以前这里直接判 no-chapters → 0 条。接口对**空 chapter_id** 回的是第一个可播放集，
+        // 所以单集剧第 1 集照样能要；多集却读不出章节时不能硬跑（空 id 每次都回第 1 集）。
+        var banana = EpisodeApis.For("https://xjdj01.com/detail/0r830unec3on/");
+        Check("播放接口：香蕉走 post + JSON body + 强制 HTTP 通道",
+              banana is { Kind: "post", HttpMode: true } &&
+              banana.Body.Contains("{chapterId}") && banana.Path.Contains("{id}"),
+              banana is null ? "没命中" : $"{banana.Kind}/{banana.HttpMode}/{banana.Body}");
+
+        Check("播放接口：选集为空时仍问第 1 集（单集剧），多集则放弃",
+              EpisodeApiHttp.AskChapterlessFirst(true, 0, 1) &&
+              EpisodeApiHttp.AskChapterlessFirst(true, 0, 0) &&
+              !EpisodeApiHttp.AskChapterlessFirst(true, 0, 2) &&   // 补漏第 2 集：空 id 只会给第 1 集
+              !EpisodeApiHttp.AskChapterlessFirst(true, 8, 1) &&    // 有章节列表，正常逐集问
+              !EpisodeApiHttp.AskChapterlessFirst(false, 0, 1),     // 根本不需要 chapterId
+              "判定矩阵不对");
+
         // id 提取：详情页 /drama/{id}/ 与播放页 /video/{id}/ 都要能抓到 id
         var taoPath = System.Text.RegularExpressions.Regex.Match("/video/38244/", tao!.IdPattern);
         var taoDetail = System.Text.RegularExpressions.Regex.Match("/drama/38244/", tao.IdFallbackPattern);

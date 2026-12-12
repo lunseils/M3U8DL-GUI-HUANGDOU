@@ -50,7 +50,12 @@ internal static class EpisodeApiHttp
 
         var chapters = ResolveChapters(a, html);
         var needsChapter = a.Path.Contains("{chapterId}") || a.Body.Contains("{chapterId}");
-        if (needsChapter && chapters.Count == 0) return (items, "no-chapters", "");
+        // 单集剧的详情页不渲染选集列表 —— page-data 里 player_episodes 直接是空数组。
+        // 香蕉这类站的接口对**空 chapter_id** 回的就是「第一个可播放集」，所以第 1 集照样能拿到；
+        // 只有「明明多集却读不出章节」才是真没救（空 id 会反复给第 1 集，标错集号），留给补漏。
+        var chapterlessFirst = AskChapterlessFirst(needsChapter, chapters.Count, from);
+        if (needsChapter && chapters.Count == 0 && !chapterlessFirst)
+            return (items, "no-chapters", "");
 
         var pageOrigin = OriginOf(pageUrl);
 
@@ -117,8 +122,10 @@ internal static class EpisodeApiHttp
             return (items, "", title);
         }
 
-        // ② post：一集一问
-        for (var ep = from; ep <= to; ep++)
+        // ② post：一集一问。chapters 空时只问一集 —— 空 chapter_id 每问都回第 1 集，
+        // 循环下去会把第 1 集的地址标到第 2、3… 集上，下出来的全是同一集。
+        var postTo = chapterlessFirst ? Math.Min(to, from) : to;
+        for (var ep = from; ep <= postTo; ep++)
         {
             if (ct.IsCancellationRequested) break;
             var path = Fill(a.Path, id, ep, chapters, HostOf(pageUrl));
@@ -128,6 +135,13 @@ internal static class EpisodeApiHttp
             var body = Fill(a.Body, id, ep, chapters, HostOf(pageUrl));
 
             var (text, err) = await PostJsonAsync(http, url, body, a, pageUrl, cookie, ct);
+            // 站点对连打敏感：并发 3 跑几十集时偶发直接断连（curl 同样会 000）。
+            // 缺一集就得让用户手动「补漏」，代价太高，所以失败后隔一会儿再问一次。
+            if (text.Length == 0 && !ct.IsCancellationRequested)
+            {
+                try { await Task.Delay(320, ct); } catch (OperationCanceledException) { break; }
+                (text, err) = await PostJsonAsync(http, url, body, a, pageUrl, cookie, ct);
+            }
             if (text.Length == 0) { _ = err; continue; }
 
             JsonDocument? doc = null;
@@ -156,6 +170,15 @@ internal static class EpisodeApiHttp
         items.Sort((x, y) => x.Item1.CompareTo(y.Item1));
         return (items, "", "");
     }
+
+    /// <summary>
+    /// 「选集列表是空的，还值不值得问一次接口」。单集剧（香蕉的「全 1 集」、野果/17rip 的一剧一集）
+    /// 详情页根本不渲染选集，<c>player_episodes</c> 是空数组；而这类站的接口对空 <c>chapter_id</c>
+    /// 回的就是第一个可播放集，所以第 1 集仍拿得到。多集却读不出章节时必须放弃 —— 空 id 每次都回
+    /// 第 1 集，硬跑会把第 1 集的地址标到后面每一集上，下出来全是同一集。
+    /// </summary>
+    internal static bool AskChapterlessFirst(bool needsChapter, int chapterCount, int from) =>
+        needsChapter && chapterCount == 0 && from <= 1;
 
     // ============================================================
     // 页内 JSON：取剧 ID / 分集 ID
