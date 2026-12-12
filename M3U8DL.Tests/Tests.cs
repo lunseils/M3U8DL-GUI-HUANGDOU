@@ -484,6 +484,15 @@ internal static class Tests
                   $"h={fav.Height}/{analyze.Height} font={fav.Font.Size}/{((Control)analyze).Font.Size} " +
                   $"split={fav.SplitWidth} caret={fav.Caret}");
 
+            // 需求 2026-12-13 第二轮：收藏夹改白底（浅色样式）+ 文字前一个文件夹图标；
+            // 一键分析仍是主色实心 —— 一主一次，才分得清哪个是当前页的主动作。
+            Check("工具条：收藏夹是白底浅色胶囊", fav.Light && !((M3U8DL.Browser.PillButton)analyze).Light,
+                  $"fav.Light={fav.Light} analyze.Light={((M3U8DL.Browser.PillButton)analyze).Light}");
+            Check("工具条：收藏夹文字前是文件夹图标（矢量，不用字体字形）",
+                  fav.FolderIcon, fav.FolderIcon.ToString());
+            Check("工具条：收藏夹的文案里不再夹 ▾ 字符（箭头是画出来的）",
+                  fav.Text == "收藏夹", fav.Text);
+
             var right = fav.Parent;
             var texts = right is null ? [] : right.Controls.Cast<Control>().Select(c => c.Text).ToList();
             Check("工具条：右侧只剩收藏夹 + 一键分析两格", right?.Controls.Count == 2,
@@ -503,6 +512,34 @@ internal static class Tests
             Check("收藏夹 ▾：抽屉展开时箭头朝上", fav.CaretUp, fav.CaretUp.ToString());
             Call(page, "ToggleFavorites");
             Check("收藏夹 ▾：抽屉收起后箭头复位朝下", !fav.CaretUp, fav.CaretUp.ToString());
+
+            // ---- 需求 2026-12-13 第二轮：图一 / 图二位置互换 ----
+            // 底栏（整窗宽）显示浏览器自己的状态；分析日志条右端那一格改显示下载队列状态。
+            Call(page, "OnStatus", "内置浏览器就绪 · 已打开主页 https://example.com/");
+            Application.DoEvents();
+            var lblBottom = (Label)GetField(f, "lblStatus");
+            Check("互换：浏览器页底栏显示浏览器状态",
+                  lblBottom.Text.Contains("已打开主页"), lblBottom.Text);
+            var queueSlot = (string)GetProp(page, "QueueStatusForTest")!;
+            Check("互换：日志条右端显示队列状态（就绪 · 共 0 个任务）",
+                  queueSlot.Contains("共 0 个任务"), queueSlot);
+
+            f.SelectPage(1);
+            Application.DoEvents();
+            Check("互换：切到下载页后底栏换回队列状态（不残留浏览器状态）",
+                  lblBottom.Text.Contains("共 0 个任务") && !lblBottom.Text.Contains("已打开主页"),
+                  lblBottom.Text);
+            f.SelectPage(0);
+            Application.DoEvents();
+
+            // ---- 需求：结果底栏「已抓 N 条 · 已选 M 条」要垂直居中 ----
+            // 原来 Margin.Top 写死 9px，48px 的底栏里文字重心偏上 5~6px。
+            var cnt = (Label)GetField(page, "_count");
+            var barHost = (Control)GetField(page, "_barPanel");
+            var textMid = cnt.PointToScreen(Point.Empty).Y + cnt.Height / 2;
+            var barMid = barHost.PointToScreen(Point.Empty).Y + barHost.Height / 2;
+            Check("底栏计数文字垂直居中（偏差 ≤2px）", Math.Abs(textMid - barMid) <= 2,
+                  $"文字中线 {textMid} vs 底栏中线 {barMid}");
 
             var items = ((System.Collections.IEnumerable)Call(page, "BuildAnalyzeItems")!)
                         .Cast<M3U8DL.Browser.AnalyzeDrawerItem>().ToList();
@@ -2693,8 +2730,15 @@ internal static class Tests
             // ---- 状态栏左侧文案：启动时也必须反映已载入的任务数 ----
             // 回归：初始 Text 写死「就绪」，而唯一会更新的 AddTask 只在 batchRunning 时刷新，
             // 于是正常启动永远只显示「就绪」两个字。
+            // 2026-12-13 第二轮：底栏文字改成「当前页决定」—— 浏览器页显示浏览器状态、
+            // 下载页显示队列状态，所以这里核的是队列那一路（QueueStatusForTest）。
             var lblStatus = (Label)GetField(f, "lblStatus");
-            Check("启动后状态栏显示任务数", lblStatus.Text == "就绪 · 共 0 个任务", lblStatus.Text);
+            Check("启动后队列状态是「就绪 · 共 0 个任务」",
+                  ((string)GetProp(f, "QueueStatusForTest")!) == "就绪 · 共 0 个任务",
+                  (string)GetProp(f, "QueueStatusForTest")!);
+            Check("启动后底栏有状态文案（队列 或 浏览器）",
+                  lblStatus.Text.Contains("共 0 个任务") || lblStatus.Text.Contains("内置浏览器就绪"),
+                  lblStatus.Text);
 
             Call(f, "AddTask", "状态栏计数任务", "http://example.com/a.m3u8", "待下载", null, false);
             Call(f, "SaveTasks");
@@ -2702,8 +2746,8 @@ internal static class Tests
             {
                 f2.Show();
                 Application.DoEvents();
-                var lbl2 = (Label)GetField(f2, "lblStatus");
-                Check("重启后状态栏反映已载入的任务数", lbl2.Text.Contains("共 1 个任务"), lbl2.Text);
+                var queueText = (string)GetProp(f2, "QueueStatusForTest")!;
+                Check("重启后状态栏反映已载入的任务数", queueText.Contains("共 1 个任务"), queueText);
             }
 
             // ---- 顶栏：设置入口必须在右上角，且顶栏本身真的挂到了窗体上 ----
@@ -3908,6 +3952,11 @@ internal static class Tests
     // ---------------- 反射辅助 ----------------
     static object GetField(object o, string name) =>
         o.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(o)!;
+
+    /// <summary>读一个属性（含 internal 的测试用只读属性，如 QueueStatusForTest）。</summary>
+    static object? GetProp(object o, string name) =>
+        o.GetType().GetProperty(name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)!
+         .GetValue(o);
 
     static object? Call(object o, string name, params object?[] args)
     {

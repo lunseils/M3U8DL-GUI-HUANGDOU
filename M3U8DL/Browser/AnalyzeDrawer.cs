@@ -228,6 +228,25 @@ internal class PillButton : Control
     /// <summary>▾ 朝上：抽屉/弹层已经展开。</summary>
     internal bool CaretUp;
 
+    /// <summary>
+    /// 浅色样式：白底 + 1px 描边 + 深灰字（收藏夹用），与主色实心的「一键分析」并排时
+    /// 一主一次 —— 两个都是实心蓝，会分不清哪个才是当前页的主动作。
+    /// </summary>
+    internal bool Light;
+
+    /// <summary>
+    /// 文字前画一个文件夹图标（矢量，不用字体字形）。
+    /// <para>
+    /// 本来想直接用 MDL2 的 E8B7，但本机 segmdl2.ttf 里那个码位是「折角页面」，
+    /// 画出来是个方框 —— 需求要的是文件夹，所以直接描一个：上沿左侧折出标签片，
+    /// 与工具条其余 MDL2 图标同粗细（1.4px）。
+    /// </para>
+    /// </summary>
+    internal bool FolderIcon;
+
+    /// <summary>图标与文字之间的间距。</summary>
+    const int GlyphGap = 6;
+
     /// <summary>后台站点脚本是否在跑（▾ 右上角画状态点）。</summary>
     internal bool Busy;
 
@@ -312,12 +331,29 @@ internal class PillButton : Control
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
 
-        // 底色：正常 / 悬停 / 按下 三档，和 Solid 按钮同一套色（视觉上仍是同一个「主按钮」）
-        var back = _down ? Color.FromArgb(17, 88, 180)
-            : _hot ? Color.FromArgb(21, 101, 205)
-            : Color.FromArgb(26, 115, 232);
+        // 底色：正常 / 悬停 / 按下 三档，和 Solid 按钮同一套色（视觉上仍是同一个「主按钮」）。
+        // Light（收藏夹）走白底 + 描边一套：hover #F1F3F4 / down #E8EAED，与地址胶囊的浅灰一致。
+        var back = Light
+            ? _down ? Color.FromArgb(232, 234, 237)
+              : _hot ? Color.FromArgb(241, 243, 244)
+              : Color.White
+            : _down ? Color.FromArgb(17, 88, 180)
+              : _hot ? Color.FromArgb(21, 101, 205)
+              : Color.FromArgb(26, 115, 232);
+        var fore = Light ? Color.FromArgb(60, 64, 67) : Color.White;
+        var border = Light
+            ? _down ? Color.FromArgb(189, 193, 198) : Color.FromArgb(218, 220, 224)
+            : Color.Empty;
+
         using var path = Rounded(new Rectangle(0, 0, Width, Height), 8);
         using (var b = new SolidBrush(back)) g.FillPath(b, path);
+        // 描边画在内侧半像素上：圆角路径本身是外沿，直接 1px 描会把白底吃掉一圈
+        if (border != Color.Empty)
+        {
+            using var inner = Rounded(new Rectangle(0, 0, Width - 1, Height - 1), 8);
+            using var pen = new Pen(border);
+            g.DrawPath(pen, inner);
+        }
 
         var caretZone = 0;
         if (HasCaretZone) caretZone = SplitWidth > 0 ? SplitWidth : CaretWidth;
@@ -325,20 +361,36 @@ internal class PillButton : Control
 
         if (SplitWidth > 0)
         {
-            // ▾ 区左边一条半透明白线：不加就看不出这里可以分开点
+            // ▾ 区左边一条分隔线：不加就看不出这里可以分开点
             var splitX = Width - SplitWidth;
-            using var sep = new Pen(Color.FromArgb(70, 255, 255, 255));
+            using var sep = new Pen(Light ? Color.FromArgb(218, 220, 224) : Color.FromArgb(70, 255, 255, 255));
             g.DrawLine(sep, splitX, 7, splitX, Height - 8);
         }
 
-        TextRenderer.DrawText(g, Text, Font, new Rectangle(0, 0, textRight, Height), Color.White,
-            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+        // 图标 + 文字作为一个整体水平居中：只居中文字的话，前面多一个图标就会整体偏右
+        var textW = TextRenderer.MeasureText(g, Text, Font, new Size(1000, Height),
+            TextFormatFlags.NoPadding).Width;
+        var glyphW = FolderIcon ? 16 : 0;
+        var gap = FolderIcon ? GlyphGap : 0;
+        var contentW = glyphW + gap + textW;
+        var x = Math.Max(4, (textRight - contentW) / 2);
+
+        if (FolderIcon)
+        {
+            var box = new RectangleF(x, (Height - 12f) / 2f, glyphW - 2f, 12f);
+            DrawFolder(g, box, fore);
+            x += glyphW + gap;
+        }
+
+        TextRenderer.DrawText(g, Text, Font, new Rectangle(x, 0, textW + 4, Height), fore,
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
 
         if (HasCaretZone)
         {
             using var glyph = new Font("Segoe MDL2 Assets", 9F);
             TextRenderer.DrawText(g, CaretUp ? "\uE70E" : "\uE70D", glyph,
-                new Rectangle(textRight, 0, caretZone, Height), Color.White,
+                new Rectangle(textRight, 0, caretZone, Height),
+                Light ? Color.FromArgb(95, 99, 104) : Color.White,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
         }
 
@@ -353,13 +405,38 @@ internal class PillButton : Control
         {
             var inner = new Rectangle(2, 2, Width - 5, Height - 5);
             using var fp = Rounded(inner, 6);
-            using var pen = new Pen(Color.FromArgb(140, 255, 255, 255), 1f) { DashStyle = DashStyle.Dot };
+            using var pen = new Pen(Light ? Color.FromArgb(120, 26, 115, 232) : Color.FromArgb(140, 255, 255, 255), 1f)
+                { DashStyle = DashStyle.Dot };
             g.DrawPath(pen, fp);
         }
     }
 
     protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
     protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+
+    /// <summary>矢量文件夹：上沿左侧折出一个标签片，其余是个圆角矩形轮廓。</summary>
+    static void DrawFolder(Graphics g, RectangleF r, Color color)
+    {
+        using var pen = new Pen(color, 1.4f)
+        {
+            LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round,
+        };
+        var tabTop = r.Y + 0.8f;
+        var shoulder = r.Y + 3.2f;
+        using var path = new GraphicsPath();
+        path.AddLines(
+        [
+            new PointF(r.X + 0.7f, r.Bottom - 0.8f),
+            new PointF(r.X + 0.7f, shoulder),
+            new PointF(r.X + 1.9f, tabTop),
+            new PointF(r.X + 5.8f, tabTop),
+            new PointF(r.X + 7.1f, shoulder),
+            new PointF(r.Right - 0.7f, shoulder),
+            new PointF(r.Right - 0.7f, r.Bottom - 0.8f),
+        ]);
+        path.CloseFigure();
+        g.DrawPath(pen, path);
+    }
 
     static GraphicsPath Rounded(Rectangle r, float radius)
     {

@@ -52,11 +52,17 @@ internal sealed class BrowserPage : Panel
         Placeholder = "输入网址，回车打开",
     };
     /// <summary>
-    /// 状态文字（「已提交 1 条 · 已在队列」「正在按域名匹配站点脚本…」这类一次性提示）。
+    /// 日志条标题栏右端的状态位。
     /// <para>
     /// 需求（2026-12-13）：结果列表底栏要<b>紧贴</b>分析日志条。原先它独占一条 26px 的白带，
     /// 正好夹在两者之间，把底栏顶离日志 26px。现在挂进日志条那行深色标题栏的右端 ——
     /// 位置上仍是「全页最底一条」，但不再占一行高度，底栏因此直接坐在日志条上。
+    /// </para>
+    /// <para>
+    /// 需求（2026-12-13 第二轮）：这一格改显示<b>下载队列状态</b>（「就绪 · 共 N 个任务」/
+    /// 「运行中 · 正在下载 2/5」）。它就在「提交下载」按钮正下方，看到提交完的队列数最自然；
+    /// 浏览器自己的状态（「内置浏览器就绪 · 已打开主页 …」）则交给主窗体底部状态栏
+    /// —— 那里有整窗宽度，网址不会被截成省略号。文字由 <see cref="SetQueueStatus"/> 写入。
     /// </para>
     /// </summary>
     readonly Label _status = new()
@@ -66,11 +72,21 @@ internal sealed class BrowserPage : Panel
         ForeColor = Color.FromArgb(150, 163, 184), BackColor = Color.FromArgb(32, 38, 48),
         Font = new Font("Microsoft YaHei UI", 8.5F),
     };
+
+    /// <summary>浏览器自己的状态文字（上一次 <see cref="OnStatus"/> 写了什么），转给主窗体底栏显示。</summary>
+    string _statusText = "";
+
+    /// <summary>
+    /// 浏览器状态的下游：主窗体把它写进底部状态栏。为 null 时（单元测试直接 new BrowserPage）
+    /// 就只记录在 <see cref="_statusText"/> 里，不碰任何主窗体控件。
+    /// </summary>
+    internal Action<string>? StatusSink;
     readonly Label _count = new()
     {
         Text = "已抓 0 条 · 已选 0 条", AutoSize = true,
         ForeColor = Color.FromArgb(95, 99, 104), Font = new Font("Microsoft YaHei UI", 9F),
-        Margin = new Padding(10, 9, 0, 0),
+        // 上边距由 CenterCountLabel() 按底栏高度算，这里只是初值
+        Margin = new Padding(10, 14, 0, 0),
     };
     readonly SplitContainer _split = new() { Dock = DockStyle.Fill, BackColor = Color.FromArgb(232, 234, 237) };
 
@@ -406,11 +422,13 @@ internal sealed class BrowserPage : Panel
         };
         // 收藏夹紧贴地址框（需求 2026-12-12）：脚本爬取胶囊从工具条上撤掉后，
         // 这里只剩「收藏夹 + 一键分析」两个控件，左内边距收到 0，与地址胶囊之间只剩 4px。
-        // 2026-12-13：两个按钮统一成「一键分析」那套胶囊（同一高度 / 圆角 / 主色），
-        // 收藏夹不分段，只在右端画 ▾ 作提示。
+        // 2026-12-13：两个按钮统一成同一套几何（高 34 / 圆角 8 / 字号 9.5F）；
+        // 收藏夹改白底 + 描边 + 文件夹图标（需求：底色白色、文字前加文件夹小图标），
+        // 只有「一键分析」是主色实心 —— 一主一次，才分得清哪个是当前页的主动作。
         _favToggle = new PillButton
         {
-            Text = "收藏夹", Size = new Size(104, 34), Caret = true,
+            Text = "收藏夹", Size = new Size(112, 34), Caret = true,
+            Light = true, FolderIcon = true,
             Margin = new Padding(0, 0, 8, 0),
         };
         _favToggle.Clicked += ToggleFavorites;
@@ -1266,11 +1284,36 @@ internal sealed class BrowserPage : Panel
 
     static string Quote(string s) => "\"" + s.Replace("\"", "\\\"") + "\"";
 
+    /// <summary>
+    /// 浏览器侧的一次性提示（初始化完成、提交结果、脚本匹配中…）。
+    /// 需求（2026-12-13 第二轮）：这类文字不再挤在日志条右端那一格里，改由主窗体的底部
+    /// 状态栏显示（整窗宽度，网址不会被截断）。这里只记录 + 转发。
+    /// </summary>
     void OnStatus(string text)
     {
-        if (IsDisposed || !IsHandleCreated) return;
-        if (InvokeRequired) { try { BeginInvoke(new Action(() => _status.Text = text)); } catch { } return; }
-        _status.Text = text;
+        if (IsDisposed) return;
+        _statusText = text ?? "";
+        if (!IsHandleCreated) return;
+        if (InvokeRequired) { try { BeginInvoke(new Action(() => PushStatus())); } catch { } return; }
+        PushStatus();
+    }
+
+    void PushStatus()
+    {
+        if (StatusSink is null) return;
+        try { StatusSink(_statusText); } catch { /* 主窗体正在关闭时忽略 */ }
+    }
+
+    /// <summary>下载队列状态写进日志条右端（由主窗体在队列变化时调用）。</summary>
+    internal void SetQueueStatus(string text)
+    {
+        if (IsDisposed || _status.IsDisposed) return;
+        try
+        {
+            if (InvokeRequired) { BeginInvoke(new Action(() => _status.Text = text)); return; }
+            _status.Text = text;
+        }
+        catch { /* 关闭中 */ }
     }
 
     void OnLogEntry(AnalysisLogEntry entry)
@@ -1538,8 +1581,10 @@ internal sealed class BrowserPage : Panel
     }
 
     // ---- 自动化验证用（不参与界面逻辑）----
-    /// <summary>底部状态栏的当前文案（验证提交结果的说法）。</summary>
-    internal string StatusForTest => _status.Text;
+    /// <summary>浏览器侧状态文案（验证提交结果的说法）。它现在显示在主窗体底栏，见 <see cref="StatusSink"/>。</summary>
+    internal string StatusForTest => _statusText;
+    /// <summary>日志条右端那一格（下载队列状态）的当前文案。</summary>
+    internal string QueueStatusForTest => _status.Text;
     /// <summary>结果表行数（提交闭环验证用）。</summary>
     internal int RowCountForTest => _grid.Rows.Count;
     /// <summary>勾选行数。</summary>
@@ -1575,6 +1620,27 @@ internal sealed class BrowserPage : Panel
         _count.Text = _barCompact
             ? $"{_grid.Rows.Count} 条"
             : $"已抓 {_grid.Rows.Count} 条 · 已选 {sel} 条";
+        CenterCountLabel();
+    }
+
+    /// <summary>
+    /// 「已抓 N 条 · 已选 M 条」在底栏里垂直居中。
+    /// <para>
+    /// AutoSize 的 Label 在 FlowLayoutPanel 里只能靠上边距摆位，原来写死 <c>Margin.Top = 9</c>：
+    /// 48px 高的底栏里文字重心偏上 5~6px，紧挨着下面的深色日志条时尤其明显（需求截图）。
+    /// 改成按底栏实际高度算 —— 底栏高度将来变了也不会再飘。
+    /// </para>
+    /// </summary>
+    void CenterCountLabel()
+    {
+        if (_count.IsDisposed) return;
+        // 量底栏本身（48px）而不是 FlowLayoutPanel：AutoSize 的面板高度不保证等于宿主高度
+        var hostH = _barPanel?.Height ?? _count.Parent?.Height ?? 0;
+        if (hostH <= 0) return;
+        // 1px 是底栏顶部那条分隔线，文字要排在它下面
+        var top = Math.Max(0, (hostH - 1 - _count.PreferredHeight) / 2);
+        if (_count.Margin.Top == top) return;
+        _count.Margin = new Padding(10, top, 0, 0);
     }
 
     // ============================================================

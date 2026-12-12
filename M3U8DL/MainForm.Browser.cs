@@ -43,6 +43,9 @@ internal sealed partial class MainForm
             Visible = true,
         };
         pageHost.Controls.Add(browserPage);
+        // 浏览器自己的状态文字改由底部状态栏显示（需求 2026-12-13 第二轮：与日志条右端的
+        // 队列状态互换位置）。日志条右端那一格反过来由 ApplyStatusBar 写队列状态。
+        browserPage.StatusSink = SetBrowserPageStatus;
         // 设置项（LoadSettings 已先跑）：网页去广告。
         // 站点脚本不再有「自动运行」开关 —— 打开页面只匹配，开爬必须用户点胶囊或「一键分析」。
         PageScripts.AdBlockEnabled = C("webAdBlock");
@@ -51,6 +54,8 @@ internal sealed partial class MainForm
         // 启动页取创建那一刻的值：程序打开就落到这个网站（之后改设置影响下一次启动与房子按钮）。
         browserPage.StartupUrl = txtHome.Text.Trim();
         if (!PageScripts.AdBlockEnabled) _ = browserPage.Session.SetAdBlockAsync(false);
+        // 浏览器页可能晚于队列状态生成（首次切页才建）：建好先补一次当前队列文案
+        browserPage.SetQueueStatus(queueStatusText);
         return browserPage;
     }
 
@@ -144,6 +149,8 @@ internal sealed partial class MainForm
             browserPage?.EnsureInitialized();
             browserPage?.FocusContent();
         }
+        // 文案跟着当前页走：浏览器页显示浏览器状态，下载页显示队列状态（两路都在 ApplyStatusBar 里分发）
+        ApplyStatusBar();
     }
 
     /// <summary>提交下载后：切到下载页并把窗口提到最前（最小化在托盘时先还原）。</summary>

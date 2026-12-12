@@ -414,6 +414,39 @@ internal sealed partial class MainForm : Form
         }
     }
 
+    /// <summary>
+    /// 底部状态栏与浏览器页日志条右端的两路文案。
+    /// <para>
+    /// 需求（2026-12-13 第二轮）：把原来「图一 / 图二」的位置互换 ——
+    /// 浏览器自己的状态（「内置浏览器就绪 · 已打开主页 …」）搬到窗口底部状态栏（整窗宽度，
+    /// 网址不会被截成省略号）；「就绪 · 共 N 个任务」这类<b>队列</b>状态搬到浏览器页分析日志条的
+    /// 右端（它就在「提交下载」按钮正下方）。「并发」小方块不动，仍在底栏。
+    /// </para>
+    /// </summary>
+    string queueStatusText = "就绪";
+    string browserStatusText = "";
+
+    /// <summary>把两路文案各自送到位。切页、队列变化、浏览器状态变化都走这里。</summary>
+    void ApplyStatusBar()
+    {
+        if (lblStatus is null) return;
+        // 浏览器页才显示浏览器状态；下载页 / 还没有浏览器状态时老实显示队列状态
+        lblStatus.Text = currentPage == PageBrowser && browserStatusText.Length > 0
+            ? browserStatusText
+            : queueStatusText;
+        browserPage?.SetQueueStatus(queueStatusText);
+    }
+
+    /// <summary>浏览器页上报的状态（初始化完成、提交结果、脚本匹配中…）。</summary>
+    void SetBrowserPageStatus(string text)
+    {
+        browserStatusText = text ?? "";
+        ApplyStatusBar();
+    }
+
+    /// <summary>队列状态文案（不含「哪一页正在显示」这层）：测试用来核对计数。</summary>
+    internal string QueueStatusForTest => queueStatusText;
+
     void UpdateQueueStatusLabel()
     {
         // 左栏「剧集队列」跟着队列走：新增 / 删除 / 清空 / 状态回写都会走到这里，
@@ -434,7 +467,8 @@ internal sealed partial class MainForm : Form
         // 这里只更新底部状态栏文字与进度，不再改写按钮 Text。
         if (!batchRunning)
         {
-            lblStatus.Text = $"就绪 · 共 {QueueCount} 个任务";
+            queueStatusText = $"就绪 · 共 {QueueCount} 个任务";
+            ApplyStatusBar();
             return;
         }
         // 按「当前队列顺序」取本批次的任务：下载中删过任务、排过序也不会算错序号（内部用任务 id 匹配）
@@ -446,7 +480,12 @@ internal sealed partial class MainForm : Form
             items = queue.Select((t, i) => (t, i)).Where(x => InBatch(x.t.Id))
                          .Select(x => (x.i, x.t.Status)).OrderBy(x => x.i).ToList();
         }
-        if (items.Count == 0) { lblStatus.Text = $"运行中 · 共 {totalCount} 个任务"; return; }
+        if (items.Count == 0)
+        {
+            queueStatusText = $"运行中 · 共 {totalCount} 个任务";
+            ApplyStatusBar();
+            return;
+        }
         int? downloadingPos = null;
         var doneCount = 0;
         for (var pos = 1; pos <= items.Count; pos++)
@@ -456,14 +495,15 @@ internal sealed partial class MainForm : Form
             else if (st is "完成" or "失败" or "已取消") doneCount++;
         }
         var total = items.Count;
-        lblStatus.Text = downloadingPos is not null
+        queueStatusText = downloadingPos is not null
             ? $"运行中 · 正在下载 {downloadingPos}/{total}"
             : doneCount >= total
                 ? $"完成 · {total}/{total}"
                 : $"运行中 · {Math.Min(doneCount + 1, total)}/{total}";
         // 汇总速率：单任务看行内那一列，多任务并发时这里给出总吞吐
         var spd = TotalSpeed();
-        if (spd > 0) lblStatus.Text += $" · ↓ {Naming.FmtSpeed(spd)}";
+        if (spd > 0) queueStatusText += $" · ↓ {Naming.FmtSpeed(spd)}";
+        ApplyStatusBar();
     }
 
     // ============================================================
