@@ -111,7 +111,8 @@
         "episodeTimeoutMs": 16000,
         "settleMs": 800
       },
-      "note": "Flutter Web SPA（flt-glass-pane + CanvasKit）：DOM 里 0 个 a[href]、0 个 video，只能开无障碍语义树按坐标点。网页版只有 kkdrep8cb2.cc；lyfxoxpf.cc 已变成扫码装 APP 的落地页，登记它只为「命中后能认出这是黄豆」而不是当未知站。清单接口 /api/drama/hls/{剧责}/{集}/play.m3u8 的签名绑集号，不能自己拼，必须让播放器自己发。"
+      "note": "Flutter Web SPA（flt-glass-pane + CanvasKit）：DOM 里 0 个 a[href]、0 个 video，只能开无障碍语义树按坐标点。网页版只有 kkdrep8cb2.cc；lyfxoxpf.cc 已变成扫码装 APP 的落地页，登记它只为「命中后能认出这是黄豆」而不是当未知站。清单接口 /api/drama/hls/{剧责}/{集}/play.m3u8 的签名绑集号，不能自己拼，必须让播放器自己发。",
+      "catalogHidden": true
     },
     {
       "id": "2048",

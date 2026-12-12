@@ -455,6 +455,9 @@ internal sealed class BrowserPage : Panel
         _drawer.OpenRequested += f => { NavigateTo(f.Url); };
         _drawer.DeleteRequested += DeleteFavorite;
         _drawer.EditRequested += EditFavorite;
+        // 右键「添加」：当前页走 ★ 同一条路，手填那张允许存别处抄来的地址
+        _drawer.AddCurrentRequested += BookmarkCurrent;
+        _drawer.AddManualRequested += AddFavoriteManual;
         // 点「脚本网站」里的一格：先收起抽屉再导航，否则抽屉会盖住刚打开的页面
         _drawer.SiteRequested += url =>
         {
@@ -1733,6 +1736,28 @@ internal sealed class BrowserPage : Panel
         Favorites.Save(_favorites);
         _session.Log.Info("收藏", $"已收藏「{name}」→ {Favorites.Folder}");
         OnStatus($"已收藏到「{Favorites.Folder}」：{name}");
+        if (_drawer.IsOpen) { _drawer.ReloadList(); LayoutDrawer(); }
+    }
+
+    /// <summary>
+    /// 右键「添加…」：手填名称 + 网址。与 ★ 的区别是允许存一个<b>当前没打开</b>的地址 ——
+    /// 站点换域名、旧收藏失效时，用户常常要把别处抄来的地址手工补一条。
+    /// </summary>
+    void AddFavoriteManual()
+    {
+        var pageUrl = _session.LiveUrl;
+        if (pageUrl.Length == 0) pageUrl = _address.Text.Trim();
+        var input = PromptBookmark("", pageUrl, "添加收藏");
+        if (input is null) { OnStatus("已取消添加"); return; }
+        var (name, url) = input.Value;
+        url = url.Trim();
+        if (url.Length == 0) { OnStatus("网址不能为空"); return; }
+        if (Favorites.Contains(_favorites, url)) { OnStatus("这个网址已经在收藏夹里了"); return; }
+        var title = name.Trim().Length > 0 ? name.Trim() : TitleOf(url);
+        _favorites.Add(new Favorite { Title = title, Url = url, Group = Favorites.Folder });
+        Favorites.Save(_favorites);
+        _session.Log.Info("收藏", $"已添加收藏「{title}」→ {url}");
+        OnStatus($"已添加到「{Favorites.Folder}」：{title}");
         if (_drawer.IsOpen) { _drawer.ReloadList(); LayoutDrawer(); }
     }
 

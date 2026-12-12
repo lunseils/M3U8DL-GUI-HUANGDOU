@@ -651,6 +651,19 @@ internal static class Tests
                       page.Drawer.SiteIconCountForTest == tiles,
                       $"withIcon={page.Drawer.SiteIconCountForTest}, tiles={tiles}");
 
+                // 右键：条目上要有「修改 / 删除」，空白处要有「添加」—— 标准收藏夹的三件套。
+                // 之前只有 ★ 一条路能加，抽屉里右键连"添加"都没有，只能先去关掉抽屉再点 ★。
+                var rowMenu = page.Drawer.RowMenuItemsForTest;
+                var blankMenu = page.Drawer.BlankMenuItemsForTest;
+                Check("收藏夹：条目右键有打开 / 修改 / 复制网址 / 添加 / 删除",
+                      rowMenu.Contains("打开") && rowMenu.Contains("修改…") &&
+                      rowMenu.Contains("复制网址") && rowMenu.Contains("添加…") &&
+                      rowMenu.Contains("删除"),
+                      string.Join("|", rowMenu));
+                Check("收藏夹：空白处右键有「添加当前页…」与「添加…」",
+                      blankMenu.Contains("添加当前页…") && blankMenu.Contains("添加…"),
+                      string.Join("|", blankMenu));
+
                 // 需求变更：抽屉里的搜索框（含防抖过滤）整个取消，条目直接全列出来
                 static IEnumerable<Control> All(Control root)
                 {

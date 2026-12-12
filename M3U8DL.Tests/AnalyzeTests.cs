@@ -979,7 +979,7 @@ internal static class AnalyzeScope
         var all = SiteCatalog.All;
         Check("收藏夹站点：清单非空（站点档案 + 脚本库合并）", all.Count >= 10, all.Count.ToString());
 
-        foreach (var must in new[] { "黄果短剧", "黄豆魔改短剧", "荔枝短剧", "57短剧", "香蕉短剧", "黄桃短剧" })
+        foreach (var must in new[] { "黄果短剧", "荔枝短剧", "57短剧", "香蕉短剧", "黄桃短剧" })
             Check($"收藏夹站点：含「{must}」", all.Any(t => t.Name == must),
                   string.Join(",", all.Select(t => t.Name)));
 
@@ -987,11 +987,18 @@ internal static class AnalyzeScope
               all.All(t => t.Url.StartsWith("https://", StringComparison.Ordinal) && t.Host.Length > 0),
               string.Join(",", all.Where(t => !t.Url.StartsWith("https://", StringComparison.Ordinal)).Select(t => t.Name)));
 
-        // 黄豆的 hosts 排第一的是旧落地页 lyfxoxpf.cc；入口必须取域名档案里的 latest，
-        // 否则点一格就落到「扫码装 APP」页。
-        var dou = all.FirstOrDefault(t => t.Id == "huangdou");
-        Check("收藏夹站点：入口取域名档案的最新域名（黄豆不落到旧落地页）",
-              dou is not null && dou.Host == "kkdrep8cb2.cc", dou?.Host ?? "没有黄豆这一格");
+        // 黄豆按用户要求退出收藏夹目录（catalogHidden），但档案必须还在 ——
+        // 它的域名命中、去广告、Flutter 语义树全绑在这条档案上，删档案就退化成未知站。
+        Check("收藏夹站点：黄豆已退出目录（catalogHidden），档案仍在且能命中",
+              all.All(t => t.Id != "huangdou") &&
+              SiteProfiles.For("https://kkdrep8cb2.cc/")?.Id == "huangdou",
+              all.Any(t => t.Id == "huangdou") ? "目录里还有黄豆" : "档案没匹配到");
+
+        // 入口必须取域名档案里的 latest：黄豆的 hosts 首位 lyfxoxpf.cc 是旧落地页
+        // （现在指着「扫码装 APP」），直接用就是把用户送去下载 APK。
+        Check("收藏夹站点：入口取域名档案的最新域名（旧落地页不算）",
+              SiteDomains.LatestFor("lyfxoxpf.cc") == "kkdrep8cb2.cc",
+              SiteDomains.LatestFor("lyfxoxpf.cc"));
 
         // 入口路径：aibyq.cc 的根路径是「正在进入 AI短剧…」中转页（1.5 秒后 JS 跳 /home/），
         // 档案里写了 entry 就必须拼进收藏夹入口，否则点一格先落在一张空的中转页上。

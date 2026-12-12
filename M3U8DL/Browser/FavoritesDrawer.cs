@@ -116,6 +116,12 @@ internal sealed class FavoritesDrawer : Panel
     readonly ContextMenuStrip _rowMenu = new() { Font = new Font("Microsoft YaHei UI", 9F) };
     Favorite? _menuItem;
 
+    /// <summary>
+    /// 空白处右键菜单：列表空白、站点区空白、抽屉底色。只放「添加」——它不作用于任何一条，
+    /// 而「修改 / 删除」必须挂在具体条目上（那是 <see cref="_rowMenu"/>）。
+    /// </summary>
+    readonly ContextMenuStrip _blankMenu = new() { Font = new Font("Microsoft YaHei UI", 9F) };
+
     /// <summary>行控件池：下标 i 对应第 i 条结果，多出的隐藏复用。</summary>
     readonly List<RowView> _pool = [];
     /// <summary>已绑定到池行的收藏与「是否被点/删除」无关，只用于回写文本。</summary>
@@ -126,6 +132,15 @@ internal sealed class FavoritesDrawer : Panel
     public event Action<Favorite>? DeleteRequested;
     /// <summary>用户要求修改一条收藏（名称 / 网址）。宿主弹框，改完再回调 <see cref="ReloadList"/>。</summary>
     public event Action<Favorite>? EditRequested;
+    /// <summary>
+    /// 用户要求「添加当前页」：宿主取此刻地址与标题走收藏流程（与地址栏 ★ 同一条路）。
+    /// </summary>
+    public event Action? AddCurrentRequested;
+    /// <summary>
+    /// 用户要求「添加…」（手填）：宿主弹「名称 + 网址」框，允许存一个当前没打开的地址 ——
+    /// 站点换域名、旧收藏失效时，用户常常要手工补一条。
+    /// </summary>
+    public event Action? AddManualRequested;
     /// <summary>用户点了「脚本网站」里的一站（参数是入口 URL），由宿主负责导航。</summary>
     public event Action<string>? SiteRequested;
 
@@ -191,8 +206,23 @@ internal sealed class FavoritesDrawer : Panel
             if (_menuItem is null) return;
             try { Clipboard.SetText(_menuItem.Url); } catch { }
         });
+        // 行右键也放「添加…」：标准收藏夹（Edge/Chrome 的收藏夹管理页）右键就有「添加新书签」，
+        // 在条目上右键时想顺手再加一条是很常见的动作，不必先挪到空白处。
+        _rowMenu.Items.Add("添加…", null, (_, _) => AddManualRequested?.Invoke());
         _rowMenu.Items.Add(new ToolStripSeparator());
         _rowMenu.Items.Add("删除", null, (_, _) => { if (_menuItem is not null) DeleteRequested?.Invoke(_menuItem); });
+
+        // 空白处右键：标准收藏夹的「添加」。行右键里有修改/删除，右到空白处也只该能「加」，
+        // 免得「删除」在没有目标时出现在菜单里（WinForms 的 MouseUp 不从子控件冒泡，
+        // 所以列表 / 站点区 / 抽屉底色要各挂一份；行与站点格自己处理右键，不会被这里抢走）。
+        _blankMenu.Items.Add("添加当前页…", null, (_, _) => AddCurrentRequested?.Invoke());
+        _blankMenu.Items.Add("添加…", null, (_, _) => AddManualRequested?.Invoke());
+        foreach (var c in new Control[] { this, _list, _sitesPanel, _sites })
+            c.MouseUp += (_, e) =>
+            {
+                if (e.Button != MouseButtons.Right) return;
+                _blankMenu.Show(c, e.Location);
+            };
 
         Paint += (_, e) => PaintFrame(e.Graphics);
     }
@@ -203,6 +233,9 @@ internal sealed class FavoritesDrawer : Panel
         _menuItem = item;
         _rowMenu.Show(screen);
     }
+
+    /// <summary>弹出空白右键菜单（列表 / 站点区空白，以及站点格子右键）。</summary>
+    internal void ShowBlankMenu(Control source, Point clientPt) => _blankMenu.Show(source, clientPt);
 
     /// <summary>
     /// 毛玻璃底：先铺模糊快照（抓不到就铺一层底色），快照里已经拌好了 #3F3C35 的薄纱。
@@ -343,6 +376,12 @@ internal sealed class FavoritesDrawer : Panel
     internal int RowCountForTest => _pool.Count(r => r.Root.Visible);
     /// <summary>自动化验证用：脚本网站区实际显示了几格。</summary>
     internal int SiteTileCountForTest => _sitePool.Count(v => v.Visible);
+    /// <summary>自动化验证用：条目右键菜单的项（顺序即显示顺序）。</summary>
+    internal string[] RowMenuItemsForTest =>
+        _rowMenu.Items.OfType<ToolStripMenuItem>().Select(i => i.Text).ToArray();
+    /// <summary>自动化验证用：空白右键菜单的项。</summary>
+    internal string[] BlankMenuItemsForTest =>
+        _blankMenu.Items.OfType<ToolStripMenuItem>().Select(i => i.Text).ToArray();
     /// <summary>自动化验证用：其中真正带上站点图标的格数（＝字母块数应为 0）。</summary>
     internal int SiteIconCountForTest => _sitePool.Count(v => v.Visible && v.HasIconForTest);
 
@@ -628,6 +667,13 @@ internal sealed class FavoritesDrawer : Panel
                      ControlStyles.OptimizedDoubleBuffer | ControlStyles.SupportsTransparentBackColor, true);
             BackColor = Color.Transparent;
             Cursor = Cursors.Hand;
+            // 站点格子上右键也给「添加」：MouseUp 不从子控件冒泡，而这一格是自绘单控件，
+            // 挂在这里就等于覆盖整块站点区，用户不用刻意去找空白处。
+            MouseUp += (_, e) =>
+            {
+                if (e.Button != MouseButtons.Right) return;
+                _owner.ShowBlankMenu(this, e.Location);
+            };
         }
 
         /// <summary>把一站点刷到这一格。<paramref name="w"/>/<paramref name="h"/> 由抽屉按列宽算出。</summary>

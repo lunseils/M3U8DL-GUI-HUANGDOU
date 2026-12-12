@@ -63,6 +63,15 @@ internal sealed record SiteProfile(
     /// </para>
     /// </summary>
     bool SourceHarvest,
+    /// <summary>
+    /// 不把这一站摆进收藏夹的「脚本网站」区（配置项：<c>"catalogHidden": true</c>）。
+    /// <para>
+    /// 只影响<b>目录里显不显示</b>，档案本身照旧生效 —— 域名命中、去广告、Flutter 语义树这些
+    /// 都还要用这条档案。所以「不想在收藏夹看到它」不等于「删掉它」：删了档案，那站就会退化成
+    /// 未知站（0 个 a[href] 的 Flutter 站更是直接抓不到）。
+    /// </para>
+    /// </summary>
+    bool CatalogHidden,
     string Note)
 {
     /// <summary>日志 / MCP 里的一行摘要。</summary>
@@ -98,7 +107,7 @@ internal static class SiteProfiles
     /// <summary>配置里的默认值（文件缺失时也用这一份，保证任何情况下都能跑）。</summary>
     static readonly SiteProfile DefaultValue = new(
         "default", "默认", [], [], "", "auto", "", "", "", "", false, SiteAdRules.Empty,
-        3, 20000, 800, false, false, "未配置的站点：并发 3、单集 20 秒、静默 800ms");
+        3, 20000, 800, false, false, false, "未配置的站点：并发 3、单集 20 秒、静默 800ms");
 
     public static SiteProfile Default => DefaultValue;
 
@@ -219,6 +228,8 @@ internal static class SiteProfiles
         var prefetch = prefetchText.Length == 0 ? fallback.Prefetch : prefetchText is "on" or "true" or "yes" or "1";
         // sourceHarvest: 默认继承 defaults（一般是关）；站点显式写 true 才启用
         var sourceHarvest = Bool(e, "sourceHarvest", fallback.SourceHarvest);
+        // catalogHidden: 只是不在收藏夹的「脚本网站」区出现，档案依然参与域名命中与去广告
+        var catalogHidden = Bool(e, "catalogHidden", fallback.CatalogHidden);
 
         return new SiteProfile(
             id.Length > 0 ? id : fallback.Id,
@@ -238,6 +249,7 @@ internal static class SiteProfiles
             Math.Clamp(settle, 200, 5000),
             prefetch,
             sourceHarvest,
+            catalogHidden,
             note);
     }
 

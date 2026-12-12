@@ -40,14 +40,24 @@ internal static class SiteCatalog
         {
             var list = new List<SiteTile>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var p in SiteProfiles.All)
+            var profiles = SiteProfiles.All;
+            // 「不想在收藏夹看到它」≠「删掉档案」：catalogHidden 只让这一格从目录里消失，
+            // 档案照旧参与域名命中、去广告与 Flutter 语义树。所以这里只过滤展示，不删配置。
+            var hidden = profiles
+                .Where(p => p.CatalogHidden && p.Name.Length > 0)
+                .Select(p => p.Name)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var p in profiles)
             {
                 if (p.Id.Length == 0 || p.Id == "default") continue;
+                if (p.CatalogHidden) continue;
                 if (!seen.Add(p.Id)) continue;
                 list.Add(ToTile(p.Id, p.Name, p.Hosts, p.Script));
             }
             foreach (var s in SiteScriptLibrary.All)
             {
+                // 有脚本、但档案里标了 catalogHidden 的站，同样不进目录
+                if (hidden.Contains(s.Site)) continue;
                 // 脚本库里的「站名」与档案里的「id」不是一个键（黄果短剧 / huangguo），
                 // 这里按站名判重 —— 早先按 id 判，结果同一站在清单里出现两格（一格域名图标、一格字母块）。
                 if (list.Any(t => string.Equals(t.Name, s.Site, StringComparison.OrdinalIgnoreCase))) continue;
