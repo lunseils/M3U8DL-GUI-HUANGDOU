@@ -212,7 +212,7 @@
         "episodeTimeoutMs": 16000,
         "settleMs": 800
       },
-      "note": "Nuxt SSR；类名全部被 Tailwind 化，没有稳定广告类名，广告清理以站点脚本自带的弹窗清理为主，全局只负责年龄门放行。"
+      "note": "Nuxt SSR；类名全部被 Tailwind 化，没有稳定广告类名，广告清理以站点脚本自带的弹窗清理为主，全局只负责年龄门放行。取址走 episode-apis.json 的 yeguo 适配器（POST /api.php/api/playlet/play，响应 AES-CBC 加密，一次回整季 data.episodeAll）——整站 HTML/播放页源码里一条 m3u8 都没有，别再去页面里找。idPattern 同时认 /drama/detail/{id}/ 与 /drama/video/{id}/，所以分集页点一键分析同样能出整季。"
     },
     {
       "id": "17rip",

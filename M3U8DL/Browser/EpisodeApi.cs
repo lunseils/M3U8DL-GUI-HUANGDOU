@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
@@ -68,6 +69,25 @@ internal sealed class EpisodeApiAdapter
     public string EpUrlField { get; init; } = "";
 
     /// <summary>
+    /// <c>season</c> 的请求方式（<c>GET</c> / <c>POST</c>，默认 GET）。
+    /// <para>野果的 <c>/api.php/api/playlet/play</c> 只收表单 POST，一次就回整季
+    /// <c>data.episodeAll[].video_url</c>；GET 它只给 404 页。</para>
+    /// </summary>
+    public string SeasonMethod { get; init; } = "GET";
+
+    /// <summary>
+    /// <c>season</c> 走 POST 时的表单体模板（<c>&amp;</c> 分隔，支持 <c>{id}</c> <c>{ep}</c> <c>{host}</c>）。
+    /// 野果要求带站点自己的 <c>bundleId</c> / <c>via</c> / <c>oauth_id</c> 等固定字段，
+    /// 少了不报错但返回 <c>data</c> 为空 —— 所以整串由配置给，不在代码里拼。
+    /// </summary>
+    public string SeasonBody { get; init; } = "";
+
+    /// <summary>
+    /// 响应体加密：配置了就先解密再解析（野果的接口把整个 JSON 用 AES-CBC/Pkcs7 封在 <c>data</c> 里）。
+    /// </summary>
+    public ApiCrypto? Crypto { get; init; }
+
+    /// <summary>
     /// <c>season</c>：响应里剧名的路径（如 <c>data.episodes.0.title</c>）。
     /// <para>
     /// 2048 的页面标题会在 SPA 路由切换时被站点改写成站名（实测同一部剧两次分析，
@@ -111,6 +131,101 @@ internal sealed class EpisodeApiAdapter
             if (host.EndsWith("." + h, StringComparison.OrdinalIgnoreCase)) return true;
         }
         return false;
+    }
+}
+
+/// <summary>
+/// 接口响应解密（AES-CBC + PKCS7）。
+/// <para>
+/// 野果的 <c>api.php</c> 系列接口把整份 JSON 加密后塞进 <c>data</c>（就是个 base64 串）。
+/// 浏览器里由站点自己的 CryptoJS 解（<c>_nuxt/tcL0w_o_2.js</c> 与 <c>Be02jCBd.js</c> 那套），
+/// 密钥硬编码在前端 chunk <c>_nuxt/BIgYouz_.js</c> 里。C# 侧自己解，
+/// 就不用为了拿地址把整季塞进一次 CDP 求值（一次 43 集求值会撞 6 秒上限，柚子踩过）。
+/// </para>
+/// <para>
+/// 不看 HTTPS 的加密强度：这把钥匙是公开在前端包里的，站点也知道它挡不住谁，
+/// 只是让「直接 curl 接口」的人拿不到明文。
+/// </para>
+/// </summary>
+internal sealed class ApiCrypto
+{
+    /// <summary>仅 CBC 有实现；写别的值直接判不加密，免得悄悄解出乱码。</summary>
+    public string Mode { get; init; } = "CBC";
+    public string Padding { get; init; } = "Pkcs7";
+
+    public string Key { get; init; } = "";
+    public string Iv { get; init; } = "";
+
+    /// <summary>密文在响应 JSON 里的路径（野果是 <c>data</c>；空 = 整个响应体就是 base64）。</summary>
+    public string DataPath { get; init; } = "data";
+
+    public bool Active =>
+        Key.Length > 0 && Iv.Length > 0 && Mode.Equals("CBC", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>把响应原文解成明文 JSON。失败返回 false（调用方按「形状不对」处理，不猜）。</summary>
+    public bool TryDecrypt(string response, out string plain)
+    {
+        plain = "";
+        if (!Active || response.Length == 0) return false;
+
+        var b64 = response;
+        if (DataPath.Length > 0)
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(response);
+                if (!doc.RootElement.TryGetProperty(DataPath, out var el) ||
+                    el.ValueKind != JsonValueKind.String) return false;
+                b64 = el.GetString() ?? "";
+            }
+            catch { return false; }
+        }
+
+        // 站点前端自己也会做这一步：JSON 里被转义的 base64 有时带空格，要还原成 '+'
+        b64 = b64.Trim().Replace(' ', '+');
+        if (b64.Length == 0) return false;
+
+        byte[] cipher;
+        try { cipher = Convert.FromBase64String(b64); }
+        catch { return false; }
+        if (cipher.Length == 0 || cipher.Length % 16 != 0) return false;
+
+        var key = KeyBytes(Key);
+        var iv = KeyBytes(Iv);
+        if (key.Length is not (16 or 24 or 32) || iv.Length != 16) return false;
+
+        try
+        {
+            using var aes = Aes.Create();
+            aes.Key = key;
+            aes.IV = iv;
+            aes.Mode = CipherMode.CBC;
+            aes.Padding = Padding.Equals("None", StringComparison.OrdinalIgnoreCase)
+                ? System.Security.Cryptography.PaddingMode.None
+                : System.Security.Cryptography.PaddingMode.PKCS7;
+            using var dec = aes.CreateDecryptor();
+            var raw = dec.TransformFinalBlock(cipher, 0, cipher.Length);
+            plain = Encoding.UTF8.GetString(raw).Trim('\0', '\uFEFF', ' ', '\r', '\n');
+            return plain.Length > 0;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>
+    /// 站点前端把密钥写成「下划线分隔的 charCode」（<c>107_101_121</c> = <c>key</c>，见 <c>BIgYouz_.js</c>），
+    /// 配置里两种写法都收：纯数字串按 charCode 还原，其余按 UTF-8 原样。
+    /// </summary>
+    static byte[] KeyBytes(string s)
+    {
+        if (!s.Contains('_')) return Encoding.UTF8.GetBytes(s);
+        var parts = s.Split('_', StringSplitOptions.RemoveEmptyEntries);
+        var bytes = new byte[parts.Length];
+        for (var i = 0; i < parts.Length; i++)
+        {
+            if (!int.TryParse(parts[i], out var code) || code is < 0 or > 255) return [];
+            bytes[i] = (byte)code;
+        }
+        return bytes;
     }
 }
 
@@ -235,13 +350,20 @@ internal static class EpisodeApis
                     EpisodesPath = Str(e, "episodesPath"),
                     EpNoField = Str(e, "epNoField"),
                     EpUrlField = Str(e, "epUrlField"),
+                    SeasonMethod = Str(e, "seasonMethod").Length > 0 ? Str(e, "seasonMethod") : "GET",
+                    SeasonBody = Str(e, "seasonBody"),
+                    Crypto = ReadCrypto(e),
                     TitlePath = Str(e, "titlePath"),
                     ProxyPath = Str(e, "proxyPath"),
                     ProxyMatch = Str(e, "proxyMatch"),
                     PreviewProxyPath = Str(e, "previewProxyPath"),
                     PreviewMatch = Str(e, "previewMatch"),
                     EdgeEnvelope = Str(e, "edgeEnvelope"),
-                    HttpMode = Bool(e, "httpMode"),
+                    // 表单 POST 的 season（野果）页内脚本不实现：直接钉到 HTTP 通道，
+                    // 免得漏写 httpMode 时退化成一次 GET → 404 → 静默 0 条。
+                    HttpMode = Bool(e, "httpMode") ||
+                               (kind == "season" &&
+                                Str(e, "seasonMethod").Equals("POST", StringComparison.OrdinalIgnoreCase)),
                 });
             }
         }
@@ -677,4 +799,24 @@ internal static class EpisodeApis
     static int Int(JsonElement e, string name, int fallback) =>
         e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var n) && n > 0
             ? n : fallback;
+
+    /// <summary>读 <c>crypto</c> 节点（缺 key/iv 时返回 null，等价于不加密）。</summary>
+    static ApiCrypto? ReadCrypto(JsonElement e)
+    {
+        if (!e.TryGetProperty("crypto", out var c) || c.ValueKind != JsonValueKind.Object) return null;
+        var key = Str(c, "key");
+        var iv = Str(c, "iv");
+        if (key.Length == 0 || iv.Length == 0) return null;
+        var mode = Str(c, "mode");
+        var pad = Str(c, "padding");
+        var dataPath = c.TryGetProperty("dataPath", out _) ? Str(c, "dataPath") : "data";
+        return new ApiCrypto
+        {
+            Mode = mode.Length > 0 ? mode : "CBC",
+            Padding = pad.Length > 0 ? pad : "Pkcs7",
+            Key = key,
+            Iv = iv,
+            DataPath = dataPath,
+        };
+    }
 }

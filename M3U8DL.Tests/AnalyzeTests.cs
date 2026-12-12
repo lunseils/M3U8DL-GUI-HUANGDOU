@@ -45,7 +45,7 @@ internal static class AnalyzeScope
         Check("播放接口：适配器已加载（episode-apis.json 随包落地）", all.Count >= 5,
               all.Count + " 个 · " + EpisodeApis.ConfigPath);
 
-        foreach (var must in new[] { "黄桃短剧", "黄瓜短剧", "香蕉短剧", "妈妈短剧", "2048短剧" })
+        foreach (var must in new[] { "黄桃短剧", "黄瓜短剧", "香蕉短剧", "妈妈短剧", "2048短剧", "野果短剧" })
             Check($"播放接口：含「{must}」", all.Any(a => a.Site == must),
                   string.Join(",", all.Select(a => a.Site)));
 
@@ -54,19 +54,39 @@ internal static class AnalyzeScope
         Check("播放接口：子域名命中（bf4a33.mcdkghtu.cc → 黄桃）", tao?.Site == "黄桃短剧",
               tao?.Site ?? "没命中");
 
-        // 没有适配器的站必须返回 null —— 否则会对着 57/野果 白打一堆接口请求
-        Check("播放接口：未登记的站不命中（57 / 野果 / 橙果）",
+        // 没有适配器的站必须返回 null —— 否则会对着 57/橙果 白打一堆接口请求
+        // （野果原先在这条里，它现在有适配器了，换成仍未登记的 57 与橙果）
+        Check("播放接口：未登记的站不命中（57 / 橙果 / 荔枝）",
               EpisodeApis.For("https://57duanju.net/dramas/2036/") is null &&
-              EpisodeApis.For("https://yeguodj.com/drama/detail/4734/") is null &&
-              EpisodeApis.For("https://chengguodj.com/drama/x") is null,
+              EpisodeApis.For("https://chengguodj.com/drama/x") is null &&
+              EpisodeApis.For("https://liz01.com/drama/x/ep-1/") is null,
               "有未登记站被误命中");
 
         // 三种 kind 的请求形态不同：edge 走信封、post 一集一问、season 一次给整季
-        Check("播放接口：黄桃/黄瓜 edge · 香蕉/妈妈 post · 2048 season",
+        Check("播放接口：黄桃/黄瓜 edge · 香蕉/妈妈 post · 2048/野果 season",
               all.Count(a => a.Kind == "edge") == 2 &&
               all.Count(a => a.Kind == "post") == 2 &&
-              all.Count(a => a.Kind == "season") == 1,
+              all.Count(a => a.Kind == "season") == 2,
               string.Join(",", all.Select(a => a.Site + ":" + a.Kind)));
+
+        // 野果的地址只能靠 POST 表单 + AES-CBC 解密的整季接口拿到：
+        // 漏掉任一环的表现都是「静默 0 条」，所以三条配置各自钉一条断言。
+        var yg = EpisodeApis.For("https://yeguodj.com/drama/detail/3483/");
+        Check("播放接口：野果走 season + 表单 POST + 强制 HTTP 通道",
+              yg is { Kind: "season", HttpMode: true } &&
+              yg.SeasonMethod.Equals("POST", StringComparison.OrdinalIgnoreCase) &&
+              yg.SeasonBody.Contains("playlet_id={id}") && yg.SeasonBody.Contains("host={host}"),
+              yg is null ? "没命中" : $"{yg.Kind}/{yg.SeasonMethod}/{yg.HttpMode}");
+        Check("播放接口：野果响应解密配置（CBC + Pkcs7 + 明文密钥）",
+              yg?.Crypto is { Active: true } c &&
+              c.Key.Length == 16 && c.Iv.Length == 16 && c.DataPath == "data",
+              yg?.Crypto is null ? "没读到 crypto" : $"{yg.Crypto.Mode}/{yg.Crypto.Key.Length}");
+
+        // 解密本身要能对上：用站点前端同一把钥匙加密再解回来（跑不通就是 key/iv/模式写错了）
+        var probeText = "{\"data\":{\"episodeAll\":[{\"sort\":1}]}}";
+        Check("播放接口：AES-CBC 解密往返（站点同款密钥）",
+              yg?.Crypto is { } cr && RoundTrip(cr, probeText),
+              "解密结果与原文不一致");
 
         // id 提取：详情页 /drama/{id}/ 与播放页 /video/{id}/ 都要能抓到 id
         var taoPath = System.Text.RegularExpressions.Regex.Match("/video/38244/", tao!.IdPattern);
@@ -272,6 +292,27 @@ internal static class AnalyzeScope
                   "https://gwbe.jw5cqzrc.work/api/resource-pool/m3u8/decode/by/path?path=jpd%2F20261204%2Fx.m3u8") &&
               !MediaSniffer.LooksLikeMedia("https://gwbe.jw5cqzrc.work/api/resource-pool/m3u8/decode/by/path?path=abc"),
               "代理地址被误判");
+    }
+
+    /// <summary>
+    /// 用适配器里的密钥把明文加密成「站点响应形状」（<c>{"errcode":0,"data":"&lt;base64&gt;"}</c>），
+    /// 再走一遍 <see cref="ApiCrypto.TryDecrypt"/>。跑不通就说明 key/iv/模式/取值路径里有一个写错了 ——
+    /// 这类错在真机上的表现只有一句「0 条」，很难反推。
+    /// </summary>
+    static bool RoundTrip(ApiCrypto c, string plain)
+    {
+        var key = Encoding.UTF8.GetBytes(c.Key);
+        var iv = Encoding.UTF8.GetBytes(c.Iv);
+        using var aes = System.Security.Cryptography.Aes.Create();
+        aes.Key = key;
+        aes.IV = iv;
+        aes.Mode = System.Security.Cryptography.CipherMode.CBC;
+        aes.Padding = System.Security.Cryptography.PaddingMode.PKCS7;
+        using var enc = aes.CreateEncryptor();
+        var raw = Encoding.UTF8.GetBytes(plain);
+        var cipher = enc.TransformFinalBlock(raw, 0, raw.Length);
+        var wrap = "{\"errcode\":0,\"data\":\"" + Convert.ToBase64String(cipher) + "\"}";
+        return c.TryDecrypt(wrap, out var back) && back == plain;
     }
 
     /// <summary>剧名只保留书名号里的内容；没有书名号时剥掉「AI成人短剧」「合集」「第N集」等字样。</summary>

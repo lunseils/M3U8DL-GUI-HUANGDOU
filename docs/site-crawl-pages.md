@@ -665,3 +665,58 @@ python tools/analyze_orchestrator.py --all --seed lizhi=https://liz01.com/drama/
 - 顺带修掉硬判 `{id}` 的缺陷：妈妈短剧模板是 `/drama/{slug}/ep-{ep}/`，旧代码在这条通路上全是空的；
   现在 `{id}` / `{slug}` / 任意 `{xxx}` 占位符同等对待。
 - 验证：黄桃带 `--seed` 与不带 `--seed` 各跑一次，均 **PASS 8/8**（钉住不影响常规路径）。
+
+## 二十四、野果：加密整季接口 + 修「总集数被推荐位顶成 2257」（2026-12-12 夜）
+
+**现象**：详情页点一键分析，`0/2257 集 · 缺 1,2,3…2257`，耗时 43ms 就结束。
+
+**两层原因**（必须分开看，不然会改错地方）：
+
+1. **总集数被推荐位污染**。野果详情页底部推荐卡带一个 `2257`，`SeriesDetailReader` 把它当集号
+   （链接 `https://yeguodj.com/2257/`）。`DropEpisodeOutliers` 确实把这条链接丢了（警告里有），
+   但 `Total` 留在 2257 —— 于是「共 2257 集、缺 2257 集」，而实际只有 4 集。
+   修法：丢弃异常链接的同时按剩余链接重算 `Total`（`TotalSource = 分集链接（已丢弃异常集号）`）。
+   这条是通用 bug，任何「详情页底部挂推荐卡」的站都会中。
+
+2. **野果没有任何可嗅探的地址**。整站 HTML / 分集页 SSR / `_payload.json` 里**一条 m3u8 都没有**，
+   `<video>` 也是 0 个（播放器点播才创建）。地址只由接口下发：
+
+   ```
+   POST https://yeguodj.com/api.php/api/playlet/play      （表单，不是 JSON）
+   bundleId=com.pwa.mater&version=1.3.2&oauth_type=web&language=zh&via=pwa
+   &oauth_id=…&trace_id=…&playlet_id={id}&video_id={id}&host={host}
+   → {"errcode":0,"data":"<AES-CBC 密文 base64>"}
+   ```
+
+   - 发 JSON、或少了 `bundleId/via/oauth_id` 那一串，都只回 `data` 为空的 200 或 404 页；
+   - `episode_id` 传不传都一样 —— 一次请求直接回**整季** `data.episodeAll[]`（`sort` 集号 + `video_url`）；
+   - 响应整体是 AES-128-CBC/Pkcs7，密钥硬编码在前端 chunk `_nuxt/BIgYouz_.js`：
+     `key=2acf7e91e9864673`、`iv=1c29882d3ddfcfd6`（前端还会把它转成下划线 charCode 串再转回来）。
+
+**实现**（数据驱动，代码只加通用能力，站点差异全进 JSON）：
+
+- `EpisodeApiAdapter` 新增 `SeasonMethod` / `SeasonBody` / `Crypto`；
+- `ApiCrypto`：取 `data` 字段 → base64 → AES-CBC/Pkcs7 → 明文 JSON。密钥两种写法都收
+  （`2acf…` 与 `50_97_99…` 这种 charCode 串）；
+- `EpisodeApiHttp` 的 `season` 分支支持表单 POST（`PostFormAsync`，自动补 `Origin`），
+  拿到响应先解密再解析；`Fill` 新增 `{host}` 占位符；
+- 配置漏写 `httpMode` 时，`season + POST` 会被自动钉到 HTTP 通道 ——
+  否则会退化成一次 GET → 404 → **静默 0 条**（页内脚本那份 season 只实现了 GET）。
+
+**实测**（发布版，MCP 远程驱动）：
+
+- 详情页 `/drama/detail/2344/`（50 集）：`完整 · 50/50 集 · 50 条`，接口 1.24 秒；
+- 详情页 `/drama/detail/3483/`（4 集）：`完整 · 4/4 集`，2.3 秒（含页面加载）；
+- 分集页 `/drama/video/3483/ep-2/`：同样 `4/4`，0.7 秒（`idPattern` 同时认 detail 与 video 路由）；
+- 地址三段式：清单 200（26KB）· 分片 200（4.8MB）· `crypt.key` 200（16B，AES-128）；
+- 每集 `Referer` 指向**该集自己的播放页**（CDN 按 Referer 校验盗链，统一填详情页会 403/串集）。
+
+**回归**：units **959/0**（新增 6 条：野果适配器形态、解密配置、AES 往返、未登记站改判）、
+browser **272/0**、ui **45/0**、layout **144/0**。已 `refresh.ps1` 发布（47.6MB / 17 份站点脚本）。
+
+**给后来者的两条提醒**：
+
+- 别再去页面里找野果的 m3u8，找不到是**设计如此**，不是选择器写错；
+- 站点改版把接口地址/字段/密钥换掉时，只需要改 `episode-apis.json` 的 `crypto` 与 `seasonBody`，
+  不用动 C#。判断「改对了没有」就看 `get_log` 里有没有 `HTTP 直取拿到 N 集`；
+  出现 `crypto-fail` 就是密钥/模式不对，出现 `season-shape` 就是解密成功但字段路径变了。

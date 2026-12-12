@@ -210,10 +210,14 @@ internal sealed partial class BrowserSession
         var pruned = DropEpisodeOutliers(detail.Links);
         if (pruned.Count != detail.Links.Count)
         {
+            var prunedMax = pruned.Select(l => l.EpTo).DefaultIfEmpty(0).Max();
             Log.Warn("详情", $"丢弃 {detail.Links.Count - pruned.Count} 条集号明显异常的链接"
-                             + $"（最高第 {detail.Links.Max(l => l.EpTo)} 集，其余最高 "
-                             + $"{(pruned.Count > 0 ? pruned.Max(l => l.EpTo) : 0)} 集）· 疑为推荐位集号误读");
-            detail = detail with { Links = pruned };
+                             + $"（最高第 {detail.Links.Max(l => l.EpTo)} 集，其余最高 {prunedMax} 集）· 疑为推荐位集号误读");
+            // 总集数必须跟着收缩：野果详情页的推荐卡把「2257」读成集号，链接虽被丢掉，
+            // 声明值却留着 → 报「共 2257 集、缺 2257 集」，一键分析一集都不认。
+            detail = prunedMax > 0 && prunedMax != detail.Total
+                ? detail with { Links = pruned, Total = prunedMax, TotalSource = "分集链接（已丢弃异常集号）" }
+                : detail with { Links = pruned };
         }
 
         // 分集清单里混着「别剧」的推荐位（2048 详情页底部 related 卡片也是 /episodes/1）：

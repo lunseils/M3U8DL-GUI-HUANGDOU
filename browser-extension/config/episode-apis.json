@@ -121,6 +121,36 @@
       "headers": {},
       "maxEps": 80,
       "titlePath": "data.episodes.0.title"
+    },
+    {
+      "//": "野果：Nuxt+PWA，整个站点没有一条 m3u8，分集页 SSR 里也没有播放配置。地址只由 POST /api.php/api/playlet/play 下发，而且响应整体 AES-CBC 加密（密钥硬编码在 _nuxt/BIgYouz_.js）。一次就回整季 data.episodeAll[].video_url，不用逐集问；episode_id 传不传都一样。",
+      "id": "yeguo",
+      "site": "野果短剧",
+      "hosts": [
+        "yeguodj.com",
+        "ygdj34.com",
+        "agvibdto.cc",
+        "jtzatly.cn"
+      ],
+      "kind": "season",
+      "path": "/api.php/api/playlet/play",
+      "seasonMethod": "POST",
+      "seasonBody": "bundleId=com.pwa.mater&version=1.3.2&oauth_type=web&language=zh&via=pwa&oauth_id=7d05538c4b8a5e74e82f93c0dab0163c&trace_id=7d05538c4b8a5e74e82f93c0dab0163c&playlet_id={id}&video_id={id}&host={host}",
+      "idPattern": "/drama/(?:detail|video)/(\\d+)",
+      "episodesPath": "data.episodeAll",
+      "epNoField": "sort",
+      "epUrlField": "video_url",
+      "titlePath": "data.drama_name",
+      "crypto": {
+        "mode": "CBC",
+        "padding": "Pkcs7",
+        "key": "2acf7e91e9864673",
+        "iv": "1c29882d3ddfcfd6",
+        "dataPath": "data"
+      },
+      "httpMode": true,
+      "headers": {},
+      "maxEps": 200
     }
   ]
 }

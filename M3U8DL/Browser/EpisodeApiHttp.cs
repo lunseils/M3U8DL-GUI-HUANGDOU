@@ -57,9 +57,20 @@ internal static class EpisodeApiHttp
         if (a.Kind == "season")
         {
             var apiUrl = a.ApiOrigin.Length > 0 ? a.ApiOrigin.TrimEnd('/') + a.Path : pageOrigin + a.Path;
-            apiUrl = Fill(apiUrl, id, from, chapters);
-            var (text, apiErr) = await GetAsync(http, apiUrl, ua, pageUrl, cookie, ct);
+            apiUrl = Fill(apiUrl, id, from, chapters, HostOf(pageUrl));
+            var (text, apiErr) = a.SeasonMethod.Equals("POST", StringComparison.OrdinalIgnoreCase)
+                ? await PostFormAsync(http, apiUrl, Fill(a.SeasonBody, id, from, chapters, HostOf(pageUrl)),
+                                      a, pageUrl, cookie, ct)
+                : await GetAsync(http, apiUrl, ua, pageUrl, cookie, ct);
             if (text.Length == 0) return (items, "season-fetch:" + apiErr, "");
+
+            // 野果这类站把响应整体加密后再塞进 data：先解，再按普通 JSON 走到底。
+            // 解不开就当形状不对（而不是拿密文去正则兜底 —— 密文里不可能有 m3u8）。
+            if (a.Crypto is { Active: true })
+            {
+                if (!a.Crypto.TryDecrypt(text, out var plainText)) return (items, "crypto-fail", "");
+                text = plainText;
+            }
 
             JsonDocument? doc = null;
             try { doc = JsonDocument.Parse(text); } catch { }
@@ -110,11 +121,11 @@ internal static class EpisodeApiHttp
         for (var ep = from; ep <= to; ep++)
         {
             if (ct.IsCancellationRequested) break;
-            var path = Fill(a.Path, id, ep, chapters);
+            var path = Fill(a.Path, id, ep, chapters, HostOf(pageUrl));
             var url = path.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
                       path.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
                 ? path : pageOrigin + path;
-            var body = Fill(a.Body, id, ep, chapters);
+            var body = Fill(a.Body, id, ep, chapters, HostOf(pageUrl));
 
             var (text, err) = await PostJsonAsync(http, url, body, a, pageUrl, cookie, ct);
             if (text.Length == 0) { _ = err; continue; }
@@ -338,9 +349,10 @@ internal static class EpisodeApiHttp
     // 模板与 HTTP
     // ============================================================
 
-    static string Fill(string tpl, string id, int ep, List<string> chapters) =>
+    static string Fill(string tpl, string id, int ep, List<string> chapters, string host = "") =>
         tpl.Replace("{id}", id)
            .Replace("{ep}", ep.ToString())
+           .Replace("{host}", host)
            .Replace("{chapterId}", ep >= 1 && ep <= chapters.Count ? chapters[ep - 1] : "");
 
     static bool IsM3u8(string url) =>
@@ -387,6 +399,32 @@ internal static class EpisodeApiHttp
         catch (Exception ex) { return ("", AnalysisLog.OneLine(ex.Message, 80)); }
     }
 
+    /// <summary>
+    /// 表单 POST（<c>season</c> 专用）。野果的 <c>api.php</c> 接口只认
+    /// <c>application/x-www-form-urlencoded</c>：发 JSON、或者少了站点自己的
+    /// <c>bundleId/via/oauth_id</c> 那一串，都会回 <c>data</c> 为空的 200 或 404 页。
+    /// </summary>
+    static async Task<(string Text, string Error)> PostFormAsync(
+        HttpClient http, string url, string body, EpisodeApiAdapter a,
+        string referer, string cookie, CancellationToken ct)
+    {
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, url);
+            req.Content = new StringContent(body, Encoding.UTF8, "application/x-www-form-urlencoded");
+            Decorate(req, "", referer, cookie);
+            var origin = OriginOf(referer);
+            if (origin.Length > 0) req.Headers.TryAddWithoutValidation("Origin", origin);
+            foreach (var h in a.Headers) req.Headers.TryAddWithoutValidation(h.Key, h.Value);
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(15));
+            using var resp = await http.SendAsync(req, HttpCompletionOption.ResponseContentRead, cts.Token);
+            var text = await resp.Content.ReadAsStringAsync(cts.Token);
+            return resp.IsSuccessStatusCode ? (text, "") : ("", "HTTP " + (int)resp.StatusCode);
+        }
+        catch (Exception ex) { return ("", AnalysisLog.OneLine(ex.Message, 80)); }
+    }
+
     const string HtmlAccept =
         "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8";
 
@@ -402,6 +440,11 @@ internal static class EpisodeApiHttp
     static string PathOf(string url)
     {
         try { return new Uri(url).AbsolutePath; } catch { return url; }
+    }
+
+    static string HostOf(string url)
+    {
+        try { return new Uri(url).Host; } catch { return ""; }
     }
 
     static string OriginOf(string url)
